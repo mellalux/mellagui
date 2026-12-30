@@ -4,6 +4,7 @@
 #include "wm_priv.h"
 #include "flag.h"
 #include "smarthome.h"
+#include "lang.h"
 
 /* ---- geometry helpers ------------------------------------------------------------ */
 
@@ -165,11 +166,11 @@ void panel_info(const struct lm_wm *wm, struct lm_output *o, struct lm_panel_inf
     uint32_t locks = wm->srv->input ? lm_input_locks(wm->srv->input) : 0;
     p->caps_text[0] = 0;
     if ((locks & LM_MOD_CAPS) && (locks & LM_MOD_NUM))
-        snprintf(p->caps_text, sizeof(p->caps_text), "CAPS+N");
+        snprintf(p->caps_text, sizeof(p->caps_text), "%s", tr("CAPS+N"));
     else if (locks & LM_MOD_CAPS)
-        snprintf(p->caps_text, sizeof(p->caps_text), "CAPS");
+        snprintf(p->caps_text, sizeof(p->caps_text), "%s", tr("CAPS"));
     else if (locks & LM_MOD_NUM)
-        snprintf(p->caps_text, sizeof(p->caps_text), "NUM");
+        snprintf(p->caps_text, sizeof(p->caps_text), "%s", tr("NUM"));
     pw.caps = !p->caps_text[0] ? 0 : (locks & LM_MOD_NUM) && (locks & LM_MOD_CAPS) ? PANEL_CAPS_W + 24 : PANEL_CAPS_W;
     int tx = x + 12;
     int title_end = panel_arrange(wm, o, p, &pw, tx);          /* the right-hand buttons, in the user's order */

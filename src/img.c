@@ -1,6 +1,7 @@
 #include "img.h"
 #include "webp.h"
 #include "svg.h"
+#include "lang.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -1624,7 +1625,7 @@ int lm_img_load(const char *path, struct lm_image *img, char *err, size_t errsz)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
-        snprintf(err, errsz, "cannot open %s", path);
+        snprintf(err, errsz, tr("cannot open %s"), path);
         return -1;
     }
     fseek(f, 0, SEEK_END);

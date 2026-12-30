@@ -1,27 +1,28 @@
 #include "clockfmt.h"
+#include "lang.h"
 
 #include <stdio.h>
 #include <string.h>
 
-static const char *const wd_short[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-static const char *const wd_full[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
-static const char *const mon_short[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-static const char *const mon_full[12] = { "January", "February", "March", "April", "May", "June", "July", "August", "September",
-                                          "October", "November", "December" };
+static const char *const wd_short[7] = { N_("Sun"), N_("Mon"), N_("Tue"), N_("Wed"), N_("Thu"), N_("Fri"), N_("Sat") };
+static const char *const wd_full[7] = { N_("Sunday"), N_("Monday"), N_("Tuesday"), N_("Wednesday"), N_("Thursday"), N_("Friday"), N_("Saturday") };
+static const char *const mon_short[12] = { N_("Jan"), N_("Feb"), N_("Mar"), N_("Apr"), N_("May"), N_("Jun"), N_("Jul"), N_("Aug"), N_("Sep"), N_("Oct"), N_("Nov"), N_("Dec") };
+static const char *const mon_full[12] = { N_("January"), N_("February"), N_("March"), N_("April"), N_("May"), N_("June"), N_("July"), N_("August"), N_("September"),
+                                          N_("October"), N_("November"), N_("December") };
 static const char *const fmt_names[LM_DATE_FORMATS] = { "dmy", "ymd", "mdy", "long" };
 
 const char *lm_weekday_name(int wday, bool full)
 {
     if (wday < 0 || wday > 6)
         return "";
-    return full ? wd_full[wday] : wd_short[wday];
+    return full ? tr(wd_full[wday]) : tr(wd_short[wday]);
 }
 
 const char *lm_month_name(int mon, bool full)
 {
     if (mon < 0 || mon > 11)
         return "";
-    return full ? mon_full[mon] : mon_short[mon];
+    return full ? tr(mon_full[mon]) : tr(mon_short[mon]);
 }
 
 const char *lm_date_format_name(int fmt)
@@ -45,7 +46,7 @@ void lm_clock_time_text(const struct lm_clockfmt *f, const struct tm *tm, char *
     if (f->seconds)
         snprintf(sec, sizeof(sec), ":%02d", tm->tm_sec);
     if (f->h12) {
-        suffix = h >= 12 ? " PM" : " AM";
+        suffix = h >= 12 ? tr(" PM") : tr(" AM");
         h %= 12;
         if (h == 0)
             h = 12;
@@ -62,7 +63,7 @@ void lm_clock_date_text(const struct lm_clockfmt *f, const struct tm *tm, char *
     switch (f->date_fmt) {
     case LM_DATE_YMD: snprintf(date, sizeof(date), "%04d-%02d-%02d", y, m, d); break;
     case LM_DATE_MDY: snprintf(date, sizeof(date), "%02d/%02d/%04d", m, d, y); break;
-    case LM_DATE_LONG: snprintf(date, sizeof(date), "%d %s %04d", d, lm_month_name(tm->tm_mon, false), y); break;
+    case LM_DATE_LONG: snprintf(date, sizeof(date), tr("%d %s %04d"), d, lm_month_name(tm->tm_mon, false), y); break;
     default: snprintf(date, sizeof(date), "%02d.%02d.%04d", d, m, y); break;
     }
     if (f->weekday)

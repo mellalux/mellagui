@@ -3,7 +3,7 @@
 
 /*
  * How the clock and the date are written: the panel's clock, the lock screen and the calendar program share this. No locale is used
- * (the names are English, fixed), so a test and a real session show the same. Settings: clock-hours, clock-seconds, clock-date,
+ * (the names are MellaGUI's own, translated by lang.h), so a test and a real session show the same. Settings: clock-hours, clock-seconds, clock-date,
  * clock-weekday, date-format (settings.c). Owner: clockfmt.c.
  */
 

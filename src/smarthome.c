@@ -11,6 +11,7 @@
 #include "audio.h"
 #include "log.h"
 #include "loop.h"
+#include "lang.h"
 
 struct lm_smart {
     struct lm_loop *loop;
@@ -146,12 +147,12 @@ static void parse(struct lm_smart *s, const char *text)
             ns.item[i].group_len = m;
         }
     if (!header) {
-        snprintf(ns.note, sizeof(ns.note), "Smart home does not answer (log in with the Smart home program).");
+        snprintf(ns.note, sizeof(ns.note), tr("Smart home does not answer (log in with the Smart home program)."));
         s->st = ns;
         return;
     }
     if (!ns.n && !ns.nscene)
-        snprintf(ns.note, sizeof(ns.note), "Nothing is pinned yet. In Smart home open a device and press \"Show it on the desktop\".");
+        snprintf(ns.note, sizeof(ns.note), tr("Nothing is pinned yet. In Smart home open a device and press \"Show it on the desktop\"."));
     s->st = ns;
 }
 

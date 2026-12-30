@@ -6,6 +6,7 @@
 
 #include "keymap.h"
 #include "util.h"
+#include "lang.h"
 
 struct spec { uint32_t code; int q; enum lm_osk_kind kind; };       /* q = width in quarters of a key unit */
 
@@ -156,22 +157,22 @@ void lm_osk_label(const struct lm_osk_key *k, uint32_t mods, uint32_t locks, cha
     const char *name = NULL;
     char fname[8] = "";
     switch (k->kind) {
-    case LM_OSK_SHIFT: name = "Shift"; break;
-    case LM_OSK_CTRL: name = "Ctrl"; break;
-    case LM_OSK_ALT: name = "Alt"; break;
-    case LM_OSK_ALTGR: name = "AltGr"; break;
-    case LM_OSK_SUPER: name = "Super"; break;
-    case LM_OSK_CAPS: name = "Caps"; break;
-    case LM_OSK_HIDE: name = "Hide"; break;
+    case LM_OSK_SHIFT: name = tr("Shift"); break;
+    case LM_OSK_CTRL: name = tr("Ctrl"); break;
+    case LM_OSK_ALT: name = tr("Alt"); break;
+    case LM_OSK_ALTGR: name = tr("AltGr"); break;
+    case LM_OSK_SUPER: name = tr("Super"); break;
+    case LM_OSK_CAPS: name = tr("Caps"); break;
+    case LM_OSK_HIDE: name = tr("Hide"); break;
     default: break;
     }
     if (!name)
         switch (k->code) {
-        case KEY_TAB: name = "Tab"; break;
-        case KEY_BACKSPACE: name = "Bksp"; break;
-        case KEY_ENTER: name = "Enter"; break;
-        case KEY_ESC: name = "Esc"; break;
-        case KEY_DELETE: name = "Del"; break;
+        case KEY_TAB: name = tr("Tab"); break;
+        case KEY_BACKSPACE: name = tr("Bksp"); break;
+        case KEY_ENTER: name = tr("Enter"); break;
+        case KEY_ESC: name = tr("Esc"); break;
+        case KEY_DELETE: name = tr("Del"); break;
         case KEY_SPACE: name = ""; break;
         case KEY_LEFT: name = "<"; break;
         case KEY_RIGHT: name = ">"; break;

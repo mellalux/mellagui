@@ -29,6 +29,7 @@
 #include "output.h"
 #include "protocol.h"
 #include "wlc.h"
+#include "lang.h"
 
 #define NBUF 2
 

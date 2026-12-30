@@ -39,6 +39,7 @@
 #include "server.h"
 #include "surface.h"
 #include "wm.h"
+#include "lang.h"
 
 #define MAX_KEYS        64
 #define MAX_BUTTONS     16
@@ -1994,7 +1995,7 @@ static void clip_load(struct lm_seat *seat)
             char label[64];
             if (got != (ssize_t)sizeof(head) || !png_size(head, sizeof(head), &iw, &ih))
                 continue;
-            snprintf(label, sizeof(label), "[image %ux%u]", iw, ih);
+            snprintf(label, sizeof(label), tr("[image %ux%u]"), iw, ih);
             seat->clip_hist[seat->clip_n] = strdup(label);
             seat->clip_img[seat->clip_n] = strdup(file);
             if (seat->clip_hist[seat->clip_n] && seat->clip_img[seat->clip_n])
@@ -2106,7 +2107,7 @@ static void clip_push_image(struct lm_seat *seat, const uint8_t *data, size_t le
             return;
         }
     }
-    snprintf(label, sizeof(label), "[image %ux%u]", w, h);
+    snprintf(label, sizeof(label), tr("[image %ux%u]"), w, h);
     char *t = strdup(label), *f = strdup(file);
     if (t && f) {
         clip_push(seat, t, f);

@@ -13,6 +13,7 @@
 #include "log.h"
 #include "metrics.h"
 #include "theme.h"
+#include "lang.h"
 
 #define NCOLORS ((int)(sizeof(struct lm_theme) / sizeof(uint32_t)))
 
@@ -53,8 +54,8 @@ static char theme_name[LM_THEME_NAME_MAX] = "colorful";
 static char conf_dir[PATH_MAX];                 /* the directory of mellagui.conf ("" = unknown); themes live in conf_dir/themes */
 
 static const struct { const char *name, *desc, *colors; } presets[] = {
-    { "colorful", "The built-in look: deep blue with bright accents.", "" },
-    { "graphite", "Neutral dark grey, a calmer accent.",
+    { "colorful", N_("The built-in look: deep blue with bright accents."), "" },
+    { "graphite", N_("Neutral dark grey, a calmer accent."),
       "wallpaper-top=#202124 wallpaper-bottom=#3c4043 frame=#4a4d52 frame-idle=#2b2d30 content=#141517 title-text-idle=#9aa0a6 "
       "title-button-hover=#6b6f75 title-button-pressed=#3a3c40 background=#1b1c1e field=#121314 card=#212224 border=#44474b "
       "button=#3a3d41 button-hover=#4d5156 button-down=#62666c button-alt=#45484d bar=#2e3033 accent=#9bb7d4 text=#e8eaed "
@@ -63,7 +64,7 @@ static const struct { const char *name, *desc, *colors; } presets[] = {
       "viewer-button-hover=#3a3d41 viewer-button-down=#4d5156 divider=#33353a control=#3a3d41 control-hot=#4d5156 control-idle=#4a4d52 "
       "gutter=#161718 current-line=#1f2022 terminal-button-on=#62666c menu-border=#5a5d62 menu-current=#9bb7d4 "
       "plate-dark=#2a2c2f icon-terminal=#3a3d41 icon-settings=#80868b icon-generic=#80868b tile-other=#50545a" },
-    { "light", "Light windows on a pale blue desktop.",
+    { "light", N_("Light windows on a pale blue desktop."),
       "wallpaper-top=#dfe7f3 wallpaper-bottom=#b9cde3 frame=#aebdd6 frame-idle=#d6dce8 content=#ffffff title-text=#1c2433 "
       "title-text-idle=#5a6478 title-button-hover=#93a6c9 title-button-pressed=#7b90b8 title-button-close=#d9534f "
       "background=#eef1f6 field=#ffffff card=#f7f9fc border=#b8c2d4 button=#d3dcec button-hover=#bfcce4 button-down=#a8b9d8 "
@@ -76,7 +77,7 @@ static const struct { const char *name, *desc, *colors; } presets[] = {
       "control-idle=#d8deea gutter=#e4e9f2 current-line=#e8edf6 terminal-button-on=#a8b9d8 menu-border=#9fb0cc menu-current=#2f6fe0 "
       "plate-light=#ffffff plate-dark=#d5dbe8 progress=#8ccaa0 picture=#8a52c8 tile-other=#aab4c6 calc-key=#b7c3da calc-key-lit=#9fb0cc "
       "syntax-comment=#6a7488 syntax-keyword=#8a3fc0 syntax-string=#2e7d32 syntax-number=#b45309 syntax-type=#0f766e syntax-function=#1e5fd0 syntax-preproc=#a16207" },
-    { "contrast", "Black and white with a yellow accent, for the best readability.",
+    { "contrast", N_("Black and white with a yellow accent, for the best readability."),
       "wallpaper-top=#000000 wallpaper-bottom=#101010 frame=#0a2a6b frame-idle=#202020 content=#000000 title-text-idle=#c8c8c8 "
       "title-button-hover=#2b57c4 title-button-pressed=#173a8f title-button-close=#d11111 background=#000000 field=#000000 "
       "card=#0a0a0a border=#ffffff button=#1a1a1a button-hover=#333333 button-down=#4d4d4d button-alt=#262626 bar=#141414 "
@@ -92,7 +93,7 @@ static const struct { const char *name, *desc, *colors; } presets[] = {
      * the accent; the rest are dark teal shades of the same hue, light ones (launcher) tinted with it. The hue-* / icon-* / btn-*
      * colours keep each default's lightness but move to the aqua family (aqua, sea green, blue) with a little coral and sand
      * so the dock's icons and the programs' buttons stay apart. */
-    { "aqua-splash", "Pantone 2027 Aqua Splash (#85ced1): deep teal with a water-blue accent.",
+    { "aqua-splash", N_("Pantone 2027 Aqua Splash (#85ced1): deep teal with a water-blue accent."),
       "wallpaper-top=#0d2a30 wallpaper-bottom=#4aa5ab frame=#1f5a60 frame-idle=#1c2b2e content=#0c1618 title-text-idle=#8fb0b3 "
       "title-button-hover=#3a8a90 title-button-pressed=#1b4a4f background=#101c1f field=#0a1315 card=#14242a border=#2f4a50 "
       "button=#1f4a50 button-hover=#2d6a70 button-down=#3f8a90 button-alt=#285a60 bar=#1b2d31 accent=#85ced1 text=#e6f2f2 "
@@ -455,7 +456,7 @@ int lm_theme_list(char names[][LM_THEME_NAME_MAX], char descs[][80], int max)
     for (int i = 0; i < nf && n < max; i++, n++) {
         snprintf(names[n], LM_THEME_NAME_MAX, "%.*s", LM_THEME_NAME_MAX - 1, found[i]);
         if (descs)
-            snprintf(descs[n], 80, "A theme file.");
+            snprintf(descs[n], 80, tr("A theme file."));
     }
     return n;
 }
@@ -465,6 +466,10 @@ static bool client_line(void *ud, const char *section, const char *key, const ch
 {
     if (!strcmp(section, "windows") || !strcmp(section, "gadgets") || !strcmp(section, "desktop")) {
         lm_metrics_conf(ud, section, key, value);                   /* (a bad value is the compositor's warning, not ours) */
+        return true;
+    }
+    if (!strcmp(section, "language")) {
+        lm_lang_conf(key, value);
         return true;
     }
     return strcmp(section, "theme") ? true : lm_theme_conf(ud, section, key, value);

@@ -1,4 +1,5 @@
 #include "notifylog.h"
+#include "lang.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,7 +63,7 @@ int lm_notelog_add(struct lm_notelog *l, const char *title, const char *body, ti
     e->unread = true;
     copy_clean(e->title, LM_NOTELOG_TITLE, title);
     copy_clean(e->body, LM_NOTELOG_BODY, body);
-    copy_clean(e->from, LM_NOTELOG_FROM, l->from[0] ? l->from : "System");
+    copy_clean(e->from, LM_NOTELOG_FROM, l->from[0] ? l->from : tr("System"));
     l->from[0] = 0;
     l->n++;
     return e->id;

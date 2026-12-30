@@ -9,6 +9,7 @@
 #include <emmintrin.h>
 #endif
 #include "render.h"
+#include "lang.h"
 #include "flag.h"
 #include "theme.h"
 #include "mixer.h"
@@ -1060,7 +1061,7 @@ static void paint_gazebar(const struct paint_ctx *c, const struct lm_scene_item 
     }
     const uint32_t hue[6] = { lm_theme.hue_4, lm_theme.hue_5, lm_theme.hue_3, lm_theme.hue_1, lm_theme.hue_6, lm_theme.hue_2 };
     for (int i = 0; i < lm_gazebar_count(); i++) {              /* drops like the panel's buttons: coloured, white while chosen */
-        const char *name = lm_gazebar_label(i);
+        const char *name = tr(lm_gazebar_label(i));
         bool on = lm_gazebar_mode(i) && item->u.gazebar.mode == lm_gazebar_mode(i), locked = on && item->u.gazebar.locked;
         struct lm_rect b = lm_rect_make(r->x, r->y + i * (LM_GAZEBAR_H + LM_GAZEBAR_GAP), r->w, LM_GAZEBAR_H);
         uint32_t bg = (on ? lm_theme.on_colour : hue[i]) & 0xffffffu, ink = on ? hue[i] : lm_theme.on_colour;
@@ -1075,7 +1076,7 @@ static void paint_gazebar(const struct paint_ctx *c, const struct lm_scene_item 
             draw_text_sized(c, &b, tx + bold, ty, name, k, 0xff000000u | ink);
         if (locked) {
             struct lm_rect low = lm_rect_make(b.x, b.y + b.h - 28, b.w, 22);
-            draw_text_centered(c, &low, "locked", 0xff000000u | ink);
+            draw_text_centered(c, &low, tr("locked"), 0xff000000u | ink);
         }
     }
 }
@@ -1095,7 +1096,7 @@ static void paint_gaze(const struct paint_ctx *c, const struct lm_scene_item *it
     struct lm_rect screen = item->u.gaze.rect;
     fill_rect(c, &screen, 0xff000000u);
     struct lm_rect line = lm_rect_make(screen.x, screen.y + screen.h - 60, screen.w, 20);
-    draw_text_centered(c, &line, "Look at each dot until it moves.", 0x808890u);
+    draw_text_centered(c, &line, tr("Look at each dot until it moves."), 0x808890u);
     paint_look_rings(c, item->u.gaze.x, item->u.gaze.y, item->u.gaze.e1 / 100.0);
 }
 
@@ -1166,7 +1167,7 @@ static void paint_lock(const struct paint_ctx *c, const struct lm_lock_info *li)
                     li->nchars || li->blocked ? ring : COL_PANEL_DIM, 255);       /* the padlock lights up while something is typed */
         struct lm_rect text_area = lm_rect_make(box.x + 48, box.y, box.w - 96, box.h);      /* (the same room on both sides: what is typed is in the middle of the pill, the padlock only has its corner) */
         if (li->nchars == 0 && !li->blocked) {
-            draw_text_centered(c, &text_area, li->pin ? "Enter PIN" : "Enter password", COL_PANEL_DIM);
+            draw_text_centered(c, &text_area, li->pin ? tr("Enter PIN") : tr("Enter password"), COL_PANEL_DIM);
         } else {
             int pitch = 22;
             int shown = LM_MIN(li->nchars, text_area.w / pitch);
@@ -1179,10 +1180,10 @@ static void paint_lock(const struct paint_ctx *c, const struct lm_lock_info *li)
     if (li->message[0])
         draw_text_centered(c, &msg, li->message, li->eyes ? COL_PANEL_DIM : COL_PANEL_DANGER);
     else
-        draw_text_centered(c, &msg, "Enter unlocks, Esc clears", COL_PANEL_DIM);
+        draw_text_centered(c, &msg, tr("Enter unlocks, Esc clears"), COL_PANEL_DIM);
     struct lm_rect foot = lm_rect_make(o.x, o.y + o.h - 40, o.w, 20);
     char tail[64];
-    snprintf(tail, sizeof(tail), "MellaGUI is locked%s%s", li->layout[0] ? "   Layout: " : "", li->layout);
+    snprintf(tail, sizeof(tail), tr("MellaGUI is locked%s%s"), li->layout[0] ? tr("   Layout: ") : "", li->layout);
     draw_text_centered(c, &foot, tail, COL_PANEL_DIM);
     if (li->kbd.w > 0) {                                /* the keyboard button in the corner (the number pad for a PIN, the whole keyboard for a password): teal like the panel's, white while it shows */
         uint32_t obg = li->kbd_on ? lm_theme.on_colour : li->kbd_hover ? mix_rgb(lm_theme.hue_5, 0xffffffu, 55) : lm_theme.hue_5;
@@ -1207,7 +1208,7 @@ static void paint_lock(const struct paint_ctx *c, const struct lm_lock_info *li)
         fill_round(c, &b, b.h / 2, 0xff000000u | (COL_PANEL_ACCENT & 0xffffffu));
         struct lm_rect in = lm_rect_make(b.x + 2, b.y + 2, b.w - 4, b.h - 4);
         fill_round(c, &in, in.h / 2, 0xff000000u | (li->retry_hover ? mix_rgb(lm_theme.lock_box, 0xffffffu, 30) : lm_theme.lock_box));
-        draw_text_centered(c, &b, "Try the eyes again", lm_theme.text);
+        draw_text_centered(c, &b, tr("Try the eyes again"), lm_theme.text);
     }
     if (li->dot) {                                      /* opening by face: the eyes follow this (over everything else) */
         int x = o.x + (int)(li->dot_x * o.w), y = o.y + (int)(li->dot_y * o.h);
@@ -1500,23 +1501,23 @@ static void paint_power(const struct paint_ctx *c, const struct lm_power_info *p
     fill_round(c, &pw->card, 14, (0xff000000u | lm_theme.border));
     struct lm_rect in = lm_rect_make(pw->card.x + 1, pw->card.y + 1, pw->card.w - 2, pw->card.h - 2);
     fill_round(c, &in, 13, 0xff000000u | COL_PANEL);
-    static const char *const questions[5] = { "", "", "Suspend the computer?", "Restart the computer?", "Shut the computer down?" };
+    static const char *const questions[5] = { "", "", N_("Suspend the computer?"), N_("Restart the computer?"), N_("Shut the computer down?") };
     struct lm_rect title = lm_rect_make(pw->card.x, pw->card.y + 14, pw->card.w, LM_FONT_H);
-    draw_text_centered(c, &title, pw->confirm ? questions[pw->confirm] : "Session", pw->confirm ? COL_PANEL_ACCENT : COL_PANEL_TEXT);
+    draw_text_centered(c, &title, pw->confirm ? tr(questions[pw->confirm]) : tr("Session"), pw->confirm ? COL_PANEL_ACCENT : COL_PANEL_TEXT);
     struct lm_rect hint = lm_rect_make(pw->card.x, pw->card.y + pw->card.h - LM_FONT_H - 10, pw->card.w, LM_FONT_H);
-    draw_text_centered(c, &hint, pw->confirm ? "Enter answers  Y yes  N no" : "Esc cancels", COL_PANEL_DIM);
-    static const char *const names[LM_POWER_N] = { "Lock", "Exit", "Suspend", "Restart", "Shutdown" };
+    draw_text_centered(c, &hint, pw->confirm ? tr("Enter answers  Y yes  N no") : tr("Esc cancels"), COL_PANEL_DIM);
+    static const char *const names[LM_POWER_N] = { N_("Lock"), N_("Exit"), N_("Suspend"), N_("Restart"), N_("Shutdown") };
     static const enum shape shapes[LM_POWER_N] = { SHAPE_LOCK, SHAPE_CROSS, SHAPE_MOON, SHAPE_RESTART, SHAPE_POWER };
     for (int i = 0; i < LM_POWER_N; i++) {
         const struct lm_rect *b = &pw->button[i];
         if (b->w <= 0)
             continue;                                                             /* (not in this view) */
         enum shape sh = shapes[i];
-        const char *name = names[i];
+        const char *name = tr(names[i]);
         bool danger = i == 1 || i == 4;                                           /* Exit and Shutdown */
         if (pw->confirm) {                                                        /* "Are you sure?": Yes (the action's own icon) and Cancel */
             sh = i == 0 ? shapes[pw->confirm] : SHAPE_CROSS;
-            name = i == 0 ? "Yes" : "Cancel";
+            name = i == 0 ? tr("Yes") : tr("Cancel");
             danger = i == 0 && pw->confirm != LM_LOCK_ACT_SUSPEND;
         }
         float cx = (float)b->x + (float)b->w / 2.0f, cy = (float)b->y + (float)b->h / 2.0f, R = (float)b->w / 2.0f;
@@ -1528,11 +1529,14 @@ static void paint_power(const struct paint_ctx *c, const struct lm_power_info *p
         paint_round_button(c, cx, cy, R, base, alpha);
         paint_shape(c, cx, cy, R * (i >= 2 && !pw->confirm ? 0.56f : 0.52f), sh, sel && !danger ? COL_PANEL : COL_PANEL_TEXT, alpha);
         struct lm_rect label = lm_rect_make(pw->hit[i].w > 0 ? pw->hit[i].x : b->x - 8, b->y + b->h + 8, pw->hit[i].w > 0 ? pw->hit[i].w : b->w + 16, LM_FONT_H);
+        int over = lm_font_text_width(name) + 4 - label.w;                    /* a long (translated) name reaches past its button's room */
+        if (over > 0)
+            label = lm_rect_make(label.x - over / 2, label.y, label.w + over, label.h);
         draw_text_centered(c, &label, name, sel ? COL_PANEL_TEXT : COL_PANEL_DIM);
     }
     if (pw->confirm && pw->confirm != LM_LOCK_ACT_SUSPEND && pw->others > 0) {   /* a server: other people may be logged in */
         char warn[96];
-        snprintf(warn, sizeof(warn), "%d other login session%s will end", pw->others, pw->others == 1 ? "" : "s");
+        snprintf(warn, sizeof(warn), trn("%d other login session will end", "%d other login sessions will end", pw->others), pw->others);
         struct lm_rect w = lm_rect_make(pw->card.x, pw->card.y + 46 + 64 + 8 + LM_FONT_H + 22, pw->card.w, LM_FONT_H);
         draw_text_centered(c, &w, warn, COL_PANEL_DANGER);
     }
@@ -1550,22 +1554,25 @@ static void paint_about(const struct paint_ctx *c, const struct lm_about_info *a
     paint_logo(c, &ai->logo);
     int y = ai->logo.y + ai->logo.h + 12;
     struct lm_rect title = lm_rect_make(ai->card.x, y, ai->card.w, LM_FONT_H);
-    draw_text_centered(c, &title, "Mella's Graphical User Interface", COL_PANEL_TEXT);
+    draw_text_centered(c, &title, tr("Mella's Graphical User Interface"), COL_PANEL_TEXT);
     struct lm_rect sub = lm_rect_make(ai->card.x, y + LM_FONT_H + 6, ai->card.w, LM_FONT_H);
-    draw_text_centered(c, &sub, "MellaGUI: a Wayland compositor and shell", COL_PANEL_DIM);
+    draw_text_centered(c, &sub, tr("MellaGUI: a Wayland compositor and shell"), COL_PANEL_DIM);
     y += 2 * LM_FONT_H + 6 + 16;
     struct lm_rect rule = lm_rect_make(ai->card.x + 24, y - 8, ai->card.w - 48, 1);
     fill_rect(c, &rule, lm_theme.border);
     struct lm_rect text = lm_rect_make(ai->card.x + 24, y, ai->card.w - 48, ai->close.y - y);
+    int col = 96;                                               /* where the values start: wider when a (translated) label needs it */
+    for (int i = 0; i < ai->n; i++)
+        col = LM_MAX(col, lm_font_text_width(ai->row[i].label) + 12);
     for (int i = 0; i < ai->n; i++) {
         int ry = y + i * 18;
         if (ry + LM_FONT_H > ai->close.y - 6)
             break;
         draw_text(c, &text, text.x, ry, ai->row[i].label, COL_PANEL_DIM);
-        draw_text(c, &text, text.x + 96, ry, ai->row[i].value, COL_PANEL_TEXT);
+        draw_text(c, &text, text.x + col, ry, ai->row[i].value, COL_PANEL_TEXT);
     }
     paint_drop(c, &ai->close, btn_radius(LM_MIN(ai->close.w, ai->close.h) / 2), ai->hover_close ? COL_PANEL_ACCENT : COL_PANEL_BTN);
-    draw_text_centered(c, &ai->close, "Close", ai->hover_close ? COL_PANEL : COL_PANEL_TEXT);
+    draw_text_centered(c, &ai->close, tr("Close"), ai->hover_close ? COL_PANEL : COL_PANEL_TEXT);
 }
 
 /* A one pixel ring just inside `rect` (the border of a translucent card: filling a border colour below the card would shine through). */
@@ -1832,9 +1839,9 @@ static void paint_launcher_page(const struct paint_ctx *c, const struct lm_launc
         char name[2][LM_DOCK_NAME_MAX + 4];
         int lines = 1;
         if (li->gcell_h >= LM_LAUNCHER_ICON + 12 + 2 * LM_FONT_H)       /* (a low screen's closer rows have room for one line) */
-            lines = label_wrap(li->icon[g].item->name, LM_LAUNCHER_CELL_W - 12, name[0], name[1], sizeof(name[0]));
+            lines = label_wrap(tr(li->icon[g].item->name), LM_LAUNCHER_CELL_W - 12, name[0], name[1], sizeof(name[0]));
         else
-            fit_text(name[0], sizeof(name[0]), li->icon[g].item->name, LM_LAUNCHER_CELL_W - 12, false);
+            fit_text(name[0], sizeof(name[0]), tr(li->icon[g].item->name), LM_LAUNCHER_CELL_W - 12, false);
         struct lm_rect label = lm_rect_make(cell.x, box.y + box.h + 6, cell.w, LM_FONT_H);
         for (int l = 0; l < lines; l++, label.y += LM_FONT_H)
             lc_text_centered(&pc, &label, name[l], lm_theme.launcher_text);
@@ -1864,10 +1871,10 @@ static void paint_launcher_body(const struct paint_ctx *c, const struct lm_launc
     stroke_round(c, &li->card, 18, ALPHA(0xe0u, lm_theme.launcher_body));
     if (li->searching) {
         char st[64];
-        snprintf(st, sizeof(st), "Search: %s_", li->search);
+        snprintf(st, sizeof(st), tr("Search: %s_"), li->search);
         lc_text_centered(c, &li->title, st, lm_theme.launcher_text);
     } else {
-        lc_text_centered(c, &li->title, li->form ? (li->editing ? "Change an application" : "Add an application") : "Applications", lm_theme.launcher_text);
+        lc_text_centered(c, &li->title, li->form ? (li->editing ? tr("Change an application") : tr("Add an application")) : tr("Applications"), lm_theme.launcher_text);
     }
     if (!li->form) {
         if (parts & LP_PAGES) {                                         /* the icons of the page (while the page changes: the old one slides out, the new one in) */
@@ -1900,11 +1907,11 @@ static void paint_launcher_body(const struct paint_ctx *c, const struct lm_launc
             fill_round(c, &area, 16, ALPHA(li->drop_end ? 0x34u : 0x14u, lm_theme.launcher_text));
             stroke_round(c, &area, 16, li->drop_end ? (0xff000000u | COL_PANEL_ACCENT) : ALPHA(0x50u, lm_theme.launcher_text));
             struct lm_rect t = lm_rect_make(area.x, area.y + area.h / 2 - LM_FONT_H, area.w, LM_FONT_H);
-            lc_text_centered(c, &t, "Drop an icon here to move it to the end", lm_theme.launcher_hint);
+            lc_text_centered(c, &t, tr("Drop an icon here to move it to the end"), lm_theme.launcher_hint);
         }
         if (li->n == 0 && li->add.w <= 0 && !li->extra_page) {
             struct lm_rect none = lm_rect_make(li->card.x, li->card.y + li->card.h / 2, li->card.w, LM_FONT_H);
-            lc_text_centered(c, &none, li->searching ? "Nothing found" : "Nothing here", lm_theme.launcher_text);
+            lc_text_centered(c, &none, li->searching ? tr("Nothing found") : tr("Nothing here"), lm_theme.launcher_text);
         }
     } else {
         for (int i = 0; i < 3; i++) {
@@ -1932,7 +1939,7 @@ static void paint_launcher_body(const struct paint_ctx *c, const struct lm_launc
         }
         struct lm_rect kl = lm_rect_make(li->card.x + 28, li->kind_box[0].y - LM_FONT_H - 6, li->card.w - 56, LM_FONT_H);
         char lab[64];
-        snprintf(lab, sizeof(lab), "Built-in icons   (%s)", li->kind_name);
+        snprintf(lab, sizeof(lab), tr("Built-in icons   (%s)"), li->kind_name);
         lc_text(c, &kl, kl.x, kl.y, lab, lm_theme.launcher_text);
         for (int i = 0; i < LM_LAUNCHER_KIND_N; i++) {
             const struct lm_rect *b = &li->kind_box[i];
@@ -1942,7 +1949,7 @@ static void paint_launcher_body(const struct paint_ctx *c, const struct lm_launc
                 paint_shape(c, cx, cy, R + 3.0f, SHAPE_DISC, li->focus == 3 ? COL_PANEL_ACCENT : lm_theme.launcher_text, 0xd0);
             if (i == 0) {
                 paint_shape(c, cx, cy, R, SHAPE_DISC, COL_PANEL_BTN, 0xc0);
-                draw_text_centered(c, b, "auto", COL_PANEL_TEXT);
+                draw_text_centered(c, b, tr("auto"), COL_PANEL_TEXT);
                 continue;
             }
             struct lm_rect box = lm_rect_make((int)(cx - R), (int)(cy - R), (int)(2.0f * R), (int)(2.0f * R));
@@ -2002,7 +2009,7 @@ static void paint_launcher_body(const struct paint_ctx *c, const struct lm_launc
             int hr = btn_radius(LM_MIN(hc->w, hc->h) / 2);
             fill_round(c, hc, hr, ALPHA(0x48u, lm_theme.glass));
             stroke_round(c, hc, hr, ALPHA(0x80u, lm_theme.glass));
-            lc_text_centered(c, hc, "Close", lm_theme.glass_text);
+            lc_text_centered(c, hc, tr("Close"), lm_theme.glass_text);
         }
     }
     if (dyn)
@@ -2024,7 +2031,7 @@ static void lov_drop(const struct paint_ctx *c, const struct lm_launcher_info *l
     fill_round(c, &li->drop, 22, hot ? ALPHA(0xe8u, lm_theme.launcher_body) : ALPHA(0xb4u, lm_theme.launcher_body));      /* (a light pill, the dock's icons are in front of it) */
     stroke_round(c, &li->drop, 22, hot ? (0xff000000u | COL_PANEL_ACCENT) : ALPHA(0x80u, lm_theme.launcher_text));
     struct lm_rect tl = lm_rect_make(li->drop.x, li->drop.y + 8, li->drop.w, LM_FONT_H);
-    lc_text_centered(c, &tl, "Drop it on the dock", lm_theme.launcher_text);
+    lc_text_centered(c, &tl, tr("Drop it on the dock"), lm_theme.launcher_text);
 }
 
 /* The empty place the icon in the hand will take (the cell it is over, or its own): a faint plate with an outline. */

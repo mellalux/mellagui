@@ -23,6 +23,7 @@
 #include "loop.h"
 #include "search.h"
 #include "util.h"
+#include "lang.h"
 
 /* ---- the calculator -------------------------------------------------------------------------------------------------------- */
 
@@ -771,7 +772,7 @@ int lm_search_query(const char *query, bool (*known)(const char *name))
         snprintf(cmd, sizeof(cmd), "@copy:%s", num);
         struct result *r = add_result(title, cmd, LM_DOCKICON_CALCULATOR);
         if (r)
-            snprintf(r->detail, sizeof(r->detail), "Enter copies %s", num);
+            snprintf(r->detail, sizeof(r->detail), tr("Enter copies %s"), num);
     }
     struct query q;
     query_split(query, &q);

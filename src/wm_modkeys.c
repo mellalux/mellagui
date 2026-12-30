@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "wm_priv.h"
+#include "lang.h"
 
 #define MODKEY_W 128                /* narrower only when the output cannot hold all of them */
 #define MODKEY_H 88
@@ -17,7 +18,7 @@
 bool modkeys_info(const struct lm_wm *wm, struct lm_modkeys_info *mi)
 {
     static const struct { uint32_t bit; const char *label; } keys[LM_MODKEYS_MAX] = {
-        { LM_MOD_CTRL, "CTRL" }, { LM_MOD_SHIFT, "SHIFT" }, { LM_MOD_ALT, "ALT" }, { LM_MOD_ALTGR, "ALTGR" }, { LM_MOD_SUPER, "SUPER" },
+        { LM_MOD_CTRL, N_("CTRL") }, { LM_MOD_SHIFT, N_("SHIFT") }, { LM_MOD_ALT, N_("ALT") }, { LM_MOD_ALTGR, N_("ALTGR") }, { LM_MOD_SUPER, N_("SUPER") },
     };
     memset(mi, 0, sizeof(*mi));
     struct lm_input *in = wm->srv->input;
@@ -30,7 +31,7 @@ bool modkeys_info(const struct lm_wm *wm, struct lm_modkeys_info *mi)
     for (int i = 0; i < LM_MODKEYS_MAX; i++) {
         if (!((latched | locked) & keys[i].bit))
             continue;
-        snprintf(mi->key[mi->n].label, sizeof(mi->key[0].label), "%s", keys[i].label);
+        snprintf(mi->key[mi->n].label, sizeof(mi->key[0].label), "%s", tr(keys[i].label));
         mi->key[mi->n].locked = (locked & keys[i].bit) != 0;
         mi->n++;
     }

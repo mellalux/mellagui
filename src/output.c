@@ -16,6 +16,7 @@
 #include "output.h"
 #include "protocol.h"
 #include "server.h"
+#include "lang.h"
 
 struct lm_output_mgr {
     struct lm_server *srv;
@@ -122,7 +123,7 @@ static void send_xdg(struct lm_resource *res, const struct lm_output *out, bool 
     if (first) {
         char desc[128];
         lm_resource_post(res, LM_ZXDG_OUTPUT_V1_EVT_NAME, out->name);
-        snprintf(desc, sizeof(desc), "%s %s (%s)", out->make[0] ? out->make : "Unknown", out->model[0] ? out->model : "output", out->name);
+        snprintf(desc, sizeof(desc), "%s %s (%s)", out->make[0] ? out->make : tr("Unknown"), out->model[0] ? out->model : "output", out->name);
         lm_resource_post(res, LM_ZXDG_OUTPUT_V1_EVT_DESCRIPTION, desc);
     }
     if (res->version < 3)

@@ -16,6 +16,7 @@
 #include "iconfind.h"
 #include "launchers.h"
 #include "log.h"
+#include "lang.h"
 
 struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 160, .gap = 10, .margin = 8, .icon_bg = LM_DOCK_BG_LIGHT };
 
@@ -627,10 +628,10 @@ static void ensure_launcher(void)
     L->raw_n++;
     struct raw_item *r = &L->raw[0];
     memset(r, 0, sizeof(*r));
-    const char *name = "Launcher";
+    const char *name = tr("Launcher");
     for (int i = 1; i < L->raw_n; i++)
         if (!strcasecmp(L->raw[i].name, name)) {
-            name = "Launchpad";
+            name = tr("Launchpad");
             break;
         }
     snprintf(r->name, sizeof(r->name), "%s", name);
@@ -638,6 +639,17 @@ static void ensure_launcher(void)
     snprintf(r->cmd, sizeof(r->cmd), "@launcher");
     lm_info("dock: the Launcher button was missing, it is back in front");
 }
+
+/* The names of the built-in buttons above, as the dock and the launcher show them (they are keys of the configuration, so they stay
+ * English there and are translated where they are drawn). tools/i18n.py wants a translation for each. */
+__attribute__((unused)) static const char *const builtin_names[] = {
+    N_("Launcher"), N_("Overview"), N_("Terminal"), N_("Files"), N_("Editor"), N_("Calculator"), N_("Images"), N_("Camera"), N_("Record"),
+    N_("Processes"), N_("Settings"), N_("Run"), N_("Disk usage"), N_("Server"), N_("Display"), N_("Shortcuts"), N_("Notifications"), N_("Bluetooth"),
+    N_("Screenshot"), N_("Notes"), N_("Timer"), N_("Smart home"), N_("Archiver"), N_("PDF"), N_("Scanner"), N_("Paint"), N_("Draw"), N_("Solitaire"),
+    N_("Mahjong"), N_("Sokoban"), N_("Reversi"), N_("Tetris"), N_("Chess"), N_("Draughts"), N_("Gomoku"), N_("Synth"), N_("Blocks"), N_("Cameras"),
+    N_("Television"), N_("Weather"), N_("Stocks"), N_("Mail"), N_("Music"), N_("Equalizer"), N_("Photos"), N_("Tom"), N_("Gadgets"), N_("Nine Lives"),
+    N_("Rooftop Tom"), N_("Tom's Cellar"),
+};
 
 /* The built-in launcher buttons as (name, icon, command): parsed once from DEFAULT_LAUNCHER. */
 static struct raw_item default_launcher[LM_LAUNCHER_APPS_MAX];

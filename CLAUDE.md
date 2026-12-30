@@ -56,6 +56,8 @@ the files below. **They are not loaded by themselves: before changing or answeri
 `grep -rn NAME docs/claude/` for a function, setting or test). **A new feature or a changed behaviour is written into the
 matching file, not here** (a new file gets a line in this list); this file stays short (well under 150k characters).
 
+* `docs/claude/translation.md` - Translation of the on-screen texts (src/lang.c, data/lang/*.lang, tools/i18n.py)
+  (every text for the screen goes through tr(); what is translated so far; adding a language or a program)
 * `docs/claude/settings-themes.md` - Configuration, the settings panel, themes, fonts, scale
   (user configuration; settings panel tabs; button shape and colours; themes; double-click time; the default config names every program; buttons as drops of water; the pointer follows a text size button; fonts; output scale (HiDPI))
 * `docs/claude/window-manager.md` - Window manager: animations, tiling, overview, cards, monitors

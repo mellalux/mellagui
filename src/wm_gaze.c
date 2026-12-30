@@ -13,6 +13,7 @@
  * then follows the bubble, and resting the eyes lets go; resting where it was taken, or losing the eyes, puts it back. Which buttons
  * there are, on which edge, and buttons for a key or a program: the [gaze-helper] section of mellagui.conf. */
 #include "wm_priv.h"
+#include "lang.h"
 
 #define GAZE_REST 40                /* in a window: the eyes "stay" while they are this near (px) */
 #define GAZE_AWAY 80                /* after a click: this far before anything fills again */
@@ -30,8 +31,8 @@ struct bar_button {
     char cmd[200];                  /* or the command */
     char value[200];                /* as it is written */
 };
-static const struct bar_button bar_defaults[3] = { { "Right click", 1, 0, 0, "", "@right" }, { "Double click", 2, 0, 0, "", "@double" },
-                                                 { "Drag", 3, 0, 0, "", "@drag" } };
+static const struct bar_button bar_defaults[3] = { { N_("Right click"), 1, 0, 0, "", "@right" }, { N_("Double click"), 2, 0, 0, "", "@double" },
+                                                 { N_("Drag"), 3, 0, 0, "", "@drag" } };
 static struct bar_button bar_own[LM_GAZEBAR_MAX];
 static int bar_own_n;
 static bool bar_left;

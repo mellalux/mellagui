@@ -1,4 +1,5 @@
 #include "exif.h"
+#include "lang.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -334,13 +335,13 @@ int lm_exif_lines(const struct lm_exif *x, char lines[][200], int max)
     char t[200];
     if ((x->make[0] || x->model[0]) && n < max) {
         if (x->make[0] && x->model[0] && !strncasecmp(x->model, x->make, strlen(x->make)))
-            snprintf(t, sizeof(t), "Camera: %s", x->model);
+            snprintf(t, sizeof(t), tr("Camera: %s"), x->model);
         else
-            snprintf(t, sizeof(t), "Camera: %s%s%s", x->make, x->make[0] && x->model[0] ? " " : "", x->model);
+            snprintf(t, sizeof(t), tr("Camera: %s%s%s"), x->make, x->make[0] && x->model[0] ? " " : "", x->model);
         snprintf(lines[n++], 200, "%s", t);
     }
     if (x->lens[0] && n < max)
-        snprintf(lines[n++], 200, "Lens: %s", x->lens);
+        snprintf(lines[n++], 200, tr("Lens: %s"), x->lens);
     if ((x->exposure > 0 || x->fnumber > 0 || x->iso > 0 || x->focal > 0) && n < max) {
         char e[120] = "";
         size_t l = 0;
@@ -357,30 +358,30 @@ int lm_exif_lines(const struct lm_exif *x, char lines[][200], int max)
         if (x->focal > 0) {
             l += (size_t)snprintf(e + l, sizeof(e) - l, "%s%.0f mm", l ? "  " : "", x->focal);
             if (x->focal35 > 0 && fabs(x->focal35 - x->focal) > 0.5)
-                l += (size_t)snprintf(e + l, sizeof(e) - l, " (%.0f mm in 35 mm)", x->focal35);
+                l += (size_t)snprintf(e + l, sizeof(e) - l, tr(" (%.0f mm in 35 mm)"), x->focal35);
         }
         if (x->has_bias && fabs(x->bias) > 0.05)
             l += (size_t)snprintf(e + l, sizeof(e) - l, "%s%+.1f EV", l ? "  " : "", x->bias);
         if (x->flash >= 0 && (x->flash & 1))
             snprintf(e + l, sizeof(e) - l, "%sflash", l ? "  " : "");
-        snprintf(lines[n++], 200, "Exposure: %s", e);
+        snprintf(lines[n++], 200, tr("Exposure: %s"), e);
     }
     if (x->taken[0] && n < max) {
         char d[32];
         fix_date(x->taken, d, sizeof(d));
-        snprintf(lines[n++], 200, "Taken: %s", d);
+        snprintf(lines[n++], 200, tr("Taken: %s"), d);
     }
     if (x->has_gps && n < max) {
         char a[40] = "";
         if (x->has_alt)
             snprintf(a, sizeof(a), "  %.0f m", x->alt);
-        snprintf(lines[n++], 200, "Place: %.5f\xc2\xb0 %c, %.5f\xc2\xb0 %c%s", fabs(x->lat), x->lat < 0 ? 'S' : 'N', fabs(x->lon), x->lon < 0 ? 'W' : 'E', a);
+        snprintf(lines[n++], 200, tr("Place: %.5f\xc2\xb0 %c, %.5f\xc2\xb0 %c%s"), fabs(x->lat), x->lat < 0 ? 'S' : 'N', fabs(x->lon), x->lon < 0 ? 'W' : 'E', a);
     }
     if (x->description[0] && n < max)
-        snprintf(lines[n++], 200, "About: %s", x->description);
+        snprintf(lines[n++], 200, tr("About: %s"), x->description);
     if ((x->artist[0] || x->copyright[0]) && n < max)
-        snprintf(lines[n++], 200, "By: %s%s%s", x->artist, x->artist[0] && x->copyright[0] ? "  " : "", x->copyright);
+        snprintf(lines[n++], 200, tr("By: %s%s%s"), x->artist, x->artist[0] && x->copyright[0] ? "  " : "", x->copyright);
     if (x->software[0] && n < max)
-        snprintf(lines[n++], 200, "Software: %s", x->software);
+        snprintf(lines[n++], 200, tr("Software: %s"), x->software);
     return n;
 }

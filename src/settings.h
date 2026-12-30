@@ -115,6 +115,8 @@
  *   metrics-set     (write only)               "section.name<US>value": set a size in its section of the file (no line when it equals the built-in one)
  *   metrics-reset   (write only)               1 = remove the four size sections from the file
  *                                              Both rewrite only the lines concerned, read the file again (the wm refits windows at once), need a file.
+ *   language        "en" | "et" ...            the language of the on-screen texts ([language] name of the file, lang.h); needs a file
+ *   languages       (read only)                "en|English;et|Eesti": the languages there are
  *   lock-now        (write only)               1 = lock the screen now (refused when no secret is set)
  *   locked          0 | 1                      the screen is locked now (read only)
  *   screen-off      0 | 1                      the monitors are in standby now (screenoff.h; read only)

@@ -8,6 +8,7 @@
 #include "keymap.h"
 #include "wlclip.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 /* ---- UTF-8 ------------------------------------------------------------------------------------------------------------ */
 
@@ -425,7 +426,7 @@ void wltext_click_secret(char *buf, int rel_px, bool extend)
 
 const char *wltext_menu(const char *buf)
 {
-    return buf[0] ? "Cut\nCopy\nPaste\nSelect all\nClear" : "~Cut\n~Copy\nPaste\n~Select all\n~Clear";
+    return buf[0] ? tr("Cut\nCopy\nPaste\nSelect all\nClear") : tr("~Cut\n~Copy\nPaste\n~Select all\n~Clear");
 }
 
 void wltext_menu_do(struct wlclip *clip, char *buf, size_t max, int index)

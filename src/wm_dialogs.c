@@ -1,5 +1,6 @@
 /* Part of the window manager (see wm_priv.h): Suspend / Restart / Shutdown, the About dialog, the session dialog: a round power button in the panel opens a card with round Lock and Exit buttons */
 #include "wm_priv.h"
+#include "lang.h"
 
 /* ---- the session dialog: a round power button in the panel opens a card with round Lock and Exit buttons ---------------- */
 
@@ -227,7 +228,7 @@ struct power_run {
 
 static const char *power_word(int action)
 {
-    return action == LM_LOCK_ACT_SUSPEND ? "Suspend" : action == LM_LOCK_ACT_REBOOT ? "Restart" : "Shutdown";
+    return action == LM_LOCK_ACT_SUSPEND ? trc("power", "Suspend") : action == LM_LOCK_ACT_REBOOT ? trc("power", "Restart") : trc("power", "Shutdown");
 }
 
 static void power_exit(void *data, int status, const char *err)
@@ -240,8 +241,8 @@ static void power_exit(void *data, int status, const char *err)
         if (*err)
             snprintf(msg, sizeof(msg), "%s failed: %s", power_word(pr->action), err);
         else
-            snprintf(msg, sizeof(msg), "%s failed (exit status %d)", power_word(pr->action), WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-        lm_wm_notify(pr->wm, "Session", msg, 10000);
+            snprintf(msg, sizeof(msg), tr("%s failed (exit status %d)"), power_word(pr->action), WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        lm_wm_notify(pr->wm, tr("Session"), msg, 10000);
     }
     free(pr);
 }
@@ -253,7 +254,7 @@ void lm_wm_power_run(struct lm_wm *wm, int action)
     const struct lm_config *c = &wm->srv->config;
     const char *cmd = action == LM_LOCK_ACT_SUSPEND ? c->suspend_cmd : action == LM_LOCK_ACT_REBOOT ? c->reboot_cmd : c->poweroff_cmd;
     if (!cmd || !*cmd) {
-        lm_wm_notify(wm, "Session", "There is no command for that: set it in [commands] of mellagui.conf", 6000);
+        lm_wm_notify(wm, tr("Session"), tr("There is no command for that: set it in [commands] of mellagui.conf"), 6000);
         return;
     }
     lm_info("session: %s", power_word(action));
@@ -264,7 +265,7 @@ void lm_wm_power_run(struct lm_wm *wm, int action)
     pr->action = action;
     if (lm_server_spawn_watch(wm->srv, cmd, power_exit, pr) <= 0) {
         free(pr);
-        lm_wm_notify(wm, "Session", "Could not start the command", 6000);
+        lm_wm_notify(wm, tr("Session"), tr("Could not start the command"), 6000);
     }
 }
 

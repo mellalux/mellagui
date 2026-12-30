@@ -31,6 +31,7 @@
 #include "settings.h"
 #include "sha256.h"
 #include "wm.h"
+#include "lang.h"
 
 #define SALT_LEN 16
 #define HASH_LEN 32
@@ -658,9 +659,9 @@ static void face_done(void *data, const char *output)
         accept(l);                                          /* (unlocks; after Exit it also quits) */
         return;
     }
-    const char *why = !strncmp(output, "no follow", 9) ? "The eyes did not follow the dot." : "Face not recognised.";
+    const char *why = !strncmp(output, "no follow", 9) ? tr("The eyes did not follow the dot.") : tr("Face not recognised.");
     if (again && !lm_screenoff_off(l->srv->screenoff)) {    /* the monitor may still have been dark: once more */
-        snprintf(l->message, sizeof(l->message), "%s Once more...", why);
+        snprintf(l->message, sizeof(l->message), tr("%s Once more..."), why);
         face_delay_start(l, unit_ms() / 40);
         return;
     }
@@ -702,7 +703,7 @@ static void face_look(struct lm_lock *l)
     char *argv[] = { prog, "--check", prints, dots, start, NULL };
     l->face_job = lm_proc_run(l->srv->loop, argv, 9000, face_done, l);
     if (l->face_job) {
-        snprintf(l->message, sizeof(l->message), "Look at the dot and follow it.");
+        snprintf(l->message, sizeof(l->message), tr("Look at the dot and follow it."));
         face_anim_start(l);
     }
 }
@@ -812,7 +813,7 @@ static void accept(struct lm_lock *l)
         if (l->kind == KIND_NONE) {                     /* (no lock of its own: nothing to stay locked with) */
             lock_leave(l);
         } else {                                        /* it stays locked: after the wake-up the secret is asked again */
-            snprintf(l->message, sizeof(l->message), "Suspending...");
+            snprintf(l->message, sizeof(l->message), tr("Suspending..."));
             repaint(l);
         }
         if (l->srv->wm)
@@ -833,7 +834,7 @@ static void accept(struct lm_lock *l)
 static void wrong(struct lm_lock *l, const char *what)
 {
     note_failure(l);
-    snprintf(l->message, sizeof(l->message), "Wrong %s.", what);
+    snprintf(l->message, sizeof(l->message), "%s", !strcmp(what, "PIN") ? tr("Wrong PIN.") : tr("Wrong password."));
     lm_warn("lock: wrong secret (%d in a row)", l->fails);
     repaint(l);
     announce(l);
@@ -863,7 +864,7 @@ static void try_sudo(struct lm_lock *l)
     char *argv[] = { (char *)l->srv->config.sudo_prog, "-k", "-S", "-p", "", "--", "/bin/echo", "ok", NULL };
     l->sudo_job = lm_proc_run_input(l->srv->loop, argv, line, n, 30000, sudo_done, l);
     lm_secure_zero(line, sizeof(line));
-    snprintf(l->message, sizeof(l->message), "%s", l->sudo_job ? "Checking..." : "Cannot run sudo.");
+    snprintf(l->message, sizeof(l->message), "%s", l->sudo_job ? tr("Checking...") : tr("Cannot run sudo."));
     repaint(l);
     announce(l);
 }
@@ -1224,13 +1225,13 @@ void lm_lock_info(const struct lm_lock *l, struct lm_output *out, struct lm_lock
     int wait = wait_seconds(l);
     info->blocked = wait > 0;
     if (wait > 0)
-        snprintf(info->message, sizeof(info->message), "Too many attempts. Try again in %d s.", wait);
+        snprintf(info->message, sizeof(info->message), tr("Too many attempts. Try again in %d s."), wait);
     else if (l->message[0])
         snprintf(info->message, sizeof(info->message), "%s", l->message);
     else if (l->pending_act) {
-        static const char *const what[5] = { "", "quit MellaGUI", "suspend", "restart", "shut down" };
-        snprintf(info->message, sizeof(info->message), "Enter %s to %s. Esc on an empty field cancels.", asks_sudo(l) ? "your password" : "the secret",
-                 what[l->pending_act]);
+        static const char *const what[5] = { "", N_("quit MellaGUI"), N_("suspend"), N_("restart"), N_("shut down") };
+        snprintf(info->message, sizeof(info->message), tr("Enter %s to %s. Esc on an empty field cancels."), asks_sudo(l) ? tr("your password") : tr("the secret"),
+                 tr(what[l->pending_act]));
     }
     info->quit = l->pending_act == LM_LOCK_ACT_QUIT;
     int dot = face_dot(l);

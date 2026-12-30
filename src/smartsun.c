@@ -1,4 +1,5 @@
 #include "smartsun.h"
+#include "lang.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -121,7 +122,7 @@ bool sun_place(double *lat, double *lon, char *name, size_t n)
             if (ok) {
                 *lat = a;
                 *lon = b;
-                snprintf(name, n, "chosen by you");
+                snprintf(name, n, tr("chosen by you"));
                 return true;
             }
         }

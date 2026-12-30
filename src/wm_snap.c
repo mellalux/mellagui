@@ -5,6 +5,7 @@
 #include <math.h>
 
 #include "theme.h"
+#include "lang.h"
 
 /* A zone is a bit set of LM_EDGE_*: LEFT or RIGHT = that half of the usable area, with TOP or BOTTOM added = the quarter in that corner. TOP alone is
  * not a place to tile to: dragging to the top edge maximizes. */

@@ -41,6 +41,7 @@
 #include "server.h"
 #include "settings.h"
 #include "wm.h"
+#include "lang.h"
 
 #define SAVE_DELAY_MS 300
 
@@ -63,7 +64,7 @@ enum key_id {
     K_METRICS, K_METRICS_SET, K_METRICS_RESET,
     K_DOCK_0, K_DOCK_LAST = K_DOCK_0 + LM_DOCK_MAX - 1, K_DOCK_PUT, K_DOCK_DEL, K_DOCK_MOVE, K_DOCK_RESET, K_DOCK_OPTS, K_DOCK_SET, K_GAZE_BAR, K_GAZE_PREVIEW,
     K_CLIP_0, K_CLIP_LAST = K_CLIP_0 + 4, K_CLIP_COUNT, K_CLIP_USE, K_CLIP_DEL, K_CLIP_CLEAR, K_FOCUS_BACK, K_GADGET_RESET,
-    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_TOM_SPAN, K_TOM_DOCK, K_TOM_HIDDEN, K_TOM_NOTES, K_TOM_HOLE, K_TOM_TREE, K_TOM_BOWL, K_TOM_SNOW, K_GAZE, K_GADGET_CLOSE, K_COUNT
+    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_TOM_SPAN, K_TOM_DOCK, K_TOM_HIDDEN, K_TOM_NOTES, K_TOM_HOLE, K_TOM_TREE, K_TOM_BOWL, K_TOM_SNOW, K_GAZE, K_GADGET_CLOSE, K_LANGUAGE, K_LANGUAGES, K_COUNT
 };
 #define VALUE_MAX 3300          /* longest value text (the lists); the wire carries it as one string */
 
@@ -86,6 +87,7 @@ static const char *const key_names[K_COUNT] = {
     [K_KEYS_CAPTURED] = "keys-captured", [K_KEYS_SET] = "keys-set", [K_KEYS_DEL] = "keys-del", [K_KEYS_RESET] = "keys-reset",
     [K_THEME_COLORS] = "theme-colors", [K_THEME_SET] = "theme-set", [K_THEME_DEL] = "theme-del", [K_THEME_RESET] = "theme-reset",
     [K_THEME_NAME] = "theme-name", [K_THEME_LIST] = "theme-list", [K_THEME_USE] = "theme-use", [K_THEME_BUTTONS] = "theme-buttons",
+    [K_LANGUAGE] = "language", [K_LANGUAGES] = "languages",
     [K_FONT_NAME] = "font-name", [K_FONT_FILE] = "font-file", [K_FONT_LOCKED] = "font-locked", [K_FONT_USE] = "font-use", [K_FONT_UI] = "font-ui", [K_FONT_UI_NAME] = "font-ui-name",
     [K_METRICS] = "metrics", [K_METRICS_SET] = "metrics-set", [K_METRICS_RESET] = "metrics-reset",
     [K_DOCK_PUT] = "dock-put", [K_DOCK_DEL] = "dock-del", [K_DOCK_MOVE] = "dock-move", [K_DOCK_RESET] = "dock-reset",
@@ -794,9 +796,9 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
                 break;                                                  /* (a value is one wire message: the rest of a very long list is left out) */
             char note[48] = "";
             if (modes[i].made_up_rate && modes[i].vmin > modes[i].hz)           /* a rate the monitor itself says it does not take */
-                snprintf(note, sizeof(note), "generated, monitor: %d-%d Hz", modes[i].vmin, modes[i].vmax);
+                snprintf(note, sizeof(note), tr("generated, monitor: %d-%d Hz"), modes[i].vmin, modes[i].vmax);
             else
-                snprintf(note, sizeof(note), "%s", modes[i].made_up_rate ? "generated" : modes[i].generated ? "panel shape" : modes[i].preferred ? "preferred" : modes[i].interlaced ? "interlaced" : "");
+                snprintf(note, sizeof(note), "%s", modes[i].made_up_rate ? tr("generated") : modes[i].generated ? tr("panel shape") : modes[i].preferred ? tr("preferred") : modes[i].interlaced ? tr("interlaced") : "");
             snprintf(out + len, n - len, "%s%dx%d@%d|%s", i ? ";" : "", modes[i].w, modes[i].h, modes[i].hz, note);
         }
         break;
@@ -882,6 +884,15 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
     case K_KEYS_SET: case K_KEYS_DEL: case K_KEYS_RESET: break;
     case K_THEME_SET: case K_THEME_DEL: case K_THEME_RESET: case K_THEME_USE: break;
     case K_FONT_USE: break;
+    case K_LANGUAGE: snprintf(out, n, "%s", lm_lang()); break;                 /* [language] name: en | et ... (written too) */
+    case K_LANGUAGES: {                                                        /* "en|English;et|Eesti": the files of data/lang */
+        struct lm_lang_entry e[8];
+        int cnt = lm_lang_list(e, 8);
+        size_t o = 0;
+        for (int i = 0; i < cnt && o + 80 < n; i++)
+            o += (size_t)snprintf(out + o, n - o, "%s%s|%s", i ? ";" : "", e[i].code, e[i].name);
+        break;
+    }
     case K_FONT_UI: snprintf(out, n, "%s", lm_font_ui_choice()); break;        /* the labels: auto | mono | a file (also written) */
     case K_FONT_UI_NAME: snprintf(out, n, "%s", lm_font_ui_name()); break;     /* the file labels are drawn with, or "mono" */
     case K_FONT_NAME: snprintf(out, n, "%s", lm_font_name()); break;           /* the file text is drawn with, or "bitmap" */
@@ -965,7 +976,7 @@ void lm_settings_dump(struct lm_settings *s, char *out, size_t n)
 {
     out[0] = 0;
     for (int k = 0; k < K_COUNT; k++) {
-        if ((k >= K_WS_NAME_1 && k <= K_WS_NAME_8) || k == K_RESOLUTIONS || k == K_AUDIO_OUTS || k == K_SINKS || k == K_SOURCES || (k >= K_DOCK_0 && k <= K_DOCK_LAST) || k == K_DOCK_OPTS || k == K_GAZE_BAR || k == K_KEYS_ACTIONS || k == K_THEME_COLORS || k == K_THEME_LIST || k == K_FONT_NAME || k == K_FONT_FILE || k == K_FONT_UI || k == K_FONT_UI_NAME || k == K_METRICS || (k >= K_KEYS_ROW_0 && k <= K_KEYS_ROW_LAST) || (k >= K_KEYS_HELP_0 && k <= K_KEYS_HELP_LAST) || (k >= K_NOTES_0 && k <= K_NOTES_LAST) || (k >= K_CLIP_0 && k <= K_CLIP_LAST))
+        if ((k >= K_WS_NAME_1 && k <= K_WS_NAME_8) || k == K_RESOLUTIONS || k == K_AUDIO_OUTS || k == K_SINKS || k == K_SOURCES || (k >= K_DOCK_0 && k <= K_DOCK_LAST) || k == K_DOCK_OPTS || k == K_GAZE_BAR || k == K_KEYS_ACTIONS || k == K_THEME_COLORS || k == K_THEME_LIST || k == K_FONT_NAME || k == K_FONT_FILE || k == K_FONT_UI || k == K_FONT_UI_NAME || k == K_LANGUAGES || k == K_METRICS || (k >= K_KEYS_ROW_0 && k <= K_KEYS_ROW_LAST) || (k >= K_KEYS_HELP_0 && k <= K_KEYS_HELP_LAST) || (k >= K_NOTES_0 && k <= K_NOTES_LAST) || (k >= K_CLIP_0 && k <= K_CLIP_LAST))
             continue;                                   /* lists contain spaces and are long: ask for them one by one */
         char v[VALUE_MAX];
         get_value(s, k, v, sizeof(v));
@@ -1978,6 +1989,23 @@ static bool font_op(struct lm_server *srv, int kid, const char *val)
     return true;
 }
 
+/* language en | et ...: [language] name of the file (English needs no line), then the file is read again; the running programs hear `look`. */
+static bool language_op(struct lm_server *srv, const char *val)
+{
+    const char *path = srv->config.conf_path;
+    if (!path || !*path || !strcmp(path, "none") || !srv->reload_config)
+        return false;
+    struct lm_lang_entry e[8];
+    int cnt = lm_lang_list(e, 8);
+    bool known = false;
+    for (int i = 0; i < cnt; i++)
+        known = known || !strcmp(e[i].code, val);
+    if (!known || !lm_confedit_set_key(path, "language", theme_same, "name", "name", !strcmp(val, "en") ? NULL : val))
+        return false;
+    srv->reload_config(srv, true);
+    return true;
+}
+
 /* ---- the size sections, edited from the panel's Sizes page ------------------------------------------------------------------- */
 
 static bool metrics_same(const char *existing, void *ud) { return !strcmp(existing, ud); }
@@ -2385,7 +2413,7 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
             return false;
         const char *tab3 = tab2 ? strchr(tab2 + 1, '\t') : NULL;
         if (!from[0] && tab3)                           /* (what a click on it opens says whose it is) */
-            snprintf(from, sizeof(from), "%s", !strncmp(tab3 + 1, "mail/", 5) ? "Mail" : !strncmp(tab3 + 1, "cctv/", 5) ? "CCTV" : "");
+            snprintf(from, sizeof(from), "%s", !strncmp(tab3 + 1, "mail/", 5) ? tr("Mail") : !strncmp(tab3 + 1, "cctv/", 5) ? "CCTV" : "");
         lm_notelog_from(srv->notelog, from);
         int acct = 0, end = 0, end2 = 0;
         unsigned uid = 0, rgb = 0;
@@ -2406,13 +2434,13 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         if (srv->wm && b != was) {                      /* the answer is a card even while it is on: it says what happened */
             int unread = lm_notelog_unread(srv->notelog);
             if (b) {
-                lm_wm_notify_now(srv->wm, "Do not disturb", "On: notifications are kept, not shown. Super+Ctrl+N lists them.", 3500);
+                lm_wm_notify_now(srv->wm, tr("Do not disturb"), tr("On: notifications are kept, not shown. Super+Ctrl+N lists them."), 3500);
             } else if (unread > 0) {
                 char msg[96];
-                snprintf(msg, sizeof(msg), "Off. %d notification%s came meanwhile (Super+Ctrl+N).", unread, unread == 1 ? "" : "s");
-                lm_wm_notify_now(srv->wm, "Do not disturb", msg, 6000);
+                snprintf(msg, sizeof(msg), trn("Off. %d notification came meanwhile (Super+Ctrl+N).", "Off. %d notifications came meanwhile (Super+Ctrl+N).", unread), unread);
+                lm_wm_notify_now(srv->wm, tr("Do not disturb"), msg, 6000);
             } else {
-                lm_wm_notify_now(srv->wm, "Do not disturb", "Off", 2500);
+                lm_wm_notify_now(srv->wm, tr("Do not disturb"), tr("Off"), 2500);
             }
         }
         return true;
@@ -2470,13 +2498,13 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         if (srv->wm) {
             char msg[160];
             if (left)
-                snprintf(msg, sizeof(msg), "%d added; %d did not fit: the launcher's list is full (%d). Remove some of your own buttons first", added, left,
+                snprintf(msg, sizeof(msg), tr("%d added; %d did not fit: the launcher's list is full (%d). Remove some of your own buttons first"), added, left,
                          LM_LAUNCHER_APPS_MAX);
             else if (added)
-                snprintf(msg, sizeof(msg), "%d MellaGUI program%s added to the launcher", added, added == 1 ? "" : "s");
+                snprintf(msg, sizeof(msg), trn("%d MellaGUI program added to the launcher", "%d MellaGUI programs added to the launcher", added), added);
             else
-                snprintf(msg, sizeof(msg), "The launcher has all of MellaGUI's programs already");
-            lm_wm_notify(srv->wm, "Launcher", msg, 5000);
+                snprintf(msg, sizeof(msg), tr("The launcher has all of MellaGUI's programs already"));
+            lm_wm_notify(srv->wm, tr("Launcher"), msg, 5000);
         }
         return true;
     }
@@ -2512,6 +2540,8 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         return theme_op(srv, k, val);
     case K_FONT_USE: case K_FONT_UI:
         return font_op(srv, k, val);
+    case K_LANGUAGE:
+        return language_op(srv, val);
     case K_METRICS_SET: case K_METRICS_RESET:
         return metrics_op(srv, k, val);
     case K_KEYS_PAGE:

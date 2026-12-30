@@ -22,6 +22,7 @@
 #include "theme.h"
 #include "input.h"
 #include "keymap.h"
+#include "lang.h"
 #include "log.h"
 #include "loop.h"
 #include "output.h"
@@ -262,6 +263,8 @@ static bool conf_line(void *ud, const char *section, const char *key, const char
         return lm_dock_conf(ud, section, key, value);
     if (!strcmp(section, "theme"))
         return lm_theme_conf(ud, section, key, value);
+    if (!strcmp(section, "language"))
+        return lm_lang_conf(key, value);
     if (lm_metrics_section(section))
         return lm_metrics_conf(ud, section, key, value);
     if (!strcmp(section, "font"))
@@ -301,7 +304,10 @@ static int reload_config(struct lm_server *srv, bool quiet)
     static struct lm_metrics before_metrics;
     before_theme = lm_theme;
     before_metrics = lm_metrics;
+    char before_lang[LM_LANG_CODE_MAX];
+    snprintf(before_lang, sizeof(before_lang), "%s", lm_lang());
     lm_theme_reset();
+    lm_lang_reset();
     lm_metrics_reset();
     lm_keys_defaults(&srv->config.keys);
     lm_launch_reset();
@@ -314,7 +320,7 @@ static int reload_config(struct lm_server *srv, bool quiet)
     lm_launch_resolve(&srv->config);
     lm_dock_resolve();
     lm_info("reload: %s read again, %d line(s) ignored", g_conf_path, bad < 0 ? 0 : bad);
-    if (memcmp(&before_theme, &lm_theme, sizeof(lm_theme)) || memcmp(&before_metrics, &lm_metrics, sizeof(lm_metrics)))
+    if (memcmp(&before_theme, &lm_theme, sizeof(lm_theme)) || memcmp(&before_metrics, &lm_metrics, sizeof(lm_metrics)) || strcmp(before_lang, lm_lang()))
         lm_menu_look(srv, lm_theme_generation());       /* the running programs take the new look at once */
     srv->reload_result = bad < 0 ? 0 : bad;
     srv->reloaded = true;
@@ -325,10 +331,10 @@ static int reload_config(struct lm_server *srv, bool quiet)
             return bad < 0 ? 0 : bad;
         char body[96];
         if (bad > 0)
-            snprintf(body, sizeof(body), "%d line(s) ignored, see the log", bad);
+            snprintf(body, sizeof(body), tr("%d line(s) ignored, see the log"), bad);
         else
-            snprintf(body, sizeof(body), "mellagui.conf read again");
-        lm_wm_notify(srv->wm, "Configuration", body, 3000);
+            snprintf(body, sizeof(body), tr("mellagui.conf read again"));
+        lm_wm_notify(srv->wm, tr("Configuration"), body, 3000);
     }
     return bad < 0 ? 0 : bad;
 }

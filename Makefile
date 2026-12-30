@@ -102,7 +102,7 @@ COMP_OBJS := $(patsubst src/%.c,$(BUILD)/src/%.o,$(COMP_SRCS))
 ASAN_OBJS := $(patsubst src/%.c,$(BUILD)/asan/%.o,$(COMP_SRCS))
 
 # Modules shared with the clients (no dependency on server code).
-CLIENT_COMMON_SRCS := src/wire.c src/protocol.c src/log.c src/loop.c src/font.c src/ttf.c src/keymap.c src/conf.c src/theme.c src/metrics.c src/clockfmt.c
+CLIENT_COMMON_SRCS := src/wire.c src/protocol.c src/log.c src/loop.c src/font.c src/ttf.c src/keymap.c src/conf.c src/theme.c src/metrics.c src/clockfmt.c src/lang.c
 # what a program with an Open / Save as list (client/wlpicker.h) needs: the icons, the small pictures and the picture readers ($^ drops repeats)
 PICKER_OBJS = $(BUILD)/client/ficons.o $(BUILD)/client/fthumbs.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o
 CLIENT_COMMON_OBJS := $(patsubst src/%.c,$(BUILD)/src/%.o,$(CLIENT_COMMON_SRCS))
@@ -157,7 +157,7 @@ $(BUILD)/mellagui-calc: $(BUILD)/client/mellagui-calc.o $(BUILD)/client/convert.
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/keymap-test: $(BUILD)/tests/keymap_test.o $(BUILD)/src/keymap.o $(BUILD)/src/font.o $(BUILD)/src/ttf.o $(BUILD)/src/cvt.o $(BUILD)/src/edid.o $(BUILD)/src/ddc.o $(BUILD)/src/mixer.o $(BUILD)/src/sysinfo.o $(BUILD)/src/sha256.o $(BUILD)/src/audio.o $(BUILD)/src/loop.o $(BUILD)/src/log.o
+$(BUILD)/keymap-test: $(BUILD)/tests/keymap_test.o $(BUILD)/src/keymap.o $(BUILD)/src/font.o $(BUILD)/src/ttf.o $(BUILD)/src/cvt.o $(BUILD)/src/edid.o $(BUILD)/src/ddc.o $(BUILD)/src/mixer.o $(BUILD)/src/sysinfo.o $(BUILD)/src/sha256.o $(BUILD)/src/audio.o $(BUILD)/src/loop.o $(BUILD)/src/log.o $(BUILD)/src/lang.o
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
@@ -564,6 +564,8 @@ install-files:
 	sed 's|^Exec=.*|Exec=$(BINDIR)/mellagui|' contrib/mellagui.desktop > $(DESTDIR)$(DATADIR)/wayland-sessions/mellagui.desktop
 	chmod 644 $(DESTDIR)$(DATADIR)/wayland-sessions/mellagui.desktop
 	$(INSTALL) -m 644 $(INSTALL_DOCS) $(DESTDIR)$(DOCDIR)/
+	$(INSTALL) -d $(DESTDIR)$(DATADIR)/mellagui/lang
+	$(INSTALL) -m 644 data/lang/*.lang $(DESTDIR)$(DATADIR)/mellagui/lang/
 	$(INSTALL) -d $(DESTDIR)$(DATADIR)/mellagui/cellar
 	$(INSTALL) -m 644 data/cellar/level-0.lvl $(DESTDIR)$(DATADIR)/mellagui/cellar/
 	@style="$(PAM_STYLE)"; \
@@ -608,6 +610,7 @@ uninstall:
 	rm -f $(DESTDIR)$(UNITDIR)/mellagui-greetd.service $(DESTDIR)$(SYSCONFDIR)/sysusers.d/mellagui-greeter.conf \
 	    $(DESTDIR)$(SYSCONFDIR)/tmpfiles.d/mellagui-greeter.conf $(DESTDIR)$(DATADIR)/wayland-sessions/mellagui.desktop
 	rm -rf $(DESTDIR)$(DOCDIR)
+	rm -f $(DESTDIR)$(DATADIR)/mellagui/lang/*.lang
 	rm -f $(DESTDIR)$(DATADIR)/mellagui/cellar/level-0.lvl
 ifeq ($(DESTDIR),)
 	@if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload; fi

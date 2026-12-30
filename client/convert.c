@@ -1,5 +1,6 @@
 /* convert.c - the unit converter's tables, the conversion, the exchange rates and their fetching (see convert.h). */
 #include "convert.h"
+#include "../src/lang.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -21,102 +22,102 @@ static struct cv_unit u_length[] = {
     { "mm", "millimetre", 0.001, 0, false },        { "cm", "centimetre", 0.01, 0, false },     { "m", "metre", 1, 0, false },
     { "km", "kilometre", 1000, 0, false },          { "\xc2\xb5m", "micrometre", 1e-6, 0, false },
     { "in", "inch", 0.0254, 0, false },             { "ft", "foot", 0.3048, 0, false },          { "yd", "yard", 0.9144, 0, false },
-    { "mi", "mile", 1609.344, 0, false },           { "nmi", "nautical mile", 1852, 0, false },
-    { "au", "astronomical unit", 149597870700.0, 0, false }, { "ly", "light-year", 9460730472580800.0, 0, false },
+    { "mi", "mile", 1609.344, 0, false },           { "nmi", N_("nautical mile"), 1852, 0, false },
+    { "au", N_("astronomical unit"), 149597870700.0, 0, false }, { "ly", "light-year", 9460730472580800.0, 0, false },
 };
 static struct cv_unit u_area[] = {
-    { "mm\xc2\xb2", "square millimetre", 1e-6, 0, false }, { "cm\xc2\xb2", "square centimetre", 1e-4, 0, false },
-    { "m\xc2\xb2", "square metre", 1, 0, false },          { "a", "are", 100, 0, false },               { "ha", "hectare", 1e4, 0, false },
-    { "km\xc2\xb2", "square kilometre", 1e6, 0, false },   { "in\xc2\xb2", "square inch", 6.4516e-4, 0, false },
-    { "ft\xc2\xb2", "square foot", 0.09290304, 0, false }, { "yd\xc2\xb2", "square yard", 0.83612736, 0, false },
-    { "acre", "acre", 4046.8564224, 0, false },            { "mi\xc2\xb2", "square mile", 2589988.110336, 0, false },
+    { "mm\xc2\xb2", N_("square millimetre"), 1e-6, 0, false }, { "cm\xc2\xb2", N_("square centimetre"), 1e-4, 0, false },
+    { "m\xc2\xb2", N_("square metre"), 1, 0, false },          { "a", "are", 100, 0, false },               { "ha", "hectare", 1e4, 0, false },
+    { "km\xc2\xb2", N_("square kilometre"), 1e6, 0, false },   { "in\xc2\xb2", N_("square inch"), 6.4516e-4, 0, false },
+    { "ft\xc2\xb2", N_("square foot"), 0.09290304, 0, false }, { "yd\xc2\xb2", N_("square yard"), 0.83612736, 0, false },
+    { "acre", "acre", 4046.8564224, 0, false },            { "mi\xc2\xb2", N_("square mile"), 2589988.110336, 0, false },
 };
 static struct cv_unit u_volume[] = {
     { "mL", "millilitre", 0.001, 0, false },      { "cL", "centilitre", 0.01, 0, false },     { "dL", "decilitre", 0.1, 0, false },
-    { "L", "litre", 1, 0, false },                { "m\xc2\xb3", "cubic metre", 1000, 0, false }, { "cm\xc2\xb3", "cubic centimetre", 0.001, 0, false },
-    { "tsp", "teaspoon (US)", 0.00492892159375, 0, false },   { "tbsp", "tablespoon (US)", 0.01478676478125, 0, false },
-    { "fl oz", "fluid ounce (US)", 0.0295735295625, 0, false }, { "cup", "cup (US)", 0.2365882365, 0, false },
-    { "pt US", "pint (US)", 0.473176473, 0, false },  { "qt US", "quart (US)", 0.946352946, 0, false },
-    { "gal US", "gallon (US)", 3.785411784, 0, false }, { "pt UK", "pint (UK)", 0.56826125, 0, false },
-    { "gal UK", "gallon (UK)", 4.54609, 0, false },    { "ft\xc2\xb3", "cubic foot", 28.316846592, 0, false },
-    { "in\xc2\xb3", "cubic inch", 0.016387064, 0, false },
+    { "L", "litre", 1, 0, false },                { "m\xc2\xb3", N_("cubic metre"), 1000, 0, false }, { "cm\xc2\xb3", N_("cubic centimetre"), 0.001, 0, false },
+    { "tsp", N_("teaspoon (US)"), 0.00492892159375, 0, false },   { "tbsp", N_("tablespoon (US)"), 0.01478676478125, 0, false },
+    { N_("fl oz"), N_("fluid ounce (US)"), 0.0295735295625, 0, false }, { "cup", N_("cup (US)"), 0.2365882365, 0, false },
+    { N_("pt US"), N_("pint (US)"), 0.473176473, 0, false },  { N_("qt US"), N_("quart (US)"), 0.946352946, 0, false },
+    { N_("gal US"), N_("gallon (US)"), 3.785411784, 0, false }, { N_("pt UK"), N_("pint (UK)"), 0.56826125, 0, false },
+    { N_("gal UK"), N_("gallon (UK)"), 4.54609, 0, false },    { "ft\xc2\xb3", N_("cubic foot"), 28.316846592, 0, false },
+    { "in\xc2\xb3", N_("cubic inch"), 0.016387064, 0, false },
 };
 static struct cv_unit u_mass[] = {
     { "mg", "milligram", 1e-6, 0, false },        { "g", "gram", 0.001, 0, false },          { "kg", "kilogram", 1, 0, false },
     { "t", "tonne", 1000, 0, false },             { "ct", "carat", 0.0002, 0, false },       { "oz", "ounce", 0.028349523125, 0, false },
-    { "lb", "pound", 0.45359237, 0, false },      { "st", "stone", 6.35029318, 0, false },   { "oz t", "troy ounce", 0.0311034768, 0, false },
-    { "ton US", "short ton", 907.18474, 0, false }, { "ton UK", "long ton", 1016.0469088, 0, false },
+    { "lb", "pound", 0.45359237, 0, false },      { "st", "stone", 6.35029318, 0, false },   { N_("oz t"), N_("troy ounce"), 0.0311034768, 0, false },
+    { N_("ton US"), N_("short ton"), 907.18474, 0, false }, { N_("ton UK"), N_("long ton"), 1016.0469088, 0, false },
 };
 static struct cv_unit u_temp[] = {
-    { "\xc2\xb0" "C", "degree Celsius", 1, 273.15, false }, { "\xc2\xb0" "F", "degree Fahrenheit", F59, 459.67 * F59, false },
-    { "K", "kelvin", 1, 0, false },                         { "\xc2\xb0" "R", "degree Rankine", F59, 0, false },
+    { "\xc2\xb0" "C", N_("degree Celsius"), 1, 273.15, false }, { "\xc2\xb0" "F", N_("degree Fahrenheit"), F59, 459.67 * F59, false },
+    { "K", "kelvin", 1, 0, false },                         { "\xc2\xb0" "R", N_("degree Rankine"), F59, 0, false },
 };
 static struct cv_unit u_speed[] = {
-    { "m/s", "metre per second", 1, 0, false },   { "km/h", "kilometre per hour", 1 / 3.6, 0, false },
-    { "mph", "mile per hour", 0.44704, 0, false }, { "kn", "knot", 1852.0 / 3600.0, 0, false },
-    { "ft/s", "foot per second", 0.3048, 0, false }, { "Mach", "speed of sound (sea level)", 340.29, 0, false },
+    { "m/s", N_("metre per second"), 1, 0, false },   { "km/h", N_("kilometre per hour"), 1 / 3.6, 0, false },
+    { "mph", N_("mile per hour"), 0.44704, 0, false }, { "kn", "knot", 1852.0 / 3600.0, 0, false },
+    { "ft/s", N_("foot per second"), 0.3048, 0, false }, { N_("Mach"), N_("speed of sound (sea level)"), 340.29, 0, false },
 };
 static struct cv_unit u_time[] = {
     { "\xc2\xb5s", "microsecond", 1e-6, 0, false }, { "ms", "millisecond", 0.001, 0, false }, { "s", "second", 1, 0, false },
     { "min", "minute", 60, 0, false },             { "h", "hour", 3600, 0, false },          { "d", "day", 86400, 0, false },
-    { "wk", "week", 604800, 0, false },            { "mo", "month (average)", 2629746, 0, false },
-    { "yr", "year (365.2425 days)", 31556952, 0, false },
+    { "wk", "week", 604800, 0, false },            { "mo", N_("month (average)"), 2629746, 0, false },
+    { "yr", N_("year (365.2425 days)"), 31556952, 0, false },
 };
 static struct cv_unit u_data[] = {
     { "bit", "bit", 0.125, 0, false },            { "B", "byte", 1, 0, false },             { "kB", "kilobyte", 1e3, 0, false },
     { "MB", "megabyte", 1e6, 0, false },          { "GB", "gigabyte", 1e9, 0, false },      { "TB", "terabyte", 1e12, 0, false },
-    { "PB", "petabyte", 1e15, 0, false },         { "KiB", "kibibyte", 1024.0, 0, false },  { "MiB", "mebibyte", 1048576.0, 0, false },
-    { "GiB", "gibibyte", 1073741824.0, 0, false }, { "TiB", "tebibyte", 1099511627776.0, 0, false },
-    { "kbit", "kilobit", 125, 0, false },          { "Mbit", "megabit", 125e3, 0, false },  { "Gbit", "gigabit", 125e6, 0, false },
+    { "PB", "petabyte", 1e15, 0, false },         { N_("KiB"), "kibibyte", 1024.0, 0, false },  { N_("MiB"), "mebibyte", 1048576.0, 0, false },
+    { N_("GiB"), "gibibyte", 1073741824.0, 0, false }, { N_("TiB"), "tebibyte", 1099511627776.0, 0, false },
+    { "kbit", "kilobit", 125, 0, false },          { N_("Mbit"), "megabit", 125e3, 0, false },  { N_("Gbit"), "gigabit", 125e6, 0, false },
 };
 static struct cv_unit u_energy[] = {
     { "J", "joule", 1, 0, false },                { "kJ", "kilojoule", 1e3, 0, false },     { "MJ", "megajoule", 1e6, 0, false },
-    { "cal", "calorie", 4.184, 0, false },        { "kcal", "kilocalorie", 4184, 0, false }, { "Wh", "watt-hour", 3600, 0, false },
-    { "kWh", "kilowatt-hour", 3.6e6, 0, false },  { "BTU", "British thermal unit", 1055.05585262, 0, false },
-    { "eV", "electronvolt", 1.602176634e-19, 0, false }, { "ft lbf", "foot-pound", 1.3558179483314, 0, false },
+    { "cal", "calorie", 4.184, 0, false },        { "kcal", "kilocalorie", 4184, 0, false }, { N_("Wh"), "watt-hour", 3600, 0, false },
+    { "kWh", "kilowatt-hour", 3.6e6, 0, false },  { "BTU", N_("British thermal unit"), 1055.05585262, 0, false },
+    { "eV", "electronvolt", 1.602176634e-19, 0, false }, { N_("ft lbf"), "foot-pound", 1.3558179483314, 0, false },
 };
 static struct cv_unit u_power[] = {
     { "W", "watt", 1, 0, false },                 { "kW", "kilowatt", 1e3, 0, false },      { "MW", "megawatt", 1e6, 0, false },
-    { "hp", "horsepower (mechanical)", 745.69987158227, 0, false }, { "PS", "horsepower (metric)", 735.49875, 0, false },
-    { "BTU/h", "BTU per hour", 0.29307107017, 0, false }, { "kcal/h", "kilocalorie per hour", 1.1622222222, 0, false },
+    { "hp", N_("horsepower (mechanical)"), 745.69987158227, 0, false }, { "PS", N_("horsepower (metric)"), 735.49875, 0, false },
+    { "BTU/h", N_("BTU per hour"), 0.29307107017, 0, false }, { "kcal/h", N_("kilocalorie per hour"), 1.1622222222, 0, false },
 };
 static struct cv_unit u_pressure[] = {
-    { "Pa", "pascal", 1, 0, false },              { "hPa", "hectopascal", 100, 0, false },  { "kPa", "kilopascal", 1e3, 0, false },
+    { N_("Pa"), "pascal", 1, 0, false },              { "hPa", "hectopascal", 100, 0, false },  { "kPa", "kilopascal", 1e3, 0, false },
     { "MPa", "megapascal", 1e6, 0, false },       { "bar", "bar", 1e5, 0, false },          { "mbar", "millibar", 100, 0, false },
-    { "atm", "atmosphere", 101325, 0, false },    { "psi", "pound per square inch", 6894.757293168, 0, false },
-    { "mmHg", "millimetre of mercury", 133.322387415, 0, false }, { "inHg", "inch of mercury", 3386.389, 0, false },
+    { "atm", "atmosphere", 101325, 0, false },    { "psi", N_("pound per square inch"), 6894.757293168, 0, false },
+    { "mmHg", N_("millimetre of mercury"), 133.322387415, 0, false }, { "inHg", N_("inch of mercury"), 3386.389, 0, false },
 };
 static struct cv_unit u_angle[] = {
     { "deg", "degree", 1, 0, false },             { "rad", "radian", 180.0 / M_PI, 0, false }, { "grad", "gradian", 0.9, 0, false },
-    { "arcmin", "minute of arc", 1.0 / 60, 0, false }, { "arcsec", "second of arc", 1.0 / 3600, 0, false }, { "turn", "full turn", 360, 0, false },
+    { "arcmin", N_("minute of arc"), 1.0 / 60, 0, false }, { "arcsec", N_("second of arc"), 1.0 / 3600, 0, false }, { "turn", N_("full turn"), 360, 0, false },
 };
 static struct cv_unit u_freq[] = {
-    { "Hz", "hertz", 1, 0, false },               { "kHz", "kilohertz", 1e3, 0, false },    { "MHz", "megahertz", 1e6, 0, false },
-    { "GHz", "gigahertz", 1e9, 0, false },        { "rpm", "revolution per minute", 1.0 / 60, 0, false },
+    { N_("Hz"), "hertz", 1, 0, false },               { "kHz", "kilohertz", 1e3, 0, false },    { "MHz", "megahertz", 1e6, 0, false },
+    { "GHz", "gigahertz", 1e9, 0, false },        { "rpm", N_("revolution per minute"), 1.0 / 60, 0, false },
 };
 static struct cv_unit u_fuel[] = {
-    { "L/100km", "litres per 100 km", 100, 0, true }, { "km/L", "kilometres per litre", 1, 0, false },
-    { "mpg US", "miles per gallon (US)", 1.609344 / 3.785411784, 0, false }, { "mpg UK", "miles per gallon (UK)", 1.609344 / 4.54609, 0, false },
+    { "L/100km", N_("litres per 100 km"), 100, 0, true }, { "km/L", N_("kilometres per litre"), 1, 0, false },
+    { N_("mpg US"), N_("miles per gallon (US)"), 1.609344 / 3.785411784, 0, false }, { N_("mpg UK"), N_("miles per gallon (UK)"), 1.609344 / 4.54609, 0, false },
 };
 
 #define CAT(name, arr, f, t) { name, arr, (int)(sizeof(arr) / sizeof(arr[0])), f, t }
 
 struct cv_cat cv_cats[] = {
-    { "Currency", u_currency, 0, 0, 0 },
-    CAT("Length", u_length, 3, 8),
-    CAT("Area", u_area, 2, 7),
-    CAT("Volume", u_volume, 3, 12),
-    CAT("Mass", u_mass, 2, 6),
-    CAT("Temperature", u_temp, 0, 1),
-    CAT("Speed", u_speed, 1, 2),
-    CAT("Time", u_time, 4, 3),
-    CAT("Data", u_data, 4, 9),
-    CAT("Energy", u_energy, 4, 1),
-    CAT("Power", u_power, 1, 3),
-    CAT("Pressure", u_pressure, 4, 7),
-    CAT("Angle", u_angle, 0, 1),
-    CAT("Frequency", u_freq, 0, 4),
-    CAT("Fuel economy", u_fuel, 0, 2),
+    { N_("Currency"), u_currency, 0, 0, 0 },
+    CAT(N_("Length"), u_length, 3, 8),
+    CAT(N_("Area"), u_area, 2, 7),
+    CAT(N_("Volume"), u_volume, 3, 12),
+    CAT(N_("Mass"), u_mass, 2, 6),
+    CAT(N_("Temperature"), u_temp, 0, 1),
+    CAT(N_("Speed"), u_speed, 1, 2),
+    CAT(N_("Time"), u_time, 4, 3),
+    CAT(N_("Data"), u_data, 4, 9),
+    CAT(N_("Energy"), u_energy, 4, 1),
+    CAT(N_("Power"), u_power, 1, 3),
+    CAT(N_("Pressure"), u_pressure, 4, 7),
+    CAT(N_("Angle"), u_angle, 0, 1),
+    CAT(N_("Frequency"), u_freq, 0, 4),
+    CAT(N_("Fuel economy"), u_fuel, 0, 2),
 };
 const int cv_ncats = (int)(sizeof(cv_cats) / sizeof(cv_cats[0]));
 
@@ -189,15 +190,15 @@ void cv_format(int cat, const struct cv_unit *u, double v, char *out, size_t n)
 /* ---- exchange rates ------------------------------------------------------------------------------------------------------- */
 
 static const struct { const char *code, *name; } NAMES[] = {
-    { "EUR", "Euro" },             { "USD", "US dollar" },          { "JPY", "Japanese yen" },       { "BGN", "Bulgarian lev" },
-    { "CZK", "Czech koruna" },     { "DKK", "Danish krone" },       { "GBP", "Pound sterling" },     { "HUF", "Hungarian forint" },
-    { "PLN", "Polish zloty" },     { "RON", "Romanian leu" },       { "SEK", "Swedish krona" },      { "CHF", "Swiss franc" },
-    { "ISK", "Icelandic krona" },  { "NOK", "Norwegian krone" },    { "TRY", "Turkish lira" },       { "AUD", "Australian dollar" },
-    { "BRL", "Brazilian real" },   { "CAD", "Canadian dollar" },    { "CNY", "Chinese yuan" },       { "HKD", "Hong Kong dollar" },
-    { "IDR", "Indonesian rupiah" }, { "ILS", "Israeli shekel" },    { "INR", "Indian rupee" },       { "KRW", "South Korean won" },
-    { "MXN", "Mexican peso" },     { "MYR", "Malaysian ringgit" },  { "NZD", "New Zealand dollar" }, { "PHP", "Philippine peso" },
-    { "SGD", "Singapore dollar" }, { "THB", "Thai baht" },          { "ZAR", "South African rand" }, { "RUB", "Russian rouble" },
-    { "HRK", "Croatian kuna" },    { "BTC", "Bitcoin" },            { "ETH", "Ether" },
+    { "EUR", N_("Euro") },             { "USD", N_("US dollar") },          { "JPY", N_("Japanese yen") },       { "BGN", N_("Bulgarian lev") },
+    { "CZK", N_("Czech koruna") },     { "DKK", N_("Danish krone") },       { "GBP", N_("Pound sterling") },     { "HUF", N_("Hungarian forint") },
+    { "PLN", N_("Polish zloty") },     { "RON", N_("Romanian leu") },       { "SEK", N_("Swedish krona") },      { "CHF", N_("Swiss franc") },
+    { "ISK", N_("Icelandic krona") },  { "NOK", N_("Norwegian krone") },    { "TRY", N_("Turkish lira") },       { "AUD", N_("Australian dollar") },
+    { "BRL", N_("Brazilian real") },   { "CAD", N_("Canadian dollar") },    { "CNY", N_("Chinese yuan") },       { "HKD", N_("Hong Kong dollar") },
+    { "IDR", N_("Indonesian rupiah") }, { "ILS", N_("Israeli shekel") },    { "INR", N_("Indian rupee") },       { "KRW", N_("South Korean won") },
+    { "MXN", N_("Mexican peso") },     { "MYR", N_("Malaysian ringgit") },  { "NZD", N_("New Zealand dollar") }, { "PHP", N_("Philippine peso") },
+    { "SGD", N_("Singapore dollar") }, { "THB", N_("Thai baht") },          { "ZAR", N_("South African rand") }, { "RUB", N_("Russian rouble") },
+    { "HRK", N_("Croatian kuna") },    { "BTC", N_("Bitcoin") },            { "ETH", N_("Ether") },
 };
 
 static const struct { const char *id, *code; } CRYPTO[] = { { "bitcoin", "BTC" }, { "ethereum", "ETH" } };
@@ -451,8 +452,8 @@ bool cv_fetch_start(struct cv_fetch *f)
         dup2(out[1], 2);
         signal(SIGPIPE, SIG_DFL);
         execvp(argv[0], (char *const *)argv);
-        static const char no[] = "curl: could not be started (is it installed?)\n";
-        if (write(1, no, sizeof(no) - 1) < 0) {}
+        const char *no = tr("curl: could not be started (is it installed?)\n");
+        if (write(1, no, strlen(no)) < 0) {}
         _exit(127);
     }
     close(out[1]);
@@ -503,7 +504,7 @@ bool cv_fetch_poll(struct cv_fetch *f, struct cv_rates *r, bool *ok, char *err, 
         if (k < 0 && errno == EAGAIN) {
             if (time(NULL) - f->started < FETCH_LIMIT_S)
                 return false;
-            snprintf(err, en, "%s", "The rates took too long to come");
+            snprintf(err, en, "%s", tr("The rates took too long to come"));
             cv_fetch_stop(f);
             return true;
         }
@@ -533,7 +534,7 @@ bool cv_fetch_poll(struct cv_fetch *f, struct cv_rates *r, bool *ok, char *err, 
             size_t l = strcspn(c, "\r\n");
             snprintf(err, en, "%.*s", (int)(l < 120 ? l : 120), c);
         } else {
-            snprintf(err, en, "%s", "No rates in the answer");
+            snprintf(err, en, "%s", tr("No rates in the answer"));
         }
     }
     free(f->buf);

@@ -47,6 +47,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 /* ---- layout list helpers (pure) ---------------------------------------------------------------------------- */
 
@@ -387,7 +388,7 @@ static int selftest(void)
 #define DEFAULT_H 470                                   /* (the tab list scrolls when it does not fit) */
 #define SIDE_W 140
 #define MAX_WIDGETS 180
-#define MAX_KV 280
+#define MAX_KV 300
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
 enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, PAGE_WS, N_PAGES };
@@ -1594,6 +1595,22 @@ static void build_clock(struct app *a, int x, int y, int w)
     }
     y += ROW_H + 6;
     add_note(a, x, y, w, "The calendar is mellagui-calendar, started with the desktop; another program: [commands] calendar = ... in mellagui.conf.");
+    y += ROW_H + 8;
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, tr("Language"));
+    y += ROW_H;
+    {
+        char list[256];
+        snprintf(list, sizeof(list), "%s", kv_get(a, "languages"));
+        char *save = NULL;
+        int i = 0;
+        for (char *e = strtok_r(list, ";", &save); e && i < 4; e = strtok_r(NULL, ";", &save), i++) {
+            char *name = strchr(e, '|');
+            if (!name)
+                continue;
+            *name++ = 0;
+            add_radio(a, x + i * w / 4, y, w / 4, name, "language", e, !strcmp(kv_get(a, "language"), e));
+        }
+    }
 }
 
 /* "HH:MM" -> minutes after midnight rounded down to 15, def when it is not a time */

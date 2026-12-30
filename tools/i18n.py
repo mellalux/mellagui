@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Every on-screen text of the translated sources goes through tr() / trc() / trn() / N_() (src/lang.h), and data/lang/*.lang holds it.
+
+    tools/i18n.py               check (exit status 1: something is missing)
+    tools/i18n.py --candidates  the literals that look like text and are neither marked nor listed in tools/i18n-notext.txt
+    tools/i18n.py --keys        the texts that are marked, with their file
+
+A literal "looks like text" when it has two words or starts like one, or is passed to a function that draws. One that is not for the
+screen (a command, a name in a file or on the wire) and yet looks so is listed in tools/i18n-notext.txt as `file<TAB>"literal"`.
+Log messages, the headless control socket's replies and protocol errors are left out by the names of their functions: they stay English.
+"""
+import glob
+import os
+import re
+import sys
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+# The sources that are translated. A program is added here when its texts have been marked.
+SCOPE = ['src/*.c', 'client/mellagui-calc.c', 'client/convert.c', 'client/wlwin.c', 'client/wltext.c', 'client/wlclip.c']
+# Whole files with nothing for the screen: protocol tables, readers of file formats, the headless test backend.
+NOT_GUI = {'src/protocol.c', 'src/backend_headless.c', 'src/font.c', 'src/gl.c', 'src/logind.c', 'src/dmabuf.c', 'src/edid.c', 'src/wlc.c',
+           'src/jpeg.c', 'src/ttf.c', 'src/mp4.c', 'src/mp4read.c', 'src/h264dec.c', 'src/h264enc.c'}
+NOTEXT = os.path.join(ROOT, 'tools', 'i18n-notext.txt')
+
+MARK = {'tr': (0,), 'N_': (0,), 'trc': (1,), 'trn': (0, 1)}
+QUIET = re.compile(r'^(lm_info|lm_warn|lm_error|lm_debug|lm_trace|LM_LOG|getenv|setenv|unsetenv|strcmp|strncmp|strcasecmp|strncasecmp|strstr|'
+                   r'strcasestr|memcmp|sscanf|fopen|assert|_Static_assert|ctl_reply|lm_resource_post_error|lm_client_post_error|fail|FAIL|'
+                   r'BAD|CHECK|werr|bus_call|meminfo_value|proc_value|after_prefix|after|lm_conf_parse)$')
+DRAWS = re.compile(r'(draw_text|draw_string|wlwin_text|text_centered|add_line|menu_fill|lm_wm_notify|_text$|_text_bold$|_text_c$|label)')
+TOKEN = re.compile(r'(?P<c>//[^\n]*|/\*.*?\*/)|(?P<pp>^[ \t]*#[ \t]*include[^\n]*)|(?P<s>"(?:\\.|[^"\\\n])*")|'
+                   r"(?P<ch>'(?:\\.|[^'\\\n])*')|(?P<id>[A-Za-z_]\w*)|(?P<nl>\n)|(?P<p>\S)", re.S | re.M)
+
+
+def literals(path):
+    """(line, text as written without the quotes, the calls around it, the argument's number in the innermost one)"""
+    with open(path, encoding='utf-8') as f:
+        src = f.read()
+    out, stack, ident, line, joined = [], [], None, 1, False
+    for m in TOKEN.finditer(src):
+        kind, t = m.lastgroup, m.group()
+        if kind in ('c', 'pp', 'nl'):
+            line += t.count('\n')
+            continue
+        if kind == 's':
+            if joined:
+                out[-1][1] += t[1:-1]
+            else:
+                out.append([line, t[1:-1], [s[0] for s in stack], stack[-1][1] if stack else 0])
+            joined = True
+            continue
+        joined = False
+        if kind == 'id':
+            ident = t
+            continue
+        if t == '(':
+            stack.append([ident or '', 0])
+        elif t in '{[':
+            stack.append(['', 0] if not stack or t == '[' else ['{' + stack[-1][0], 0])
+        elif t in ')}]' and stack:
+            stack.pop()
+        elif t == ',' and stack:
+            stack[-1][1] += 1
+        ident = None
+    return out
+
+
+def files():
+    out = []
+    for pat in SCOPE:
+        out += sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, pat)))
+    return [f for f in out if f not in NOT_GUI]
+
+
+def looks_like_text(s, calls):
+    bare = re.sub(r'%[-+ #0-9.*]*(hh|h|ll|l|z)?[a-zA-Z%]|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\.', ' ', s)
+    if not re.search(r'[A-Za-z]{2}', bare):
+        return False
+    if calls and DRAWS.search(calls[-1]):
+        return True
+    return bool(re.search(r'[A-Za-z]{2,}[,.:]? +[A-Za-z(]|^\W*[A-Z][a-z]', bare.strip()))
+
+
+def scan():
+    marked, loose = [], []
+    for name in files():
+        for line, s, calls, arg in literals(os.path.join(ROOT, name)):
+            inner = calls[-1] if calls else ''
+            if inner in MARK and arg in MARK[inner]:
+                ctx = ''
+                marked.append((name, line, ctx, s, inner, arg))
+            elif inner == 'trc' and arg == 0:
+                marked.append((name, line, None, s, inner, arg))
+            elif inner and QUIET.match(inner):
+                continue
+            elif looks_like_text(s, calls):
+                loose.append((name, line, s))
+    # a trc's context belongs to the text after it; a trn's two texts belong together
+    keys, ctx, one = {}, '', None
+    for name, line, c, s, fn, arg in marked:
+        if c is None:
+            ctx = s
+            continue
+        if fn == 'trn' and arg == 0:
+            one = s
+            continue
+        key = (ctx, one, s) if fn == 'trn' and arg == 1 else (ctx, s, None)
+        keys.setdefault(key, (name, line))
+        ctx, one = '', None
+    return keys, loose
+
+
+def unescape(s):
+    """A C string literal's contents as text."""
+    s = re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), s)
+    raw = re.sub(rb'\\(x[0-9a-fA-F]{1,2}|.)', lambda m: bytes([int(m.group(1)[1:], 16)]) if m.group(1)[:1] == b'x' else
+                 {b'n': b'\n', b't': b'\t', b'r': b'\r', b'0': b'\0'}.get(m.group(1), m.group(1)), s.encode(), flags=re.S)
+    return raw.decode()
+
+
+def conversions(s):
+    return [m.group(1) + m.group(2) for m in re.finditer(r'%(?!%)[-+ #0-9.\']*(\*?(?:hh|h|ll|l|z)?)([a-zA-Z])', s.replace('%%', ''))]
+
+
+def read_lang(path):
+    table, bad = {}, []
+    q = r'"((?:\\.|[^"\\])*)"'
+    line_re = re.compile(r'^(\w*)\s*' + q + r'(?:\s+' + q + r')?\s*=\s*' + q + r'(?:\s+' + q + r')?\s*$')
+    with open(path, encoding='utf-8') as f:
+        for no, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line[0] in '#@':
+                continue
+            m = line_re.match(line)
+            if not m or bool(m.group(3)) != bool(m.group(5)):
+                bad.append('%s:%d: not a translation line' % (path, no))
+                continue
+            ctx, one, many, val, vmany = (unescape(g) if g else g for g in m.groups())
+            ctx = ctx or ''
+            if conversions(one) != conversions(val or '') or (many and conversions(many) != conversions(vmany)):
+                bad.append('%s:%d: the %% conversions differ' % (path, no))
+            if (ctx, one, many) in table:
+                bad.append('%s:%d: twice' % (path, no))
+            table[(ctx, one, many)] = val
+    return table, bad
+
+
+def notext():
+    if not os.path.exists(NOTEXT):
+        return set()
+    with open(NOTEXT, encoding='utf-8') as f:
+        return {tuple(l.rstrip('\n').split('\t', 1)) for l in f if '\t' in l and not l.startswith('#')}
+
+
+def main():
+    keys, loose = scan()
+    skip = notext()
+    loose = [(f, l, s) for f, l, s in loose if (f, '"%s"' % s) not in skip]
+    if '--keys' in sys.argv:
+        for (ctx, one, many), (name, line) in keys.items():
+            print('%s:%d\t%s"%s"%s' % (name, line, ctx + ' ' if ctx else '', one, ' "%s"' % many if many else ''))
+        return 0
+    if '--candidates' in sys.argv:
+        for f, l, s in loose:
+            print('%s:%d\t"%s"' % (f, l, s))
+        return 0
+    problems = ['%s:%d: text that is not marked: "%s"' % x for x in loose]
+    wanted = {(c, unescape(o), unescape(m) if m else None): at for (c, o, m), at in keys.items()}
+    for path in sorted(glob.glob(os.path.join(ROOT, 'data', 'lang', '*.lang'))):
+        table, bad = read_lang(path)
+        rel = os.path.relpath(path, ROOT)
+        problems += bad
+        problems += ['%s: no translation of "%s" (%s:%d)' % (rel, k[1], *at) for k, at in wanted.items() if k not in table]
+    for p in problems:
+        print(p)
+    print('%d marked texts, %d problem(s)' % (len(wanted), len(problems)))
+    return 1 if problems else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -38,6 +38,7 @@
 #include "util.h"
 #include "wm.h"
 #include "xdg.h"
+#include "lang.h"
 
 #define XDG_MAX_PENDING_CONFIGURES 128
 #define XDG_POPUP_MAX_DEPTH        32
@@ -1416,7 +1417,7 @@ static void ping_hung_fire(void *data)
 {
     struct wm_base *b = data;
     if (b->ping_pending && b->xdg && xdg_wm(b->xdg))
-        lm_wm_notify(xdg_wm(b->xdg), "Not responding", "A program does not answer. Press the close button of its window again to force it to quit.", 6000);
+        lm_wm_notify(xdg_wm(b->xdg), tr("Not responding"), tr("A program does not answer. Press the close button of its window again to force it to quit."), 6000);
 }
 
 /* A polite request to close (xdg_toplevel.close) with a ping after it. A program that has not answered a ping for XDG_HUNG_MS is hung and cannot

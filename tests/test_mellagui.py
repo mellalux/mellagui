@@ -81,7 +81,7 @@ def setUpModule():
     os.environ['MELLAGUI_EDIT_RAIL'] = '0'
     os.environ['MELLAGUI_TERM_STATUS'] = '0'                          # (the terminal's status bar changes its height; TestTerminalTabs turns it on)
     os.environ['MELLAGUI_FONT'] = 'bitmap'                           # the pixel tests know the built-in 8x16 font (TestFont picks others)
-    for leaked in ('MELLAGUI_FONT_UI', 'MELLAGUI_CONFIG', 'MELLAGUI_LOG_FILE', 'MELLAGUI_AUTO_LOG'):           # the tests may run inside a MellaGUI session, which exports its own choices to every program it starts:
+    for leaked in ('MELLAGUI_LANG', 'MELLAGUI_LANG_DIR', 'MELLAGUI_FONT_UI', 'MELLAGUI_CONFIG', 'MELLAGUI_LOG_FILE', 'MELLAGUI_AUTO_LOG'):           # the tests may run inside a MellaGUI session, which exports its own choices to every program it starts:
         os.environ.pop(leaked, None)                                  # (the labels' font would win over a test's `ui = mono`, and a program started by hand would read the real config)
     os.environ['MELLAGUI_ICON_PATH'] = os.path.join(tmp, 'no-icons')  # the dock finds no icons of programs installed on this machine
     os.environ['MELLAGUI_APPS_DIRS'] = os.path.join(tmp, 'no-apps')    # the launcher's search finds none of the programs and files of this machine
@@ -53696,6 +53696,43 @@ class TestEqualizer(Base):
         self.key(self.SPACE)
         st = self.wait(lambda s: 'could not start' in s['msg'])
         self.assertEqual(st['state']['enabled'], '0')
+
+
+class TestLang(Base):
+    """Translations (src/lang.h): the sources and data/lang agree, the language comes from [language] and changes at once."""
+
+    def test_every_text_is_marked_and_translated(self):
+        r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'i18n.py')], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_language_of_the_file_and_the_switch(self):
+        conf = os.path.join(tmp, 'lang.conf')
+        with open(conf, 'w') as f:
+            f.write('[language]\nname = et\n')
+        _, ctl, _ = self.private_compositor('mellagui-lang', '--config', conf, '--exec', os.path.join(ROOT, 'build', 'mellagui-calc'))
+
+        def title():
+            for _ in range(150):
+                w = ctl.windows()['windows']
+                if w:
+                    return w[0]['title']
+                time.sleep(0.02)
+
+        def becomes(want):
+            for _ in range(150):
+                if title() == want:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(title(), want)
+        becomes('Kalkulaator')
+        ctl.cmd('settings language en')
+        becomes('Calculator')
+        with open(conf) as f:
+            self.assertNotIn('name', f.read())                  # English needs no line
+        ctl.cmd('settings language et')
+        becomes('Kalkulaator')
+        with self.assertRaises(RuntimeError):
+            ctl.cmd('settings language nothere')
 
 
 if __name__ == '__main__':

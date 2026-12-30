@@ -47,6 +47,7 @@
 #include "wlwin.h"
 #include "convert.h"
 #include "wlrail.h"
+#include "../src/lang.h"
 
 /* ---- engine ---------------------------------------------------------------------------- */
 
@@ -875,12 +876,12 @@ static void sci_fmt(double v, char *out, size_t n)
 static void sci_spell(const struct sci *c, const char *s, const unsigned char *len, int ntok, char *out, size_t n)
 {
     static const struct { const char *in, *out; } SP[] = {
-        { "*", "\xc3\x97" }, { "/", "\xc3\xb7" }, { "ans", "Ans" }, { "^2", "\xc2\xb2" }, { "^3", "\xc2\xb3" },     /* (the bitmap font has no pi, root or superscript minus) */
-        { "mod", " mod " }, { "^(-1)", "^-1" },
+        { "*", "\xc3\x97" }, { "/", "\xc3\xb7" }, { "ans", N_("Ans") }, { "^2", "\xc2\xb2" }, { "^3", "\xc2\xb3" },     /* (the bitmap font has no pi, root or superscript minus) */
+        { "mod", N_(" mod ") }, { "^(-1)", "^-1" },
     };
     static const struct { const char *in, *out; } PW[] = {
-        { "&", " AND " }, { "|", " OR " }, { "^", " XOR " }, { "~", "NOT " }, { "nand", " NAND " }, { "nor", " NOR " }, { "<<", " << " },
-        { ">>", " >> " }, { "rol", " RoL " }, { "ror", " RoR " }, { "%", " mod " },
+        { "&", N_(" AND ") }, { "|", N_(" OR ") }, { "^", N_(" XOR ") }, { "~", N_("NOT ") }, { "nand", N_(" NAND ") }, { "nor", N_(" NOR ") }, { "<<", " << " },
+        { ">>", " >> " }, { "rol", N_(" RoL ") }, { "ror", N_(" RoR ") }, { "%", N_(" mod ") },
     };
     size_t o = 0;
     out[0] = 0;
@@ -896,7 +897,7 @@ static void sci_spell(const struct sci *c, const char *s, const unsigned char *l
         for (size_t k = 0; c->prog_words && k < sizeof(PW) / sizeof(PW[0]); k++)
             if (!strcmp(tok, PW[k].in))
                 show = PW[k].out;
-        int w = snprintf(out + o, n - o, "%s", show);
+        int w = snprintf(out + o, n - o, "%s", show == tok ? show : tr(show));
         if (w < 0 || (size_t)w >= n - o)
             break;
         o += (size_t)w;
@@ -1586,7 +1587,7 @@ static const struct keydef CKEYS[] = {
     { '4', "4", 1, 0, 1, K_DIGIT },  { '5', "5", 1, 1, 1, K_DIGIT },  { '6', "6", 1, 2, 1, K_DIGIT },   { '*', "\xc3\x97", 1, 3, 1, K_OP },
     { '1', "1", 2, 0, 1, K_DIGIT },  { '2', "2", 2, 1, 1, K_DIGIT },  { '3', "3", 2, 2, 1, K_DIGIT },   { '-', "-", 2, 3, 1, K_OP },
     { '0', "0", 3, 0, 1, K_DIGIT },  { '.', ".", 3, 1, 1, K_DIGIT },  { '=', "=", 3, 2, 1, K_EQUALS },  { '+', "+", 3, 3, 1, K_OP },
-    { 'C', "C", 4, 0, 1, K_CLEAR },  { '<', "<-", 4, 1, 1, K_BACK },  { 'n', "+/-", 4, 2, 1, K_FUNC },  { 'y', "Copy", 4, 3, 1, K_MEM },
+    { 'C', "C", 4, 0, 1, K_CLEAR },  { '<', "<-", 4, 1, 1, K_BACK },  { 'n', "+/-", 4, 2, 1, K_FUNC },  { 'y', N_("Copy"), 4, 3, 1, K_MEM },
 };
 #define N_CKEYS ((int)(sizeof(CKEYS) / sizeof(CKEYS[0])))
 
@@ -1603,7 +1604,7 @@ struct skeydef {
     int rspan;                  /* (0 = 1) */
 };
 static const struct skeydef SKEYS[] = {
-    { "2nd", NULL, NULL, NULL, '2', 0, 0, 1, K_UNARY, 0 },       { "Deg", NULL, NULL, NULL, 'D', 0, 1, 1, K_MEM, 0 },
+    { "2nd", NULL, NULL, NULL, '2', 0, 0, 1, K_UNARY, 0 },       { N_("Deg"), NULL, NULL, NULL, 'D', 0, 1, 1, K_MEM, 0 },
     { "pi", NULL, "pi", NULL, 0, 0, 2, 1, K_FUNC, 0 },
     { "sin", "asin", "sin(", "asin(", 0, 1, 0, 1, K_FUNC, 0 },  { "cos", "acos", "cos(", "acos(", 0, 1, 1, 1, K_FUNC, 0 },
     { "tan", "atan", "tan(", "atan(", 0, 1, 2, 1, K_FUNC, 0 },
@@ -1613,7 +1614,7 @@ static const struct skeydef SKEYS[] = {
     { "sqrt", "cbrt", "sqrt(", "cbrt(", 0, 3, 2, 1, K_FUNC, 0 },
     { "1/x", NULL, "^(-1)", NULL, 0, 4, 0, 1, K_FUNC, 0 },      { "n!", NULL, "!", NULL, 0, 4, 1, 1, K_FUNC, 0 },
     { "+/-", NULL, NULL, NULL, 'n', 4, 2, 1, K_FUNC, 0 },
-    { "Ans", NULL, "ans", NULL, 0, 5, 0, 1, K_MEM, 0 },         { "EE", NULL, "E", NULL, 0, 5, 1, 1, K_FUNC, 0 },
+    { N_("Ans"), NULL, "ans", NULL, 0, 5, 0, 1, K_MEM, 0 },         { "EE", NULL, "E", NULL, 0, 5, 1, 1, K_FUNC, 0 },
     { "mod", NULL, "mod", NULL, 0, 5, 2, 1, K_OP, 0 },
     { "C", NULL, NULL, NULL, 'C', 0, 3, 1, K_CLEAR, 0 },        { "<-", NULL, NULL, NULL, '<', 0, 4, 1, K_BACK, 0 },
     { "(", NULL, "(", NULL, 0, 0, 5, 1, K_FUNC, 0 },            { ")", NULL, ")", NULL, 0, 0, 6, 1, K_FUNC, 0 },
@@ -1642,9 +1643,9 @@ static const struct skeydef PKEYS[] = {
     { "XOR", NULL, "^", NULL, 0, 1, 2, 1, K_OP, 0 },        { "NOT", NULL, "~", NULL, 0, 1, 3, 1, K_OP, 0 },
     { "NAND", NULL, "nand", NULL, 0, 2, 0, 1, K_OP, 0 },    { "NOR", NULL, "nor", NULL, 0, 2, 1, 1, K_OP, 0 },
     { "<<", NULL, "<<", NULL, 0, 2, 2, 1, K_UNARY, 0 },     { ">>", NULL, ">>", NULL, 0, 2, 3, 1, K_UNARY, 0 },
-    { "mod", NULL, "%", NULL, 0, 3, 0, 1, K_OP, 0 },        { "RoL", NULL, "rol", NULL, 0, 3, 1, 1, K_UNARY, 0 },
-    { "RoR", NULL, "ror", NULL, 0, 3, 2, 1, K_UNARY, 0 },   { "Ans", NULL, "ans", NULL, 0, 3, 3, 1, K_MEM, 0 },
-    { "QWORD", NULL, NULL, NULL, 'W', 4, 0, 2, K_FUNC, 0 }, { "Signed", NULL, NULL, NULL, 'S', 4, 2, 2, K_FUNC, 0 },
+    { "mod", NULL, "%", NULL, 0, 3, 0, 1, K_OP, 0 },        { N_("RoL"), NULL, "rol", NULL, 0, 3, 1, 1, K_UNARY, 0 },
+    { N_("RoR"), NULL, "ror", NULL, 0, 3, 2, 1, K_UNARY, 0 },   { N_("Ans"), NULL, "ans", NULL, 0, 3, 3, 1, K_MEM, 0 },
+    { "QWORD", NULL, NULL, NULL, 'W', 4, 0, 2, K_FUNC, 0 }, { N_("Signed"), NULL, NULL, NULL, 'S', 4, 2, 2, K_FUNC, 0 },
     { "HEX", NULL, NULL, NULL, 'H', 5, 0, 1, K_FUNC, 0 },   { "DEC", NULL, NULL, NULL, 'D', 5, 1, 1, K_FUNC, 0 },
     { "OCT", NULL, NULL, NULL, 'O', 5, 2, 1, K_FUNC, 0 },   { "BIN", NULL, NULL, NULL, 'B', 5, 3, 1, K_FUNC, 0 },
     { "D", NULL, "D", NULL, 0, 0, 4, 1, K_DIGIT, 0 }, { "E", NULL, "E", NULL, 0, 0, 5, 1, K_DIGIT, 0 }, { "F", NULL, "F", NULL, 0, 0, 6, 1, K_DIGIT, 0 },
@@ -1681,7 +1682,7 @@ enum { MODE_CALC, MODE_SCI, MODE_CONV, MODE_PROG, N_MODES };
 static const char *const MODE_NAME[N_MODES] = { "calc", "scientific", "convert", "programmer" };
 static const int MODE_ORDER[N_MODES] = { MODE_CALC, MODE_SCI, MODE_PROG, MODE_CONV };   /* on the rail, for Tab and Ctrl+1..4 */
 static const int BASES[4] = { 16, 10, 8, 2 };
-static const char *const BASE_NAME[4] = { "HEX", "DEC", "OCT", "BIN" };
+static const char *const BASE_NAME[4] = { N_("HEX"), N_("DEC"), N_("OCT"), N_("BIN") };
 
 /* The rail: the four modes, the tape, and copy / paste. */
 enum { R_CALC, R_SCI, R_PROG, R_CONV, R_TAPE, R_COPY, R_PASTE, R_COUNT };
@@ -1913,7 +1914,7 @@ static void maybe_fetch(struct app *a, bool force)
         return;
     a->tried = now;
     if (!cv_fetch_start(&a->fetch))
-        snprintf(a->rate_err, sizeof(a->rate_err), "%s", "curl could not be started");
+        snprintf(a->rate_err, sizeof(a->rate_err), "%s", tr("curl could not be started"));
     a->win.redraw = true;
 }
 
@@ -1948,13 +1949,13 @@ static void rates_status(const struct app *a, char *out, size_t n, bool *bad)
             strftime(when, sizeof(when), " \xc2\xb7 got %d.%m.", &tm);
     }
     if (a->fetch.pid > 0)
-        snprintf(out, n, "%s", "Fetching the rates...");
+        snprintf(out, n, "%s", tr("Fetching the rates..."));
     else if (a->rates.n == 0) {
         *bad = a->rate_err[0] != 0;
-        snprintf(out, n, "%s", a->rate_err[0] ? a->rate_err : "No rates yet");
+        snprintf(out, n, "%s", a->rate_err[0] ? a->rate_err : tr("No rates yet"));
     } else if (a->rate_err[0]) {
         *bad = true;
-        snprintf(out, n, "Offline: ECB %s%s", a->rates.date[0] ? a->rates.date : "?", when);
+        snprintf(out, n, tr("Offline: ECB %s%s"), a->rates.date[0] ? a->rates.date : "?", when);
     } else {
         snprintf(out, n, "ECB %s%s", a->rates.date[0] ? a->rates.date : "?", when);
     }
@@ -2040,6 +2041,9 @@ struct conv_layout {
     int keys_top;
 };
 
+/* A small button's width: what it is in English, or more when its (translated) text needs it. */
+static int pill_w(const char *text, int usual) { return LM_MAX(usual, lm_font_text_width(tr(text)) + 16); }
+
 static struct conv_layout conv_layout(const struct app *a)
 {
     struct conv_layout l;
@@ -2049,13 +2053,14 @@ static struct conv_layout conv_layout(const struct app *a)
     l.from = (struct rect){ PAD, y, w, BOX_H };
     l.from_unit = (struct rect){ PAD + 8, y + BOX_H - 8 - 24, LM_MIN(96, w / 2 - 8), 24 };
     y += BOX_H + 6;
-    l.swap = (struct rect){ PAD, y, 76, 24 };
+    l.swap = (struct rect){ PAD, y, pill_w(N_("\xe2\x86\x91\xe2\x86\x93 Swap"), 76), 24 };
     y += 24 + 6;
     l.to = (struct rect){ PAD, y, w, BOX_H };
     l.to_unit = (struct rect){ PAD + 8, y + BOX_H - 8 - 24, LM_MIN(96, w / 2 - 8), 24 };
     y += BOX_H + 6;
     l.status = (struct rect){ PAD, y, w, 0 };
-    l.refresh = (struct rect){ PAD + w - 76, y, 76, 0 };
+    int rw = pill_w(N_("Refresh"), 76);
+    l.refresh = (struct rect){ PAD + w - rw, y, rw, 0 };
     if (a->cat == cv_currency_cat()) {
         l.status.h = l.refresh.h = 24;
         y += 24 + 6;
@@ -2150,7 +2155,8 @@ static int layout(const struct app *a, struct item *it)
     }
     if (a->tape_on) {
         struct rect t = tape_rect(a);
-        it[n++] = (struct item){ HIT_TAPE_CLEAR, { t.x + t.w - 8 - 56, t.y + 6, 56, 24 } };
+        int cw = pill_w(N_("Clear"), 56);
+        it[n++] = (struct item){ HIT_TAPE_CLEAR, { t.x + t.w - 8 - cw, t.y + 6, cw, 24 } };
         int rows = tape_rows_shown(a), top = t.y + 36;
         for (int k = 0; k < rows && n < MAX_ITEMS; k++) {             /* the newest at the top, the older ones under it (the wheel goes down to them) */
             int i = a->tape.n - 1 - a->tape_scroll - k;
@@ -2190,6 +2196,9 @@ static void draw_text_in(struct app *a, struct rect r, const char *s, int scale,
     wlwin_text(&a->win, x, r.y + (r.h - LM_FONT_H * scale) / 2, s, scale, color, 0);
 }
 
+/* A value on the display: the word it shows instead of a number is kept in English inside (the tests, the clipboard) and translated here. */
+static const char *shown_value(const char *s) { return strcmp(s, "Error") ? s : tr("Error"); }
+
 /* The end of a text that does not fit in `room` pixels. */
 static const char *tail_fit(const char *s, int room)
 {
@@ -2207,6 +2216,7 @@ enum { B_KEY, B_PILL, B_SMALL_KEY };     /* a key (label as big as fits), a pill
 static void drop_button(struct app *a, struct rect r, const char *label, uint32_t base, uint32_t lit, int id, int hover, int style)
 {
     bool pill = style == B_PILL;
+    label = tr(label);                                                  /* every button's text can have a translation */
     uint32_t bg = base;
     if (id == hover)
         bg = a->press == id ? lm_mix_rgb(base, 0x000000, 0.25) : lit;
@@ -2216,6 +2226,12 @@ static void drop_button(struct app *a, struct rect r, const char *label, uint32_
         ls = 1;
     int tw = lm_font_text_width(label) * ls;
     int x = r.x + (r.w - tw) / 2;
+    if (tw > r.w - 12 && !pill) {                                        /* a long (translated) text on a key of fixed size: in smaller letters */
+        double size = LM_CLAMP((double)(r.w - 8) / tw, 0.7, 1.0);
+        int sw = wlwin_text_sized_w(&a->win, label, size, false);
+        wlwin_text_sized(&a->win, r.x + LM_MAX((r.w - sw) / 2, 3), r.y + (r.h - (int)(LM_FONT_H * size + 0.5)) / 2, label, size, false, lm_theme.on_colour, r.w - 6);
+        return;
+    }
     wlwin_text(&a->win, LM_MAX(x, r.x + 6), r.y + (r.h - LM_FONT_H * ls) / 2, label, ls, lm_theme.on_colour, r.w - 12);
 }
 
@@ -2257,9 +2273,9 @@ static void paint_sci(struct app *a, int hover, const struct item *it, int n)
     char expr[SCI_MAX + 8], res[64];
     bool final;
     sci_display(&a->sci, expr, sizeof(expr), res, sizeof(res), &final);
-    wlwin_text(w, d.x + 12, d.y + 6, a->sci.deg ? "DEG" : "RAD", 1, COL_DIM, 0);    /* what the angles are, and 2nd while it is on */
+    wlwin_text(w, d.x + 12, d.y + 6, a->sci.deg ? tr("DEG") : tr("RAD"), 1, COL_DIM, 0);    /* what the angles are, and 2nd while it is on */
     if (a->sci.second)
-        wlwin_text(w, d.x + 12 + lm_font_text_width("DEG") + 10, d.y + 6, "2nd", 1, COL_ACCENT, 0);
+        wlwin_text(w, d.x + 12 + lm_font_text_width(a->sci.deg ? tr("DEG") : tr("RAD")) + 10, d.y + 6, tr("2nd"), 1, COL_ACCENT, 0);
     int room = d.w - 24 - 80;
     int escale = !final && lm_font_text_width(expr) * 2 <= d.w - 24 && d.h >= 90 ? 2 : 1;    /* the expression big while it is typed */
     const char *e = tail_fit(expr, escale == 2 ? d.w - 24 : room + 70);
@@ -2285,7 +2301,7 @@ static void paint_sci(struct app *a, int hover, const struct item *it, int n)
         key_colors(k->kind, &base, &lite);
         const char *label = a->sci.second && k->label2 ? k->label2 : k->label;
         if (k->act == 'D')
-            label = a->sci.deg ? "Deg" : "Rad";
+            label = a->sci.deg ? tr("Deg") : tr("Rad");
         if ((k->act == '2' && a->sci.second) || (a->sci.second && k->label2))
             base = lm_theme.btn_purple, lite = lm_theme.btn_purple_lit;  /* 2nd is on: it, and the keys it changed, in its colour */
         drop_button(a, it[i].r, label, base, lite, it[i].id, hover, k->col < 3 ? B_SMALL_KEY : B_KEY);
@@ -2304,10 +2320,10 @@ static void paint_prog(struct app *a, int hover, const struct item *it, int n)
     struct prog_layout l = prog_layout(a);
     struct rect d = l.display;
     round_rect(a, d, 12, COL_DISPLAY);
-    static const char *const words[] = { "BYTE", "WORD", "DWORD", "QWORD" };
+    static const char *const words[] = { N_("BYTE"), N_("WORD"), N_("DWORD"), N_("QWORD") };
     int wi = g->bits == 8 ? 0 : g->bits == 16 ? 1 : g->bits == 32 ? 2 : 3;
     char tag[48];
-    snprintf(tag, sizeof(tag), "%s  %s  %s", BASE_NAME[g->base == 16 ? 0 : g->base == 10 ? 1 : g->base == 8 ? 2 : 3], words[wi], g->is_signed ? "signed" : "unsigned");
+    snprintf(tag, sizeof(tag), "%s  %s  %s", tr(BASE_NAME[g->base == 16 ? 0 : g->base == 10 ? 1 : g->base == 8 ? 2 : 3]), tr(words[wi]), g->is_signed ? tr("signed") : tr("unsigned"));
     wlwin_text(w, d.x + 12, d.y + 6, tag, 1, COL_DIM, 0);
     char expr[SCI_MAX + 8];
     if (g->e.done)
@@ -2321,7 +2337,7 @@ static void paint_prog(struct app *a, int hover, const struct item *it, int n)
     bool have = prog_current(g, &v);
     char big[96];
     if (g->e.error)
-        snprintf(big, sizeof(big), "Error");
+        snprintf(big, sizeof(big), tr("Error"));
     else if (have)
         prog_fmt(g, v, g->base, true, big, sizeof(big));
     else
@@ -2336,7 +2352,7 @@ static void paint_prog(struct app *a, int hover, const struct item *it, int n)
         if (on || HIT_BASE + i == hover)
             wlwin_round_fill(w, r.x, r.y + 1, r.w, r.h - 2, 9, on ? lm_mix_rgb(COL_DISPLAY, COL_ACCENT, 0.25) : lm_mix_rgb(COL_DISPLAY, COL_TEXT, 0.08));
         int ty = r.y + (r.h - LM_FONT_H) / 2;
-        wlwin_text(w, r.x + 10, ty, BASE_NAME[i], 1, on ? COL_ACCENT : COL_DIM, 0);
+        wlwin_text(w, r.x + 10, ty, tr(BASE_NAME[i]), 1, on ? COL_ACCENT : COL_DIM, 0);
         if (have) {
             char t[96];
             prog_fmt(g, v, BASES[i], true, t, sizeof(t));
@@ -2370,7 +2386,7 @@ static void paint_prog(struct app *a, int hover, const struct item *it, int n)
         if (k->act == 'W')
             label = words[wi];
         else if (k->act == 'S')
-            label = g->is_signed ? "Signed" : "Unsigned";
+            label = g->is_signed ? tr("Signed") : tr("Unsigned");
         bool on = (k->act == 'H' && g->base == 16) || (k->act == 'D' && g->base == 10) || (k->act == 'O' && g->base == 8) || (k->act == 'B' && g->base == 2);
         if (on)
             base = lm_theme.btn_blue, lite = lm_theme.btn_blue_lit;
@@ -2387,11 +2403,11 @@ static void paint_box(struct app *a, struct rect box, struct rect ub, const stru
     round_rect(a, box, 12, COL_DISPLAY);
     int room = box.w - 24;
     int scale = lm_font_text_width(value) * 2 <= room ? 2 : 1;
-    const char *v = scale == 1 ? tail_fit(value, room) : value;
+    const char *v = scale == 1 ? tail_fit(shown_value(value), room) : shown_value(value);
     struct rect top = { box.x, box.y + 4, box.w, LM_FONT_H * 2 + 2 };
     draw_text_in(a, top, v, scale, error ? lm_theme.error : COL_TEXT, true);
     char label[24];
-    snprintf(label, sizeof(label), "%s \xe2\x96\xbe", u->sym);
+    snprintf(label, sizeof(label), "%s \xe2\x96\xbe", tr(u->sym));
     drop_button(a, ub, label, lm_theme.btn_teal, lm_theme.btn_teal_lit, id, hover, B_PILL);
     int nx = ub.x + ub.w + 8, nroom = box.x + box.w - 12 - nx;
     int ny = ub.y + (ub.h - LM_FONT_H) / 2;
@@ -2399,7 +2415,7 @@ static void paint_box(struct app *a, struct rect box, struct rect ub, const stru
         const char *s = tail_fit(sum, nroom);
         wlwin_text(&a->win, box.x + box.w - 12 - lm_font_text_width(s), ny, s, 1, COL_DIM, 0);
     } else {
-        wlwin_text(&a->win, nx, ny, u->name, 1, COL_DIM, nroom);
+        wlwin_text(&a->win, nx, ny, tr(u->name), 1, COL_DIM, nroom);
     }
 }
 
@@ -2409,7 +2425,7 @@ static void paint_conv(struct app *a, int hover, const struct item *it, int n)
     struct conv_layout l = conv_layout(a);
     if (a->pick != PICK_NONE) {
         round_rect(a, l.picker, 12, COL_DISPLAY);
-        const char *title = a->pick == PICK_CAT ? "Convert what?" : a->pick == PICK_FROM ? "From" : "To";
+        const char *title = a->pick == PICK_CAT ? tr("Convert what?") : a->pick == PICK_FROM ? tr("From") : tr("To");
         wlwin_text_bold(w, l.picker.x + 12, l.picker.y + 10, title, 1, COL_TEXT, l.picker.w - 60);
         int cur = a->pick == PICK_CAT ? a->cat : unit_index(a, a->pick == PICK_TO);
         for (int i = 0; i < n; i++) {
@@ -2432,7 +2448,7 @@ static void paint_conv(struct app *a, int hover, const struct item *it, int n)
         return;
     }
     char label[48];
-    snprintf(label, sizeof(label), "%s \xe2\x96\xbe", cv_cats[a->cat].name);
+    snprintf(label, sizeof(label), "%s \xe2\x96\xbe", tr(cv_cats[a->cat].name));
     drop_button(a, l.cat, label, lm_theme.btn_slate, lm_theme.btn_slate_lit, HIT_CAT, hover, B_PILL);
 
     char value[64], result[64];
@@ -2440,11 +2456,11 @@ static void paint_conv(struct app *a, int hover, const struct item *it, int n)
     conv_result(a, result, sizeof(result));
     const char *sum = a->conv.expr[0] && !a->conv.done && !a->conv.error ? a->conv.expr : NULL;
     paint_box(a, l.from, l.from_unit, unit_of(a, false), value, sum, a->conv.error, HIT_FROM_UNIT, hover);
-    drop_button(a, l.swap, "\xe2\x86\x91\xe2\x86\x93 Swap", lm_theme.btn_purple, lm_theme.btn_purple_lit, HIT_SWAP, hover, B_PILL);
+    drop_button(a, l.swap, tr("\xe2\x86\x91\xe2\x86\x93 Swap"), lm_theme.btn_purple, lm_theme.btn_purple_lit, HIT_SWAP, hover, B_PILL);
     double one;
     if (cv_convert(unit_of(a, false), unit_of(a, true), 1, &one) && !(a->cat == cv_currency_cat() && a->rates.n == 0)) {
         char rate[96];                                                   /* what one of it is */
-        snprintf(rate, sizeof(rate), "1 %s = %.6g %s", unit_of(a, false)->sym, one, unit_of(a, true)->sym);
+        snprintf(rate, sizeof(rate), "1 %s = %.6g %s", tr(unit_of(a, false)->sym), one, tr(unit_of(a, true)->sym));
         int x0 = l.swap.x + l.swap.w + 8, room = l.from.x + l.from.w - x0;
         const char *r = tail_fit(rate, room);
         wlwin_text(w, l.from.x + l.from.w - lm_font_text_width(r), l.swap.y + (l.swap.h - LM_FONT_H) / 2, r, 1, COL_DIM, 0);
@@ -2455,7 +2471,7 @@ static void paint_conv(struct app *a, int hover, const struct item *it, int n)
         bool bad;
         rates_status(a, st, sizeof(st), &bad);
         wlwin_text(w, l.status.x + 4, l.status.y + (l.status.h - LM_FONT_H) / 2, st, 1, bad ? lm_theme.error : COL_DIM, l.refresh.x - l.status.x - 12);
-        drop_button(a, l.refresh, a->fetch.pid > 0 ? "..." : "Refresh", lm_theme.btn_green, lm_theme.btn_green_lit, HIT_REFRESH, hover, B_PILL);
+        drop_button(a, l.refresh, a->fetch.pid > 0 ? "..." : tr("Refresh"), lm_theme.btn_green, lm_theme.btn_green_lit, HIT_REFRESH, hover, B_PILL);
     }
     for (int i = 0; i < n; i++) {
         if (it[i].id < HIT_CKEY || it[i].id >= HIT_CKEY + N_CKEYS)
@@ -2474,15 +2490,15 @@ static void paint_tape(struct app *a, int hover, const struct item *it, int n)
     struct wlwin *w = &a->win;
     struct rect t = tape_rect(a);
     round_rect(a, t, 12, COL_DISPLAY);
-    wlwin_text_bold(w, t.x + 12, t.y + 10, "Tape", 1, COL_TEXT, 0);
+    wlwin_text_bold(w, t.x + 12, t.y + 10, tr("Tape"), 1, COL_TEXT, 0);
     if (a->tape.n == 0) {
-        wlwin_text(w, t.x + 12, t.y + 40, "Every sum ended with =", 1, COL_DIM, t.w - 20);
-        wlwin_text(w, t.x + 12, t.y + 40 + LM_FONT_H + 4, "is written here.", 1, COL_DIM, t.w - 20);
+        wlwin_text(w, t.x + 12, t.y + 40, tr("Every sum ended with ="), 1, COL_DIM, t.w - 20);
+        wlwin_text(w, t.x + 12, t.y + 40 + LM_FONT_H + 4, tr("is written here."), 1, COL_DIM, t.w - 20);
     }
     for (int i = 0; i < n; i++) {
         int id = it[i].id;
         if (id == HIT_TAPE_CLEAR) {
-            drop_button(a, it[i].r, "Clear", lm_theme.btn_red, lm_theme.btn_red_lit, id, hover, B_PILL);
+            drop_button(a, it[i].r, tr("Clear"), lm_theme.btn_red, lm_theme.btn_red_lit, id, hover, B_PILL);
         } else if (id >= HIT_TAPE) {
             int k = id - HIT_TAPE;
             struct rect r = it[i].r;
@@ -2529,8 +2545,8 @@ static void ic_tape(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[R_COUNT] = { "Calculator  Ctrl+1", "Scientific  Ctrl+2", "Programmer  Ctrl+3", "Convert units and money  Ctrl+4",
-                                               "Tape  Ctrl+T", "Copy the answer  Ctrl+C", "Paste a number  Ctrl+V" };
+    static const char *const tips[R_COUNT] = { N_("Calculator  Ctrl+1"), N_("Scientific  Ctrl+2"), N_("Programmer  Ctrl+3"), N_("Convert units and money  Ctrl+4"),
+                                               N_("Tape  Ctrl+T"), N_("Copy the answer  Ctrl+C"), N_("Paste a number  Ctrl+V") };
     static void (*const icons[R_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_calc, NULL, NULL, wlrail_ic_swap, ic_tape, wlrail_ic_copy, wlrail_ic_paste };
     const uint32_t base[R_COUNT] = { lm_theme.btn_blue, lm_theme.btn_purple, lm_theme.btn_green, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_slate };
     const uint32_t lite[R_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_green_lit, lm_theme.btn_teal_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_slate_lit };
@@ -2541,7 +2557,7 @@ static void rails(const struct app *a, struct wlrail *L)
     L->n = R_COUNT;
     for (int i = 0; i < R_COUNT; i++) {
         bool lit = i == R_TAPE ? a->tape_on : i <= R_CONV && MODE_ORDER[i] == a->mode;
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == R_SCI ? "fx" : i == R_PROG ? "0x" : NULL, .base = base[i], .lite = lite[i], .show = true,
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i], .text = i == R_SCI ? "fx" : i == R_PROG ? "0x" : NULL, .base = base[i], .lite = lite[i], .show = true,
                                          .lit = lit, .gap = i == R_TAPE || i == R_COPY };
     }
 }
@@ -2558,7 +2574,7 @@ static void paint(struct wlwin *w)
         if (id < HIT_TAB_CALC || id > HIT_TAB_TAPE)
             continue;
         bool on = id == HIT_TAB_TAPE ? a->tape_on : id - HIT_TAB_CALC == a->mode;
-        static const char *const names[] = { "Basic", "Sci", "Conv", "Prog", "Tape" };
+        static const char *const names[] = { N_("Basic"), N_("Sci"), N_("Conv"), N_("Prog"), N_("Tape") };
         drop_button(a, it[i].r, names[id - HIT_TAB_CALC], on ? lm_theme.btn_blue : lm_theme.calc_key, on ? lm_theme.btn_blue_lit : lm_theme.calc_key_lit, id, hover, B_PILL);
     }
     if (a->mode == MODE_CALC)
@@ -3181,7 +3197,7 @@ static bool rates_now(struct cv_rates *r, bool force, char *err, size_t en)
         return true;
     struct cv_fetch f = { .fd = -1 };
     if (!cv_fetch_start(&f)) {
-        snprintf(err, en, "%s", "curl could not be started");
+        snprintf(err, en, "%s", tr("curl could not be started"));
         return have;
     }
     bool ok = false;
@@ -3257,6 +3273,12 @@ static int rates_cmd(void)
     return 0;
 }
 
+/* The settings changed, the language perhaps: the window's title is the one text the compositor holds. */
+static void look(struct wlwin *w)
+{
+    WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = tr("Calculator") });
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();                      /* draws through the wlwin_* calls only: sharp on a scaled screen */
@@ -3269,7 +3291,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--rates"))
         return rates_cmd();
 
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .look = look };
     static struct app a = { .press = -1, .pick = PICK_NONE, .fetch = { .fd = -1 }, .rail_hover = -1, .sci = { .deg = true },
                             .prog = { .base = 10, .bits = 64, .is_signed = true, .e = { .prog_words = true } } };
     cv_rates_load(&a.rates);
@@ -3283,7 +3305,7 @@ int main(int argc, char **argv)
     if (a.rail)
         wlwin_set_inset(&a.win, WLRAIL_W);          /* (after the connect, which clears the window; before the open: it makes room) */
     int height = want_h(a.mode) + (a.rail ? 0 : TAB_H + PAD);
-    if (wlwin_open(&a.win, "Calculator", "mellagui.calc", want_w(a.mode, a.tape_on), height, 220, 380) < 0)
+    if (wlwin_open(&a.win, tr("Calculator"), "mellagui.calc", want_w(a.mode, a.tape_on), height, 220, 380) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     maybe_fetch(&a, false);

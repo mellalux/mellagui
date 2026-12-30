@@ -15,6 +15,7 @@
 #include "seat.h"
 #include "sound.h"
 #include "wm.h"
+#include "lang.h"
 
 /* Writes the PNG as dir/mellagui-YYYYMMDD-HHMMSS[-N].png (0600: a screen can show secrets). Returns false on failure. */
 static bool save_file(const char *dir, const uint8_t *png, size_t len, char *path, size_t pathsz)
@@ -87,7 +88,7 @@ bool lm_screenshot_take(struct lm_server *srv, const struct lm_rect *rect, bool 
     lm_info("screenshot %dx%d%s%s%s", w, h, saved ? " -> " : "", saved ? path : "", clip ? " (clipboard)" : "");
     if (saved || clip) {
         const char *slash = strrchr(path, '/');
-        lm_render_shot_feedback(srv->render, rect, px, w, h, saved ? (slash ? slash + 1 : path) : "Copied to clipboard",
+        lm_render_shot_feedback(srv->render, rect, px, w, h, saved ? (slash ? slash + 1 : path) : tr("Copied to clipboard"),
                                 saved ? path : NULL);
     }
     free(px);

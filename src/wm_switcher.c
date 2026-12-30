@@ -1,5 +1,6 @@
 /* Part of the window manager (see wm_priv.h): Alt+Tab window switcher */
 #include "wm_priv.h"
+#include "lang.h"
 
 /* ---- Alt+Tab window switcher ------------------------------------------------------------------------------------------ */
 
@@ -13,7 +14,7 @@ int sw_first(const struct lm_wm *wm)            /* index of the first entry show
 
 const char *sw_label(const struct lm_window *w)
 {
-    return w->title[0] ? w->title : w->app_id[0] ? w->app_id : "(untitled)";
+    return w->title[0] ? w->title : w->app_id[0] ? w->app_id : tr("(untitled)");
 }
 
 struct lm_rect sw_rect(const struct lm_wm *wm)

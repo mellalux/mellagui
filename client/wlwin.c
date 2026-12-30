@@ -1,4 +1,5 @@
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -774,6 +775,7 @@ void wlwin_reload_look(uint32_t generation)
     last = generation;
     lm_theme_reset();
     lm_metrics_reset();
+    lm_lang_reset();
     lm_theme_load_env();                    /* the same file the program started with ($MELLAGUI_CONFIG) */
 }
 

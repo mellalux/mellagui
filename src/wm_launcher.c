@@ -1,5 +1,6 @@
 /* Part of the window manager (see wm_priv.h): the launcher dialog, the text cursor of the form's fields */
 #include "wm_priv.h"
+#include "lang.h"
 
 /* ---- the launcher dialog -------------------------------------------------------------------------------------------------- */
 
@@ -38,7 +39,7 @@ static bool launcher_searching;
 
 static bool launcher_shown(const struct lm_dock_item *it)
 {
-    return !launcher_is_self(it) && (!launcher_filter[0] || strcasestr(it->name, launcher_filter));          /* (the Overview button shows: it is a button like the others) */
+    return !launcher_is_self(it) && (!launcher_filter[0] || strcasestr(it->name, launcher_filter) || strcasestr(tr(it->name), launcher_filter));          /* (the Overview button shows: it is a button like the others) */
 }
 
 static bool launcher_name_taken(const char *name);
@@ -374,7 +375,7 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
     li->message = wm->launcher_msg;
     li->focus = wm->launcher_focus;
     li->kind = launcher_kind_of(wm);
-    li->kind_name = li->kind >= 0 ? lm_dockicon_name(li->kind) : li->kind == -2 ? "yours" : "auto";
+    li->kind_name = li->kind >= 0 ? lm_dockicon_name(li->kind) : li->kind == -2 ? tr("yours") : tr("auto");
     g_page_cells = launcher_page_cells(o);                              /* (before the buttons are listed: a new one goes to the first page) */
     int n = launcher_count(), cells = n;                                /* (the "+" is a button of its own at the top, not a cell of the grid) */
     li->cells = cells;
@@ -552,12 +553,13 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
             li->add = li->button[1];
         }
     }
-    li->button_text[0] = li->form ? (li->editing ? "Save" : "Add") : li->edit ? "Done" : "Edit";
-    li->button_text[1] = li->form ? "Cancel" : "+ Add";
-    static const char hint_grid[] = "Enter starts   E edit   A add   Type to search   Esc closes", hint_edit[] = "Drag icons to move them   click one to change it   red x removes   Done ends",
-                      hint_form[] = "Tab next field   Left / Right cursor (or icon)   Enter adds   Esc back",
-                      hint_change[] = "Tab next field   Left / Right cursor (or icon)   Enter saves   Esc back";
-    static const char hint_search[] = "Type to search   Enter starts   Esc clears";
+    li->button_text[0] = li->form ? (li->editing ? tr("Save") : tr("Add")) : li->edit ? tr("Done") : tr("Edit");
+    li->button_text[1] = li->form ? tr("Cancel") : tr("+ Add");
+    const char *hint_grid = tr("Enter starts   E edit   A add   Type to search   Esc closes"),
+               *hint_edit = tr("Drag icons to move them   click one to change it   red x removes   Done ends"),
+               *hint_form = tr("Tab next field   Left / Right cursor (or icon)   Enter adds   Esc back"),
+               *hint_change = tr("Tab next field   Left / Right cursor (or icon)   Enter saves   Esc back"),
+               *hint_search = tr("Type to search   Enter starts   Esc clears");
     li->hint = li->form ? (li->editing ? hint_change : hint_form) : li->searching ? hint_search : li->edit ? hint_edit : hint_grid;
     if (li->searching && li->sel >= 0 && li->sel < n) {                  /* a result of the search: what Enter does with it */
         const struct lm_dock_item *si = li->icon[li->sel].item;
@@ -565,14 +567,14 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
         if (si && lm_search_owns(si)) {
             int ri = si->raw <= -1000 ? -1000 - si->raw : -1;
             const char *d = ri >= 0 ? lm_search_detail(ri) : "";
-            snprintf(hint_result, sizeof(hint_result), "%s   (Esc clears)", d);
+            snprintf(hint_result, sizeof(hint_result), tr("%s   (Esc clears)"), d);
             li->hint = hint_result;
         }
     }
     if (li->form) {
-        li->field_label[0] = "Name";
-        li->field_label[1] = "Command   (@terminal, mellagui-*, ~/prog, a || b)";
-        li->field_label[2] = "Icon   (empty = guessed, theme:firefox, a file, or pick below)";
+        li->field_label[0] = tr("Name");
+        li->field_label[1] = tr("Command   (@terminal, mellagui-*, ~/prog, a || b)");
+        li->field_label[2] = tr("Icon   (empty = guessed, theme:firefox, a file, or pick below)");
         li->field_text[0] = wm->launcher_name;
         li->field_text[1] = wm->launcher_cmd;
         li->field_text[2] = wm->launcher_icon;
@@ -587,19 +589,19 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
                                            LM_LAUNCHER_HELP_D, LM_LAUNCHER_HELP_D);
         li->help = wm->launcher_help;
         if (li->help >= 1 && li->help <= 3) {
-            static const char *const titles[3] = { "Name", "Command", "Icon" };
+            static const char *const titles[3] = { N_("Name"), N_("Command"), N_("Icon") };
             static const char *const texts[3] = {
-                "The name of the button. It is written under its icon and the search finds it by it. Every button needs a name of its own (capital "
-                "and small letters do not count as different).",
-                "The program to start. @terminal, @run, @settings ... are MellaGUI's own programs, mellagui-* are found next to MellaGUI, ~/prog is in "
+                N_("The name of the button. It is written under its icon and the search finds it by it. Every button needs a name of its own (capital "
+                "and small letters do not count as different)."),
+                N_("The program to start. @terminal, @run, @settings ... are MellaGUI's own programs, mellagui-* are found next to MellaGUI, ~/prog is in "
                 "your home folder. 'a || b' tries a and, if it is not installed, b. '@terminal -e alpine' runs a text program in a terminal. "
-                "env VAR=value comes before the program.",
-                "Empty: guessed from the name. A built-in icon: pick one below or type its name. theme:NAME takes an installed program's own icon "
+                "env VAR=value comes before the program."),
+                N_("Empty: guessed from the name. A built-in icon: pick one below or type its name. theme:NAME takes an installed program's own icon "
                 "(theme:firefox, or theme:vscode|code to try several names). Or the path of a PNG or JPEG picture; a logo with transparent corners "
-                "gets a round plate.",
+                "gets a round plate."),
             };
-            li->help_title = titles[li->help - 1];
-            li->help_text = texts[li->help - 1];
+            li->help_title = tr(titles[li->help - 1]);
+            li->help_text = tr(texts[li->help - 1]);
             li->help_card = lm_rect_make(li->card.x + 50, li->card.y + 86, li->card.w - 100, 210);
             li->help_close = lm_rect_make(li->help_card.x + (li->help_card.w - 90) / 2, li->help_card.y + li->help_card.h - 42, 90, 28);
         }
@@ -995,7 +997,7 @@ static void launcher_remove(struct lm_wm *wm, int g)
         write = launcher_order_line(list, m, order, sizeof(order));
     }
     if (!(it->launcher_only ? lm_settings_launcher_del(wm->srv, it->raw) : lm_settings_dock_del(wm->srv, it->raw)))
-        lm_wm_notify(wm, "Launcher", "Could not remove it: there is no config file to write", 5000);
+        lm_wm_notify(wm, tr("Launcher"), tr("Could not remove it: there is no config file to write"), 5000);
     else if (write)
         lm_settings_launcher_set_order(wm->srv, order);
     wm->launcher_sel = LM_MIN(wm->launcher_sel, launcher_count() - 1);
@@ -1054,7 +1056,7 @@ static void launcher_submit(struct lm_wm *wm)
     for (size_t l = strlen(cmd); l > 0 && cmd[l - 1] == ' '; l--)
         cmd[l - 1] = 0;
     if (!name[0] || !cmd[0]) {
-        snprintf(wm->launcher_msg, sizeof(wm->launcher_msg), "Give it a name and a command.");
+        snprintf(wm->launcher_msg, sizeof(wm->launcher_msg), tr("Give it a name and a command."));
         launcher_damage(wm);
         return;
     }
@@ -1079,7 +1081,7 @@ static void launcher_submit(struct lm_wm *wm)
         if (ok)
             launcher_order_rename(wm, was, name);
         if (!ok) {
-            snprintf(wm->launcher_msg, sizeof(wm->launcher_msg), "Not saved: the name is in use or not allowed, or there is no config file.");
+            snprintf(wm->launcher_msg, sizeof(wm->launcher_msg), tr("Not saved: the name is in use or not allowed, or there is no config file."));
             launcher_damage(wm);
             return;
         }
@@ -1088,12 +1090,12 @@ static void launcher_submit(struct lm_wm *wm)
         wm->launcher_msg[0] = 0;
         wm->launcher_sel = LM_CLAMP(wm->launcher_sel, 0, LM_MAX(launcher_count() - 1, 0));
         if (launcher_count() < before)
-            lm_wm_notify(wm, "Launcher", "Saved, but that program was not found, so it is left out for now", 6000);
+            lm_wm_notify(wm, tr("Launcher"), tr("Saved, but that program was not found, so it is left out for now"), 6000);
         launcher_damage(wm);
         return;
     }
     if (launcher_name_taken(name) || !lm_settings_launcher_put(wm->srv, name, icon, cmd)) {
-        snprintf(wm->launcher_msg, sizeof(wm->launcher_msg), "Not added: the name is in use or not allowed, the list is full, or there is no config file.");
+        snprintf(wm->launcher_msg, sizeof(wm->launcher_msg), tr("Not added: the name is in use or not allowed, the list is full, or there is no config file."));
         launcher_damage(wm);
         return;
     }
@@ -1101,7 +1103,7 @@ static void launcher_submit(struct lm_wm *wm)
     wm->launcher_msg[0] = 0;
     wm->launcher_sel = LM_MAX(launcher_count() - 1, 0);
     if (launcher_count() <= before)
-        lm_wm_notify(wm, "Launcher", "Saved, but that program was not found, so it is left out for now", 6000);
+        lm_wm_notify(wm, tr("Launcher"), tr("Saved, but that program was not found, so it is left out for now"), 6000);
     launcher_damage(wm);
 }
 
@@ -1125,7 +1127,7 @@ void launcher_activate(struct lm_wm *wm, int kind, int index)
                     lm_seat_clip_add(wm->srv->seat, cmd + 6);
                     lm_seat_clip_use(wm->srv->seat, 0);
                 }
-                lm_wm_notify(wm, "Calculator", cmd + 6, 2500);
+                lm_wm_notify(wm, tr("Calculator"), cmd + 6, 2500);
             } else if (!it->match[0]) {                                   /* a file: opened every time */
                 lm_server_spawn(wm->srv, cmd);
             } else {                                                      /* a program: its window comes forward when it runs */

@@ -1,5 +1,6 @@
 /* Part of the window manager (see wm_priv.h): mouse drags: dock icons (reorder, take out) and launcher icons (onto the dock), the dock */
 #include "wm_priv.h"
+#include "lang.h"
 
 /* ---- the dock ------------------------------------------------------------------------------------------------------------ */
 
@@ -222,7 +223,7 @@ void dock_info(const struct lm_wm *wm, struct lm_output *o, struct lm_dock_info 
         d->rect = lm_rect_union(&d->rect, &gr);
     }
     if (d->hover >= 0 && d->hover < g.n) {
-        d->label_text = lm_dock_item(d->hover)->name;
+        d->label_text = tr(lm_dock_item(d->hover)->name);
         int w = lm_font_text_width(d->label_text) + 20;
         const struct lm_rect *b = &d->icon[d->hover].box;
         int x = b->x + b->w / 2 - w / 2, y = b->y - 8 - DOCK_LABEL_H;
@@ -543,7 +544,7 @@ bool drag_far_enough(const struct lm_wm *wm, double x, double y)
 
 static void dock_drag_notify_failed(struct lm_wm *wm)
 {
-    lm_wm_notify(wm, "Dock", "Could not change the dock: there is no config file to write, or the list is full", 5000);
+    lm_wm_notify(wm, tr("Dock"), tr("Could not change the dock: there is no config file to write, or the list is full"), 5000);
 }
 
 void dock_drag_finish(struct lm_wm *wm)
@@ -756,13 +757,13 @@ static int launcher_reorder(struct lm_wm *wm, int g, int t, int full_pp)
     for (int i = 0; i < n; i++) {
         const char *name = list[i]->spacer ? "-" : list[i]->name;
         if (strstr(name, " | ") || o + strlen(name) + 4 >= sizeof(order)) {
-            lm_wm_notify(wm, "Launcher", "Could not move it: the names are too long to keep the order", 4000);
+            lm_wm_notify(wm, tr("Launcher"), tr("Could not move it: the names are too long to keep the order"), 4000);
             return -1;
         }
         o += (size_t)snprintf(order + o, sizeof(order) - o, "%s%s", i ? " | " : "", name);
     }
     if (!lm_settings_launcher_set_order(wm->srv, order)) {
-        lm_wm_notify(wm, "Launcher", "Could not move it: there is no config file", 4000);
+        lm_wm_notify(wm, tr("Launcher"), tr("Could not move it: there is no config file"), 4000);
         return -1;
     }
     return t;
@@ -785,7 +786,7 @@ void launcher_drag_finish(struct lm_wm *wm)
         if (it->launcher_only) {                                    /* (a button that is in the dock already stays where it is) */
             const struct lm_dock_item *before = li->drop_pos < lm_dock_count() ? lm_dock_item(li->drop_pos) : NULL;
             if (!lm_settings_launcher_to_dock(wm->srv, it->raw, before ? before->raw : -1))
-                lm_wm_notify(wm, "Launcher", "Could not add it to the dock: it is full, the name is in use, or there is no config file", 5000);
+                lm_wm_notify(wm, tr("Launcher"), tr("Could not add it to the dock: it is full, the name is in use, or there is no config file"), 5000);
         }
     } else if (it && li && li->drop_cell >= 0) {
         int at = launcher_reorder(wm, g, li->drop_cell, li->full_pp);

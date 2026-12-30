@@ -7,6 +7,7 @@
 
 #include "font.h"
 #include "keymap_xkb.h"
+#include "lang.h"
 
 /* ---- layout tables ----------------------------------------------------------------------------------------
  *
@@ -78,10 +79,10 @@ static const struct row fi_rows[] = {
 
 #define LAYOUT(id, name, rows) { id, name, rows, (int)(sizeof(rows) / sizeof(rows[0])) }
 static const struct layout layouts[] = {
-    { "us", "English (US)", NULL, 0 },
-    LAYOUT("ee", "Estonian", ee_rows),
-    LAYOUT("de", "German", de_rows),
-    LAYOUT("fi", "Finnish", fi_rows),
+    { "us", N_("English (US)"), NULL, 0 },
+    LAYOUT("ee", N_("Estonian"), ee_rows),
+    LAYOUT("de", N_("German"), de_rows),
+    LAYOUT("fi", N_("Finnish"), fi_rows),
 };
 #define N_LAYOUTS ((int)(sizeof(layouts) / sizeof(layouts[0])))
 

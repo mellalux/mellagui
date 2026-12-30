@@ -10,6 +10,7 @@
 #include <time.h>
 
 #include "wm_priv.h"
+#include "lang.h"
 
 #define TIP_DELAY_MS 600
 #define TIP_AGAIN_MS 400            /* from one button to the next within this: no second wait */
@@ -57,8 +58,8 @@ static const char *shortcut(const struct lm_wm *wm, enum lm_action action, int n
 static void tray_lines(struct lm_wm *wm, struct lm_tooltip_info *ti, int max_px, int id)
 {
     static const struct { const char *name, *text; } known[] = {
-        { "battery", "Battery" }, { "network", "Network" }, { "bell", "Notifications" }, { "bluetooth", "Bluetooth" }, { "drives", "USB drives" },
-        { "record", "Screen recording" }, { "timer", "Timer" },
+        { "battery", N_("Battery") }, { "network", N_("Network") }, { "bell", N_("Notifications") }, { "bluetooth", N_("Bluetooth") }, { "drives", N_("USB drives") },
+        { "record", N_("Screen recording") }, { "timer", N_("Timer") },
     };
     struct lm_tray_view v;
     for (int i = 0; wm->srv->tray && lm_tray_get(wm->srv->tray, i, &v); i++) {
@@ -75,7 +76,7 @@ static void tray_lines(struct lm_wm *wm, struct lm_tooltip_info *ti, int max_px,
         }
         for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++)
             if (!strcmp(v.name, known[k].name)) {
-                add_line(ti, max_px, "%s", known[k].text);
+                add_line(ti, max_px, "%s", tr(known[k].text));
                 return;
             }
         add_line(ti, max_px, "%s", v.text);                     /* a program that says nothing about itself: its whole label */
@@ -91,7 +92,7 @@ static bool tip_text(struct lm_wm *wm, const struct lm_panel_info *p, struct lm_
     switch (wm->tip.kind) {
     case LM_PICK_PANEL_LAUNCHER:
         *at = p->launcher;
-        add_line(ti, max_px, "About MellaGUI");
+        add_line(ti, max_px, tr("About MellaGUI"));
         break;
     case LM_PICK_PANEL_WORKSPACE: {
         int ws = wm->tip.index, n = 0;
@@ -101,28 +102,28 @@ static bool tip_text(struct lm_wm *wm, const struct lm_panel_info *p, struct lm_
         const struct lm_window *w;
         lm_list_for_each(w, &wm->windows, link)
             n += w->mapped && w->workspace == ws && !win_is_aux(w);
-        add_line(ti, max_px, "Workspace %d%s%s%s", ws + 1, *ws_name(wm, ws) ? ": " : "", ws_name(wm, ws), shortcut(wm, LM_ACT_WORKSPACE, ws, key, sizeof(key)));
+        add_line(ti, max_px, tr("Workspace %d%s%s%s"), ws + 1, *ws_name(wm, ws) ? ": " : "", ws_name(wm, ws), shortcut(wm, LM_ACT_WORKSPACE, ws, key, sizeof(key)));
         if (n)
-            add_line(ti, max_px, "%d window%s", n, n == 1 ? "" : "s");
+            add_line(ti, max_px, trn("%d window", "%d windows", n), n);
         else
-            add_line(ti, max_px, "No windows");
+            add_line(ti, max_px, tr("No windows"));
         break;
     }
     case LM_PICK_PANEL_TASK:
         for (int i = 0; i < p->ntasks; i++)
             if (p->task_win[i] == wm->tip.win) {
                 *at = p->task[i].rect;
-                add_line(ti, max_px, "%s", p->task[i].title[0] ? p->task[i].title : "(no title)");
+                add_line(ti, max_px, "%s", p->task[i].title[0] ? p->task[i].title : tr("(no title)"));
                 if (p->task[i].minimized)
-                    add_line(ti, max_px, "Minimized");
+                    add_line(ti, max_px, tr("Minimized"));
             }
         break;
     case LM_PICK_PANEL:                                         /* the Caps / Num lamp: the only other part of the bar with words */
         *at = p->caps;
         if (p->caps.w <= 0)
             return false;
-        add_line(ti, max_px, "%s", !strcmp(p->caps_text, "CAPS") ? "Caps Lock is on" :
-                                   !strcmp(p->caps_text, "NUM") ? "Num Lock is on" : "Caps Lock and Num Lock are on");
+        add_line(ti, max_px, "%s", !strcmp(p->caps_text, tr("CAPS")) ? tr("Caps Lock is on") :
+                                   !strcmp(p->caps_text, tr("NUM")) ? tr("Num Lock is on") : tr("Caps Lock and Num Lock are on"));
         break;
     case LM_PICK_PANEL_TRAY:
         for (int i = 0; i < p->ntray; i++)
@@ -133,7 +134,7 @@ static bool tip_text(struct lm_wm *wm, const struct lm_panel_info *p, struct lm_
         break;
     case LM_PICK_PANEL_QUICK:
         *at = p->quick;
-        add_line(ti, max_px, "Quick settings%s", shortcut(wm, LM_ACT_QUICK, 0, key, sizeof(key)));
+        add_line(ti, max_px, tr("Quick settings%s"), shortcut(wm, LM_ACT_QUICK, 0, key, sizeof(key)));
         break;
     case LM_PICK_PANEL_LAYOUT: {
         *at = p->layout;
@@ -141,28 +142,28 @@ static bool tip_text(struct lm_wm *wm, const struct lm_panel_info *p, struct lm_
             return false;
         const char *id = lm_input_layout_id(wm->srv->input, lm_input_layout(wm->srv->input));
         int li = lm_layout_find(id);
-        add_line(ti, max_px, "Keyboard layout: %s", li >= 0 ? lm_layout_name(li) : id);
+        add_line(ti, max_px, tr("Keyboard layout: %s"), li >= 0 ? tr(lm_layout_name(li)) : id);
         if (lm_input_layout_count(wm->srv->input) > 1) {
-            add_line(ti, max_px, "Click: next layout%s", shortcut(wm, LM_ACT_LAYOUT_NEXT, 0, key, sizeof(key)));
-            add_line(ti, max_px, "Right click: previous");
+            add_line(ti, max_px, tr("Click: next layout%s"), shortcut(wm, LM_ACT_LAYOUT_NEXT, 0, key, sizeof(key)));
+            add_line(ti, max_px, tr("Right click: previous"));
         }
         break;
     }
     case LM_PICK_PANEL_STICKY:
         *at = p->sticky;
-        add_line(ti, max_px, "Sticky keys: %s", p->sticky_on ? "on" : "off");
+        add_line(ti, max_px, tr("Sticky keys: %s"), p->sticky_on ? tr("on") : tr("off"));
         break;
     case LM_PICK_PANEL_OSK:
         *at = p->osk;
-        add_line(ti, max_px, "On-screen keyboard%s", shortcut(wm, LM_ACT_OSK, 0, key, sizeof(key)));
+        add_line(ti, max_px, tr("On-screen keyboard%s"), shortcut(wm, LM_ACT_OSK, 0, key, sizeof(key)));
         break;
     case LM_PICK_PANEL_MAGNIFIER:
         *at = p->magnifier;
         if (cfg->magnifier)
-            add_line(ti, max_px, "Screen magnifier: %d %%", cfg->magnifier_zoom);
+            add_line(ti, max_px, tr("Screen magnifier: %d %%"), cfg->magnifier_zoom);
         else
-            add_line(ti, max_px, "Screen magnifier: off");
-        add_line(ti, max_px, "Right click: zoom levels");
+            add_line(ti, max_px, tr("Screen magnifier: off"));
+        add_line(ti, max_px, tr("Right click: zoom levels"));
         break;
     case LM_PICK_PANEL_CLOCK: {
         *at = p->clock;
@@ -171,12 +172,12 @@ static bool tip_text(struct lm_wm *wm, const struct lm_panel_info *p, struct lm_
         localtime_r(&t, &tm);
         add_line(ti, max_px, "%s, %d %s %d", lm_weekday_name(tm.tm_wday, true), tm.tm_mday, lm_month_name(tm.tm_mon, true), tm.tm_year + 1900);
         if (cfg->cal_enabled)
-            add_line(ti, max_px, "Click: calendar");
+            add_line(ti, max_px, tr("Click: calendar"));
         break;
     }
     case LM_PICK_PANEL_POWER:
         *at = p->power;
-        add_line(ti, max_px, "Lock, exit, suspend, restart, shut down");
+        add_line(ti, max_px, tr("Lock, exit, suspend, restart, shut down"));
         break;
     default:
         return false;

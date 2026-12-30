@@ -15,6 +15,7 @@
 
 #include "loop.h"
 #include "util.h"
+#include "lang.h"
 
 bool lm_audio_name_ok(const char *name)
 {
@@ -63,7 +64,7 @@ void lm_audio_list_alsa(char *out, size_t n)
     if (!n)
         return;
     out[0] = 0;
-    add_entry(out, n, "default", "System default");
+    add_entry(out, n, "default", tr("System default"));
     const char *root = getenv("MELLAGUI_ASOUND_DIR");
     if (!root || !*root)
         root = "/proc/asound";
@@ -621,7 +622,7 @@ int lm_audio_parse_cards(const char *text, struct lm_audio_card *out, int max)
         if ((v = after_prefix(line, "id ")) || end) {                   /* a new object (or the end): flush the previous one */
             if (id >= 0 && audio && n < max) {
                 out[n].id = id;
-                snprintf(out[n].desc, sizeof(out[n].desc), "%s", desc[0] ? desc : "Sound card");
+                snprintf(out[n].desc, sizeof(out[n].desc), "%s", desc[0] ? desc : tr("Sound card"));
                 n++;
             }
             id = -1;

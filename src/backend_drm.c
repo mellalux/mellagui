@@ -42,6 +42,7 @@
 #include "log.h"
 #include "logind.h"
 #include "output.h"
+#include "lang.h"
 
 #define HOTPLUG_POLL_MS 2000
 #define SIG_VT_RELEASE SIGUSR2
@@ -275,7 +276,7 @@ static void copy_to_buf(const struct drm_out *o, struct drm_buf *b, struct lm_re
 static const char *connector_type_name(uint32_t type)
 {
     const char *n = drmModeGetConnectorTypeName(type);
-    return n ? n : "Unknown";
+    return n ? n : tr("Unknown");
 }
 
 static void out_ready_notify(struct drm_out *o, uint32_t time_ms)
@@ -520,7 +521,7 @@ static bool conn_native(int fd, const drmModeConnector *conn, struct lm_edid_nat
 static void conn_identify(int fd, const drmModeConnector *conn, struct lm_output *lo)
 {
     snprintf(lo->make, sizeof(lo->make), "DRM");
-    snprintf(lo->model, sizeof(lo->model), "Monitor");
+    snprintf(lo->model, sizeof(lo->model), tr("Monitor"));
     drmModePropertyBlobPtr blob = conn_edid_blob(fd, conn);
     if (!blob)
         return;

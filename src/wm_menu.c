@@ -1,5 +1,6 @@
 /* Part of the window manager (see wm_priv.h): menus: the dock icon's right-click menu and the ones programs ask for (text field actions) */
 #include "wm_priv.h"
+#include "lang.h"
 
 /* ---- menus: the dock icon's right-click menu and the ones programs ask for (text field actions) ----------------------------------------- */
 
@@ -57,10 +58,10 @@ static bool menu_fill(struct lm_wm *wm, int owner, const char *title, const char
     menu_close(wm, false);
     wm->menu_owner = owner;
     wm->menu_n = n;
-    snprintf(wm->menu_title, sizeof(wm->menu_title), "%s", title ? title : "");
+    snprintf(wm->menu_title, sizeof(wm->menu_title), "%s", title ? (owner == 1 ? title : tr(title)) : "");
     int widest = lm_font_text_width(wm->menu_title);
     for (int i = 0; i < n; i++) {
-        snprintf(wm->menu_label[i], sizeof(wm->menu_label[i]), "%s", labels[i]);
+        snprintf(wm->menu_label[i], sizeof(wm->menu_label[i]), "%s", owner == 1 ? labels[i] : tr(labels[i]));       /* (1: a program's own menu, its texts are its business) */
         wm->menu_enab[i] = enabled ? enabled[i] : true;
         widest = LM_MAX(widest, lm_font_text_width(wm->menu_label[i]));
     }
@@ -121,26 +122,26 @@ void window_menu_open(struct lm_wm *wm, struct lm_window *w)
     _Static_assert(5 + LM_MAX_WORKSPACES <= LM_MENU_MAX, "the window menu is too long");
     int n = 0;
     bool max = (w->states & LM_WINDOW_MAXIMIZED) != 0;
-    labels[n] = max ? "Restore" : "Maximize";
+    labels[n] = max ? tr("Restore") : tr("Maximize");
     enabled[n++] = !(w->states & LM_WINDOW_FULLSCREEN);
-    labels[n] = "Minimize";
+    labels[n] = tr("Minimize");
     enabled[n++] = !w->minimized;
     for (int i = 0; i < nws; i++) {
         const char *nm = ws_name(wm, i);
-        snprintf(names[i], sizeof(names[i]), "Move to workspace %d%s%s%s", i + 1, *nm ? " (" : "", nm, *nm ? ")" : "");
+        snprintf(names[i], sizeof(names[i]), tr("Move to workspace %d%s%s%s"), i + 1, *nm ? " (" : "", nm, *nm ? ")" : "");
         labels[n] = names[i];
         enabled[n++] = i != w->workspace;
     }
-    labels[n] = w->all_ws ? "Only on this workspace" : "Show on all workspaces";
+    labels[n] = w->all_ws ? tr("Only on this workspace") : tr("Show on all workspaces");
     enabled[n++] = true;
     int rule = places_rule(wm, w->app_id);
     if (rule >= 0)
-        snprintf(rule_name, sizeof(rule_name), "Stop opening on workspace %d", rule + 1);
+        snprintf(rule_name, sizeof(rule_name), tr("Stop opening on workspace %d"), rule + 1);
     else
-        snprintf(rule_name, sizeof(rule_name), "Always open on this workspace");
+        snprintf(rule_name, sizeof(rule_name), tr("Always open on this workspace"));
     labels[n] = rule_name;
     enabled[n++] = !w->parent && w->app_id && w->app_id[0];
-    labels[n] = "Close";
+    labels[n] = tr("Close");
     enabled[n++] = true;
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
@@ -175,7 +176,7 @@ void window_menu_activate(struct lm_wm *wm, int which)
 /* Right click on a text field of the launcher's form: Cut / Copy / Paste / Clear at the pointer. */
 void launcher_field_menu(struct lm_wm *wm, int field)
 {
-    static const char *const labels[4] = { "Cut", "Copy", "Paste", "Clear" };
+    static const char *const labels[4] = { N_("Cut"), N_("Copy"), N_("Paste"), N_("Clear") };
     wm->launcher_focus = field;
     size_t max;
     const char *text = launcher_field_text(wm, &max);
@@ -196,7 +197,7 @@ void launcher_field_menu(struct lm_wm *wm, int field)
 /* Right click on dock icon `i`: the menu opens above the icon. The Launcher button has none (it is not a program). */
 void dockitem_menu_open(struct lm_wm *wm, int i)
 {
-    static const char *const labels[4] = { "New window", "Close all windows", "Change...", "Remove from dock" };
+    static const char *const labels[4] = { N_("New window"), N_("Close all windows"), N_("Change..."), N_("Remove from dock") };
     const struct lm_dock_item *it = lm_dock_item(i);
     struct lm_output *o = dock_output(wm);
     if (!it || !o || dock_special(it))
@@ -250,7 +251,7 @@ static void dockitem_menu_activate(struct lm_wm *wm, int which)
     }
     case 3:
         if (!lm_settings_dock_to_launcher(wm->srv, it->raw))
-            lm_wm_notify(wm, "Dock", "Could not remove it: there is no config file to write", 5000);
+            lm_wm_notify(wm, tr("Dock"), tr("Could not remove it: there is no config file to write"), 5000);
         break;
     }
 }
@@ -264,7 +265,7 @@ void magnifier_menu_open(struct lm_wm *wm)
     static char names[N][24];
     const char *labels[N + 1];
     int now = wm->srv->config.magnifier ? wm->srv->config.magnifier_zoom : 100;
-    labels[0] = now == 100 ? "Off  \u2022" : "Off";
+    labels[0] = now == 100 ? tr("Off  \u2022") : tr("Off");
     for (int i = 0; i < N; i++) {
         snprintf(names[i], sizeof(names[i]), "%d %%%s", steps[i], steps[i] == now ? "  \u2022" : "");
         labels[i + 1] = names[i];
@@ -275,7 +276,7 @@ void magnifier_menu_open(struct lm_wm *wm)
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     struct lm_output *o = lm_output_nearest(wm->srv, px, py);
     int w, h;
-    if (!o || !menu_fill(wm, 4, "Magnifier", labels, NULL, N + 1, &w, &h))
+    if (!o || !menu_fill(wm, 4, N_("Magnifier"), labels, NULL, N + 1, &w, &h))
         return;
     menu_place(wm, (int)px - w / 2, o->y, w, h, o);
 }
@@ -297,18 +298,18 @@ static void magnifier_menu_activate(struct lm_wm *wm, int which)
 void pet_menu_open(struct lm_wm *wm, struct lm_window *w)
 {
     char stats[48], count[3][40];
-    snprintf(stats, sizeof(stats), "Mice: %d caught, %d got away", lm_wm_mice_caught(wm), pet_mice_away(wm));
+    snprintf(stats, sizeof(stats), tr("Mice: %d caught, %d got away"), lm_wm_mice_caught(wm), pet_mice_away(wm));
     for (int i = 0; i < 3; i++)                                     /* how many at once: the one in use is marked */
-        snprintf(count[i], sizeof(count[i]), "%d %s at a time%s", i + 1, i ? "mice" : "mouse", pet_hunt_mice(wm) == i + 1 ? "  \u2022" : "");
-    const char *labels[PET_MENU_N] = { "Another cat", "Shut down", "Shut down all cats", pet_hunting(wm) ? "Stop the mouse hunt" : "Start the mouse hunt",
-                                       count[0], count[1], count[2], stats, "Reset the score",
-                                       pet_napping(w) ? "Get off my window" : "Lie on my window", "Food bowl" };
+        snprintf(count[i], sizeof(count[i]), trn("%d mouse at a time%s", "%d mice at a time%s", i + 1), i + 1, pet_hunt_mice(wm) == i + 1 ? "  \u2022" : "");
+    const char *labels[PET_MENU_N] = { N_("Another cat"), N_("Shut down"), N_("Shut down all cats"), pet_hunting(wm) ? N_("Stop the mouse hunt") : N_("Start the mouse hunt"),
+                                       count[0], count[1], count[2], stats, N_("Reset the score"),
+                                       pet_napping(w) ? N_("Get off my window") : N_("Lie on my window"), N_("Food bowl") };
     bool enabled[PET_MENU_N] = { pet_room(wm), true, true, true, true, true, true, false, lm_wm_mice_caught(wm) + pet_mice_away(wm) > 0, true, pet_has_bowl(wm) };
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     struct lm_output *o = lm_output_nearest(wm->srv, px, py);
     int mw, mh;
-    if (!o || !menu_fill(wm, 5, "Tom da Cat", labels, enabled, PET_MENU_N, &mw, &mh))
+    if (!o || !menu_fill(wm, 5, N_("Tom da Cat"), labels, enabled, PET_MENU_N, &mw, &mh))
         return;
     wm->menu_window = w;
     menu_place(wm, (int)px - 4, (int)py - 4, mw, mh, o);
@@ -317,14 +318,14 @@ void pet_menu_open(struct lm_wm *wm, struct lm_window *w)
 /* Right click on the disco ball (wm_pet.c): the equalizer's own program is asked to do what is chosen. */
 void pet_disco_menu_open(struct lm_wm *wm, struct lm_window *w)
 {
-    const char *labels[PET_DISCO_MENU_N] = { "Equalizer...", "Switch the disco ball off", "Spin slowly", "Spin at a normal speed", "Spin fast",
-                                             "Colours of the equalizer", "Colours of the theme", "Colours of the screen", "Silver", "Gold" };
+    const char *labels[PET_DISCO_MENU_N] = { N_("Equalizer..."), N_("Switch the disco ball off"), N_("Spin slowly"), N_("Spin at a normal speed"), N_("Spin fast"),
+                                             N_("Colours of the equalizer"), N_("Colours of the theme"), N_("Colours of the screen"), N_("Silver"), N_("Gold") };
     bool enabled[PET_DISCO_MENU_N] = { true, true, true, true, true, true, true, true, true, true };
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     struct lm_output *o = lm_output_nearest(wm->srv, px, py);
     int mw, mh;
-    if (!o || !menu_fill(wm, 5, "Disco ball", labels, enabled, PET_DISCO_MENU_N, &mw, &mh))
+    if (!o || !menu_fill(wm, 5, N_("Disco ball"), labels, enabled, PET_DISCO_MENU_N, &mw, &mh))
         return;
     wm->menu_window = w;
     menu_place(wm, (int)px - 4, (int)py - 4, mw, mh, o);

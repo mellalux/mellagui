@@ -743,6 +743,20 @@ static bool in_wall(const struct cl_design *d, int w, bool along_x, float at, fl
 	return true;
 }
 
+/* is an opening in a house's rounded corner? */
+static bool in_round(const struct cl_design *d, const struct cl_room *o)
+{
+	float a, b, c, e;
+	ce_bounds(o, &a, &b, &c, &e);
+	for (int i = 0; i < d->rounds; i++) {
+		const struct cl_round_at *g = &d->round[i];
+		/* (near the corner's spot both ways: the square the arc takes) */
+		if (g->storey == 0 && a < g->x + g->radius - 0.01f && c > g->x - g->radius + 0.01f && b < g->y + g->radius - 0.01f && e > g->y - g->radius + 0.01f)
+			return true;
+	}
+	return false;
+}
+
 static float within_f(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static float tenth(float v) { return roundf(v * 10.0f) / 10.0f; }
 
@@ -775,6 +789,10 @@ int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, flo
 	struct cl_room o = { .floor = base + sill, .height = high, .light = 0.9f, .style = d->room[w].style, .kind = door ? CL_DOOR : CL_WINDOW };
 	if (!in_wall(d, w, along_x, along_x ? x : y, wide, &o)) {
 		*why = "That wall is too short.";
+		return -1;
+	}
+	if (in_round(d, &o)) {
+		*why = "The corner is round there.";
 		return -1;
 	}
 	if (d->rooms >= CL_SECTORS || ce_overlaps(d, &o, -1)) {
@@ -811,6 +829,10 @@ bool ce_window_set(struct cl_design *d, int i, float x, float y, float wide, flo
 	o.height = high;
 	if (!in_wall(d, w, along_x, isnan(x) || isnan(y) ? (along_x ? a + c : b + e) * 0.5f : along_x ? x : y, wide, &o)) {
 		*why = "The wall is too short for that.";
+		return false;
+	}
+	if (in_round(d, &o)) {
+		*why = "The corner is round there.";
 		return false;
 	}
 	if (ce_overlaps(d, &o, i)) {
@@ -1245,6 +1267,160 @@ bool ce_house_delete(struct cl_design *d, float x, float y)
 	return true;
 }
 
+/* ---- a house's rounded corner: its wall follows an arc, the floors inside end at it, outside is ground ----------------------- */
+
+/* the house that has (x, y) as an outside corner: its box, and which way from the corner is in */
+static bool house_corner(const struct cl_design *d, float x, float y, float *box, float *sx, float *sy)
+{
+	for (int q = 0; q < 4; q++) {
+		float ix = q == 1 || q == 2 ? -1.0f : 1.0f, iy = q >= 2 ? -1.0f : 1.0f;
+		if (ce_house_at(d, x + 0.15f * ix, y + 0.15f * iy, &box[0], &box[1], &box[2], &box[3]) && fabsf((ix > 0 ? box[0] : box[2]) - x) < 0.05f &&
+		    fabsf((iy > 0 ? box[1] : box[3]) - y) < 0.05f) {
+			*sx = ix;
+			*sy = iy;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* does a corner of this radius fit: only plain square floors and walls in its square (no door, window or lift), no balcony, a flat roof */
+static bool house_fits(const struct cl_design *d, const float *box, float x, float y, float sx, float sy, float k)
+{
+	if (k > fminf(box[2] - box[0], box[3] - box[1]) * 0.5f + 0.001f)
+		return false;
+	for (int i = 0; i < d->roofs; i++)
+		if (fabsf(d->roof[i].x0 - box[0]) < 0.01f && fabsf(d->roof[i].y0 - box[1]) < 0.01f && fabsf(d->roof[i].x1 - box[2]) < 0.01f &&
+		    fabsf(d->roof[i].y1 - box[3]) < 0.01f)
+			return false;
+	float x0 = fminf(x, x + sx * k), x1 = fmaxf(x, x + sx * k), y0 = fminf(y, y + sy * k), y1 = fmaxf(y, y + sy * k);
+	for (int i = 0; i < d->rooms; i++) {
+		const struct cl_room *r = &d->room[i];
+		float a, b, c, e;
+		ce_bounds(r, &a, &b, &c, &e);
+		if (ceiling_of(r) <= 0.01f)
+			continue;                       /* (a cellar under it) */
+		if (r->style == CL_ST_DECK && a <= x1 + 0.01f && c >= x0 - 0.01f && b <= y1 + 0.01f && e >= y0 - 0.01f)
+			return false;
+		if (a >= x1 - 0.01f || c <= x0 + 0.01f || b >= y1 - 0.01f || e <= y0 + 0.01f)
+			continue;
+		if (!is_rect(r) || r->kind != CL_PLAIN)
+			return false;
+	}
+	return true;
+}
+
+static bool house_round_shape(const struct cl_design *d, float x, float y, float radius, struct ce_round_shape *s)
+{
+	float box[4], sx, sy;
+	if (!house_corner(d, x, y, box, &sx, &sy))
+		return false;
+	float k = fminf(radius, CE_RADIUS_MAX);
+	while (k >= 0.5f - 0.001f && !house_fits(d, box, x, y, sx, sy, k))
+		k -= 0.25f;
+	if (k < 0.5f - 0.001f)
+		return false;
+	*s = (struct ce_round_shape){ .x = x, .y = y, .radius = k, .cx = x + k * sx, .cy = y + k * sy, .inner = -1, .outer = -1, .house = true };
+	for (int i = 0; i <= CE_ARC; i++) {
+		float t = 1.5707963f * (float)i / (float)CE_ARC;
+		s->ax[i] = i == 0 ? s->cx : i == CE_ARC ? x : s->cx - k * sx * sinf(t);
+		s->ay[i] = i == 0 ? y : i == CE_ARC ? s->cy : s->cy - k * sy * cosf(t);
+	}
+	return true;
+}
+
+/* what of polygon (px, py) is left of the line a -> b on the side of (cx, cy) */
+static int clip(float *px, float *py, int n, float ax, float ay, float bx, float by, float cx, float cy)
+{
+	float nx = ay - by, ny = bx - ax;
+	if (nx * (cx - ax) + ny * (cy - ay) < 0)
+		nx = -nx, ny = -ny;
+	float ox[CL_ROOM_CORNERS + 2], oy[CL_ROOM_CORNERS + 2];
+	int m = 0;
+	for (int i = 0; i < n && m < CL_ROOM_CORNERS; i++) {
+		int j = (i + 1) % n;
+		float u = nx * (px[i] - ax) + ny * (py[i] - ay), v = nx * (px[j] - ax) + ny * (py[j] - ay);
+		if (u >= -0.0001f)
+			ox[m] = px[i], oy[m++] = py[i];
+		if ((u > 0.0001f && v < -0.0001f) || (u < -0.0001f && v > 0.0001f)) {
+			ox[m] = px[i] + (px[j] - px[i]) * u / (u - v);
+			oy[m++] = py[i] + (py[j] - py[i]) * u / (u - v);
+		}
+	}
+	int k = 0;
+	for (int i = 0; i < m; i++)             /* (no two corners in one spot) */
+		if (!k || hypotf(ox[i] - px[k - 1], oy[i] - py[k - 1]) > 0.01f)
+			px[k] = ox[i], py[k++] = oy[i];
+	if (k > 1 && hypotf(px[0] - px[k - 1], py[0] - py[k - 1]) <= 0.01f)
+		k--;
+	return k;
+}
+
+static bool add(struct cl_design *d, struct cl_room r, int n, const float *x, const float *y)
+{
+	if (d->rooms >= CL_SECTORS)
+		return false;
+	r.n = n;
+	for (int i = 0; i < n; i++)
+		r.x[i] = x[i], r.y[i] = y[i];
+	d->room[d->rooms++] = r;
+	return true;
+}
+
+static bool house_round_apply(struct cl_design *d, const struct ce_round_shape *s)
+{
+	float sx = s->cx > s->x ? 1.0f : -1.0f, sy = s->cy > s->y ? 1.0f : -1.0f;
+	float x0 = fminf(s->x, s->cx), x1 = fmaxf(s->x, s->cx), y0 = fminf(s->y, s->cy), y1 = fmaxf(s->y, s->cy);
+	struct cl_design *was = malloc(sizeof *was);
+	if (!was)
+		return false;
+	*was = *d;
+	/* what is outside, before anything is cut */
+	int out = ce_room_on(d, s->x - 0.1f * sx, s->y - 0.1f * sy, 0);
+	struct cl_room ground = { .height = CL_SKY_H, .light = 1.0f, .style = CL_ST_LAND };
+	if (out >= 0 && outdoors(&d->room[out]) && d->room[out].style != CL_ST_DECK)
+		ground = d->room[out];
+	struct cl_room wall = { 0 };
+	int found;
+	const char *why = "";
+	bool ok = cut(d, x0, y0, x1, y1, 0.0f, CL_SKY_H + 3.0f, NULL, &found, &why);
+	float r = s->radius - WALL, ix[CE_ARC + 1], iy[CE_ARC + 1];     /* the wall's inner face */
+	for (int i = 0; i <= CE_ARC; i++) {
+		float t = 1.5707963f * (float)i / (float)CE_ARC;
+		ix[i] = i == 0 ? s->cx : i == CE_ARC ? s->x + WALL * sx : s->cx - r * sx * sinf(t);
+		iy[i] = i == 0 ? s->y + WALL * sy : i == CE_ARC ? s->cy : s->cy - r * sy * cosf(t);
+	}
+	for (int i = 0; ok && i < was->rooms; i++) {
+		const struct cl_room *o = &was->room[i];
+		float a, b, c, e;
+		ce_bounds(o, &a, &b, &c, &e);
+		float u0 = fmaxf(a, x0), v0 = fmaxf(b, y0), u1 = fminf(c, x1), v1 = fminf(e, y1);
+		if (ceiling_of(o) <= 0.01f || u1 - u0 < 0.01f || v1 - v0 < 0.01f)
+			continue;
+		/* (a wall: along an outside face of the house, no deeper than a wall) */
+		if (fabsf((sy > 0 ? v1 : v0) - s->y) <= WALL + 0.01f || fabsf((sx > 0 ? u1 : u0) - s->x) <= WALL + 0.01f) {
+			wall = *o;
+			continue;
+		}
+		float px[CL_ROOM_CORNERS + 2] = { u0, u1, u1, u0 }, py[CL_ROOM_CORNERS + 2] = { v0, v0, v1, v1 };
+		int n = 4;
+		for (int k = 0; k < CE_ARC && n >= 3; k++)
+			n = clip(px, py, n, ix[k], iy[k], ix[k + 1], iy[k + 1], s->cx, s->cy);
+		if (n >= 3)
+			ok = add(d, *o, n, px, py);
+	}
+	ok = ok && wall.n;
+	for (int i = 0; ok && i < CE_ARC; i++) {
+		const float qx[4] = { s->ax[i], s->ax[i + 1], ix[i + 1], ix[i] }, qy[4] = { s->ay[i], s->ay[i + 1], iy[i + 1], iy[i] };
+		const float tx[3] = { s->x, s->ax[i], s->ax[i + 1] }, ty[3] = { s->y, s->ay[i], s->ay[i + 1] };
+		ok = add(d, wall, 4, qx, qy) && add(d, ground, 3, tx, ty);
+	}
+	if (!ok)
+		*d = *was;
+	free(was);
+	return ok;
+}
+
 /* ---- rounded corners --------------------------------------------------------------------------------------------------- */
 
 static bool same_ground(const struct cl_design *d, int a, int b)
@@ -1271,6 +1447,9 @@ static bool may_round(const struct cl_design *d, int i, int storey)
 
 bool ce_round_shape(const struct cl_design *d, float x, float y, int storey, float radius, struct ce_round_shape *s)
 {
+	if (storey >= 0 && house_round_shape(d, x, y, radius, s))
+		return true;
+	s->house = false;
 	static const int sx[4] = { 1, -1, -1, 1 }, sy[4] = { 1, 1, -1, -1 };
 	int at[4];
 	for (int q = 0; q < 4; q++)
@@ -1338,7 +1517,27 @@ bool ce_round_find(const struct cl_design *d, float x, float y, int storey, floa
 			}
 		}
 	}
+	for (int i = 0; storey >= 0 && i < d->rooms; i++) {    /* a house's outside corners: of its north and south walls */
+		const struct cl_room *r = &d->room[i];
+		for (int k = 0; wall_strip(r) && k < r->n; k++) {
+			float far = hypotf(r->x[k] - x, r->y[k] - y);
+			struct ce_round_shape s;
+			if (far < near && house_round_shape(d, r->x[k], r->y[k], 0.5f, &s)) {
+				near = far;
+				*cx = r->x[k];
+				*cy = r->y[k];
+				found = true;
+			}
+		}
+	}
 	return found;
+}
+
+/* a house's corner is one for all its floors */
+static int round_storey(const struct cl_design *d, float x, float y, int storey)
+{
+	float box[4], sx, sy;
+	return storey > 0 && house_corner(d, x, y, box, &sx, &sy) ? 0 : storey;
 }
 
 static int round_of(const struct cl_design *d, float x, float y, int storey)
@@ -1351,12 +1550,13 @@ static int round_of(const struct cl_design *d, float x, float y, int storey)
 
 float ce_round_radius(const struct cl_design *d, float x, float y, int storey)
 {
-	int i = round_of(d, x, y, storey);
+	int i = round_of(d, x, y, round_storey(d, x, y, storey));
 	return i < 0 ? 0.0f : d->round[i].radius;
 }
 
 float ce_round_set(struct cl_design *d, float x, float y, int storey, float radius)
 {
+	storey = round_storey(d, x, y, storey);
 	int i = round_of(d, x, y, storey);
 	if (radius < 0.25f) {
 		if (i >= 0)
@@ -1382,6 +1582,10 @@ void ce_round_apply(struct cl_design *d)
 		struct ce_round_shape s;
 		if (!ce_round_shape(d, o.x, o.y, o.storey, o.radius, &s))
 			continue;
+		if (s.house) {
+			house_round_apply(d, &s);
+			continue;
+		}
 		struct cl_room inner = s.inner >= 0 ? d->room[s.inner] : (struct cl_room){ 0 };
 		struct cl_room outer = s.outer >= 0 ? d->room[s.outer] : (struct cl_room){ 0 };
 		*was = *d;
@@ -1504,12 +1708,18 @@ void ce_stroke_delete(struct cl_design *d, int i)
 }
 
 /* the field of all the strokes of a style at a point, never close to 0 (so that no piece is a splinter) */
-static float field(const struct cl_stroke *s, int n, int style, float x, float y)
+static float field(const struct cl_stroke *s, int n, int style, float (*path)[4], int paths, float x, float y)
 {
 	float f = 100.0f;
 	for (int i = 0; i < n; i++)
 		if (s[i].style == style)
 			f = fminf(f, stroke_far(&s[i], x, y));
+	/* no water where a path lies as a rectangle: there it is a bridge */
+	for (int i = 0; style == CL_ST_WATER && i < paths; i++) {
+		float dx = fmaxf(path[i][0] - x, x - path[i][2]), dy = fmaxf(path[i][1] - y, y - path[i][3]);
+		float out = dx > 0 && dy > 0 ? hypotf(dx, dy) : fmaxf(dx, dy);
+		f = fmaxf(f, -out);
+	}
 	return fabsf(f) < 0.08f ? (f < 0 ? -0.08f : 0.08f) : f;
 }
 
@@ -1531,6 +1741,8 @@ struct build {
 	struct cl_design *d;
 	const struct cl_stroke *s;
 	int strokes;
+	float (*path)[4];               /* the paths drawn as rectangles: x0 y0 x1 y1 */
+	int paths;
 	bool full;
 };
 
@@ -1559,7 +1771,7 @@ static void divide(struct build *b, const struct poly *p, int style, int in_styl
 	float f[10];
 	int changes = 0;
 	for (int i = 0; i < p->n; i++)
-		f[i] = field(b->s, b->strokes, style, p->x[i], p->y[i]);
+		f[i] = field(b->s, b->strokes, style, b->path, b->paths, p->x[i], p->y[i]);
 	for (int i = 0; i < p->n; i++)
 		changes += (f[i] < 0) != (f[(i + 1) % p->n] < 0);
 	if (changes > 2) {
@@ -1607,7 +1819,8 @@ static int ground_under(const struct cl_design *d, float x, float y)
 		int i = ce_room_on(d, x + at[k][0], y + at[k][1], 0);
 		if (i < 0 || !outdoors(&d->room[i]) || d->room[i].style == CL_ST_FENCE || d->room[i].style == CL_ST_WALL || !is_rect(&d->room[i]))
 			return -1;
-		style = d->room[i].style;
+		if (style != CL_ST_ROAD)        /* (a cell half path, half land: what is not water there is the path) */
+			style = d->room[i].style;
 	}
 	return style;
 }
@@ -1640,7 +1853,12 @@ bool ce_stroke_apply(struct cl_design *d)
 	if (!s)
 		return false;
 	memcpy(s, d->stroke, (size_t)d->strokes * sizeof *s);
-	struct build b = { d, s, d->strokes, false };
+	struct build b = { d, s, d->strokes, malloc((size_t)(d->rooms + 1) * sizeof *b.path), 0, false };
+	for (int i = 0; b.path && i < d->rooms; i++) {
+		const struct cl_room *r = &d->room[i];
+		if (r->style == CL_ST_ROAD && r->kind == CL_PLAIN && r->floor == 0.0f && is_rect(r) && outdoors(r))
+			ce_bounds(r, &b.path[b.paths][0], &b.path[b.paths][1], &b.path[b.paths][2], &b.path[b.paths][3]), b.paths++;
+	}
 	d->strokes = 0;
 	float x0 = CE_FAR, y0 = CE_FAR, x1 = 0, y1 = 0;
 	for (int i = 0; i < b.strokes; i++)
@@ -1655,7 +1873,9 @@ bool ce_stroke_apply(struct cl_design *d)
 	int wide = (int)fminf(CE_FAR - 1.0f, ceilf(x1)) - left, high = (int)fminf(CE_FAR - 1.0f, ceilf(y1)) - top;
 	/* per cell: 0 untouched, else 1 + the ground there, + 100 all water, + 200 all path, + 300 cut through */
 	int *cell = wide > 0 && high > 0 ? calloc((size_t)wide * (size_t)high, sizeof *cell) : NULL;
-	if (!cell) {
+	if (!cell || !b.path) {
+		free(cell);
+		free(b.path);
 		free(s);
 		return false;
 	}
@@ -1665,8 +1885,8 @@ bool ce_stroke_apply(struct cl_design *d)
 			float x = (float)(left + i), y = (float)(top + j);
 			int water = 0, road = 0;
 			for (int k = 0; k < 4; k++) {
-				water += field(s, b.strokes, CL_ST_WATER, x + (float)(k & 1), y + (float)(k >> 1)) < 0;
-				road += field(s, b.strokes, CL_ST_ROAD, x + (float)(k & 1), y + (float)(k >> 1)) < 0;
+				water += field(s, b.strokes, CL_ST_WATER, b.path, b.paths, x + (float)(k & 1), y + (float)(k >> 1)) < 0;
+				road += field(s, b.strokes, CL_ST_ROAD, b.path, b.paths, x + (float)(k & 1), y + (float)(k >> 1)) < 0;
 			}
 			int ground = water || road ? ground_under(d, x, y) : -1;
 			if (ground >= 0)
@@ -1707,10 +1927,11 @@ bool ce_stroke_apply(struct cl_design *d)
 		}
 	int n = 0;
 	for (int i = 0; i < d->decos; i++)
-		if (field(s, b.strokes, CL_ST_WATER, d->deco[i].x, d->deco[i].y) > 0 && field(s, b.strokes, CL_ST_ROAD, d->deco[i].x, d->deco[i].y) > 0)
+		if (field(s, b.strokes, CL_ST_WATER, b.path, b.paths, d->deco[i].x, d->deco[i].y) > 0 && field(s, b.strokes, CL_ST_ROAD, b.path, b.paths, d->deco[i].x, d->deco[i].y) > 0)
 			d->deco[n++] = d->deco[i];
 	d->decos = n;
 	free(cell);
+	free(b.path);
 	free(s);
 	return !b.full;
 }

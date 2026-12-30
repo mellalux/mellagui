@@ -255,12 +255,18 @@ wall piece is gone is not known any more. Tested: `check_cellar_tool`; both by m
 
 ## Rounded corners and lines drawn by hand
 
-Rounded corners (`d->round[]`: a spot, a storey, a radius; `ce_round_shape`, `ce_round_apply`): of water, paths and rooms that are not a
-house's. In the editor, Select and click a corner: the card has Radius (steps of 0.5 m, 0 = sharp). The convex and the concave kind both
+Rounded corners (`d->round[]`: a spot, a storey, a radius; `ce_round_shape`, `ce_round_apply`): of water, paths and rooms of their own, and of
+a house's outside corners (below). In the editor, Select and click a corner: the card has Radius (steps of 0.5 m, 0 = sharp). The convex and the concave kind both
 work; what is cut off becomes what is outside the bend (rock round a cellar room).
+
+A house's corner (`house_round_shape`, `house_round_apply`): one for all floors (kept as storey 0), 0.5 .. 8 m and at most half the house's
+shorter side. The corner's square is cut out of the house and put back as floors clipped to the wall's inner face, the wall itself as
+`CE_ARC` pieces and ground outside. Flat roofs only; a door, window, lift or balcony in the square limits the radius, and `ce_opening`
+refuses a new one there. A lift or an inner door put there later leaves the corner sharp. Tested: `check_round_house`; pictures from
+outside and inside; the corner and Radius by mouse headless. Not tried by playing, nor with inner walls or stairs in the corner.
 
 Lines drawn by hand (`d->stroke[]`: points a metre apart, a width, or a lake's shore): rivers, lakes, paths. The Water and Path cards have
 the mode (by hand / lake / rectangle) and Width. `ce_stroke_apply` cuts them into the open ground on a 1 m grid with slanted pieces; a
-path goes over water; houses, fences and walls are left. Land is tiled at 8 m round them (`CL_EDGES`). Erase on one removes it. Both are
+path (by hand or a rectangle, `check_bridge`) goes over water; houses, fences and walls are left. Land is tiled at 8 m round them (`CL_EDGES`). Erase on one removes it. Both are
 applied by `cl_map_design` and by the second pass of `ce_check` (a few hundred ms with long rivers, so the editor's status line is
 cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one picture from inside.

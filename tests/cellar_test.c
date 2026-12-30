@@ -1027,6 +1027,73 @@ static void check_tall(void)
 	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err) && e.room[e.rooms - 1].height == CL_SKY_H, "an old sky stayed low: %s", err);
 }
 
+/* a path drawn as a rectangle is a bridge over a river drawn by hand */
+static void check_bridge(void)
+{
+	static struct cl_design d, b;
+	static struct cl_map w;
+	static struct cl_stroke s;
+	const char *why = "";
+	ce_meadow(&d);
+	CHECK(ce_ground(&d, 108.5f, 98, 111, 112, CL_ST_ROAD, &why), "no path: %s", why);
+	s = (struct cl_stroke){ .style = CL_ST_WATER, .width = 4 };
+	ce_stroke_point(&s, 100, 105);
+	ce_stroke_point(&s, 120, 105);
+	CHECK(ce_stroke_add(&d, &s, &why), "no river: %s", why);
+	b = d;
+	CHECK(ce_stroke_apply(&b), "not applied");
+	for (float x = 108.7f; x < 111; x += 1.0f) {
+		int at = ce_room_on(&b, x, 105.2f, 0);
+		CHECK(at >= 0 && b.room[at].style == CL_ST_ROAD, "no bridge at %.1f", x);
+	}
+	int l = ce_room_on(&b, 108.2f, 105.2f, 0), r = ce_room_on(&b, 111.4f, 105.2f, 0);
+	CHECK(l >= 0 && r >= 0 && b.room[l].style == CL_ST_WATER && b.room[r].style == CL_ST_WATER, "no water beside the bridge");
+	cl_map_design(&w, &d, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 109.7f, p.y = 100, p.z = 0;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 109.7f, 110, 6) && p.z == 0.0f, "not over the bridge: %.2f %.2f %.2f", p.x, p.y, p.z);
+}
+
+/* a house's rounded corner: all floors follow the arc, outside it is land; no door, window or pitched roof in it */
+static void check_round_house(void)
+{
+	static struct cl_design d, b;
+	static struct cl_map w;
+	const char *why = "";
+	int room;
+	float x, y;
+	ce_meadow(&d);
+	CHECK(ce_house(&d, 100, 100, 110, 108, 3, CL_ST_HOUSE, &why), "no house: %s", why);
+	CHECK(ce_round_find(&d, 100.2f, 100.1f, 0, 1.0f, &x, &y) && x == 100 && y == 100, "no house corner: %.2f %.2f", x, y);
+	CHECK(ce_round_set(&d, 100, 100, 2, 3.0f) == 3.0f && d.round[0].storey == 0 && ce_round_radius(&d, 100, 100, 0) == 3.0f, "not rounded for all floors");
+	CHECK(ce_opening(&d, 101, 100.1f, 0, false, 1.0f, 0.9f, 1.0f, &why) < 0, "a window in the round corner");
+	CHECK(ce_opening(&d, 105, 100.1f, 0, false, 1.0f, 0.9f, 1.0f, &why) >= 0, "no window past it: %s", why);
+	CHECK(ce_round_set(&d, 110, 108, 0, 2.0f) == 2.0f && ce_round_set(&d, 100, 108, 0, 8.0f) == 4.0f, "the other corners");
+	b = d;
+	ce_round_apply(&b);
+	for (int s = 0; s < 3; s++) {
+		int at = ce_room_on(&b, 102.0f, 102.0f, s);
+		CHECK(at >= 0 && b.room[at].floor == 3.0f * (float)s, "floor %d lost", s);
+	}
+	int at = ce_room_on(&b, 100.3f, 100.3f, 0);
+	CHECK(at >= 0 && b.room[at].style == CL_ST_LAND, "outside the arc is not land");
+	CHECK(ce_room_on(&b, 100.95f, 100.95f, 0) < 0, "no wall on the arc");
+	CHECK(!ce_check(&d, &room), "the house level: %s", ce_check(&d, &room));
+	cl_map_design(&w, &d, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 98, p.y = 98, p.z = 0;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	walk(&w, &p, 103, 103, 4);
+	CHECK(p.x < 101 && p.y < 101 && p.x > 100, "through the round wall or short of it: %.2f %.2f", p.x, p.y);
+	ce_meadow(&d);
+	CHECK(ce_house(&d, 100, 100, 110, 108, 2, CL_ST_HOUSE, &why), "no house: %s", why);
+	ce_roof(&d, 100, 100, 110, 108, 2);
+	CHECK(ce_round_set(&d, 100, 100, 0, 2.0f) < 0, "a pitched roof's corner rounded");
+}
+
 /* rounded corners: a lake's (cut off to land, filled in to water) and a cellar room's, kept in the file, built into the map */
 static void check_round(void)
 {
@@ -1976,6 +2043,8 @@ int main(int argc, char **argv)
 	check_cellar_tool();
 	check_tall();
 	check_round();
+	check_round_house();
+	check_bridge();
 	check_strokes();
 	check_upstairs();
 	test_house_lift();

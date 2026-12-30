@@ -929,7 +929,7 @@ static const char *const HP_EDITOR[] = {
 	"- A new level is a meadow with forest and mountains round it. The tools are in three groups: Land, Building, Things.",
 	"- Path and Water are drawn by hand (a river, a lake by its shore) or as rectangles: the button on the card. Width: how wide.",
 	"- Tom can wade through water, but each second in it takes a tenth of his life.",
-	"- Select: click a corner of water, a path or a cellar room to set its Radius and round it.",
+	"- Select: click a corner of water, a path, a room or a house to set its Radius and round it.",
 	"- Land: Land, Path, Water, Fence, Pine, Tree, Bush. Drag trees to plant many. Land or a Path across water is a bridge.",
 	"- Building: House (1 to 25 floors, plaster or logs, pitched or flat roof), Wall, Room, Door, Window, Balcony, Stairs, Lift, Cellar.",
 	"- Cellar: drag it (4.5 x 2 m or more) in a house or on the meadow: a room underground with its stairs. Down / Up change storey.",

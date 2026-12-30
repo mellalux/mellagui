@@ -28,7 +28,7 @@ int ce_cellar(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 bool ce_house_at(const struct cl_design *d, float x, float y, float *x0, float *y0, float *x1, float *y1);
 /* The whole house at (x, y) goes, with its balconies, roof and what was in it; the land comes back. A cellar under it stays. false: no house there */
 bool ce_house_delete(struct cl_design *d, float x, float y);
-/* Rounded corners: of water, paths and rooms of their own (not of a house). The radius stays with the spot on the plan, whatever the rooms there
+/* Rounded corners: of water, paths, rooms of their own and houses with a flat roof (all floors at once; kept as storey 0). The radius stays with the spot on the plan, whatever the rooms there
  * are cut into; a spot that is no corner any more is passed over. */
 #define CE_RADIUS_MAX 8.0f
 #define CE_ARC 6                /* the straight pieces of an arc */
@@ -36,6 +36,7 @@ struct ce_round_shape {
 	float x, y, radius;             /* the corner, and as round as it can be (not more than asked) */
 	float ax[CE_ARC + 1], ay[CE_ARC + 1], cx, cy;           /* the arc, and its centre */
 	int inner, outer;               /* the room inside the bend, and the one that gets what is cut off; -1 rock */
+	bool house;                     /* a house's outside corner: the arc is the wall's outer face */
 };
 bool ce_round_shape(const struct cl_design *d, float x, float y, int storey, float radius, struct ce_round_shape *s);
 /* the corner that can be rounded nearest (x, y), within `reach`: false none */

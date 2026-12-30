@@ -339,9 +339,10 @@ static void paint_rounds(struct ced *e, struct wlwin *w)
 	for (int k = 0; k < e->d.rounds; k++) {
 		const struct cl_round_at *o = &e->d.round[k];
 		struct ce_round_shape s;
-		if (o->storey != e->storey || !ce_round_shape(&e->d, o->x, o->y, o->storey, o->radius, &s))
+		if (!ce_round_shape(&e->d, o->x, o->y, o->storey, o->radius, &s) || (s.house ? e->storey < 0 : o->storey != e->storey))
 			continue;
-		uint32_t rgb = s.outer >= 0 ? room_rgb(e, &e->d.room[s.outer]) : 0x181614u;
+		int out = s.house ? ce_room_on(&e->d, o->x + (s.cx > o->x ? -0.1f : 0.1f), o->y + (s.cy > o->y ? -0.1f : 0.1f), e->storey) : s.outer;
+		uint32_t rgb = out >= 0 ? room_rgb(e, &e->d.room[out]) : 0x181614u;
 		for (int i = 0; i < CE_ARC; i++) {
 			struct cl_room t = { .n = 3, .x = { s.x, s.ax[i], s.ax[i + 1] }, .y = { s.y, s.ay[i], s.ay[i + 1] } };
 			fill_room(e, w, &t, rgb);
@@ -475,6 +476,9 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 		for (int i = 0; pass == 1 && !e->storey && i < 2 * e->d.strokes; i++)   /* (water, then the paths over it) */
 			if ((e->d.stroke[i % e->d.strokes].style == CL_ST_ROAD) == (i >= e->d.strokes))
 				paint_stroke(e, w, &e->d.stroke[i % e->d.strokes], false);
+		for (int i = 0; pass == 1 && !e->storey && e->d.strokes && i < e->d.rooms; i++)        /* (a path's rectangle: a bridge over them) */
+			if (e->d.room[i].style == CL_ST_ROAD && e->d.room[i].kind == CL_PLAIN && e->d.room[i].floor == 0.0f && ce_outdoors(&e->d.room[i]))
+				paint_room(e, w, &e->d.room[i], i == e->sel);
 	}
 	if (e->drag == D_STROKE)
 		paint_stroke(e, w, &e->line, true);

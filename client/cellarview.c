@@ -350,6 +350,9 @@ static void flat(const struct frame *f, int col, int a, int b, float drop, int t
 	}
 }
 
+/* a river's or a lake's water, which has banks: not a bathtub's, that stands on a floor */
+static bool river(const struct cl_sector *s) { return s->floor_tex == CL_TEX_WATER && s->floor < 0.0f && s->floor > -1.0f; }
+
 static float floor_at(const struct cl_sector *s, float x, float y)
 {
 	return s->floor + s->slope * (y - s->eave_y) + s->slope_x * (x - s->eave_x);
@@ -700,7 +703,11 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		/* into the water from the land: the near bank */
 		float wet0 = sh->wet;                   /* (put back after: what is beyond has waters of its own) */
 		int wet_bot0 = sh->wet_bot;
-		if (o->floor_tex == CL_TEX_WATER && !o->skin && s->floor_tex != CL_TEX_WATER && s->floor > o->floor && s->floor - o->floor < 0.6f && i == n - 1) {
+		if (!(river(o) && river(s))) {  /* (beyond anything else a water's bank stays above it: not over a bridge in front of the river) */
+			sh->wet = best;
+			sh->wet_bot = under;
+		}
+		if (river(o) && s->floor_tex != CL_TEX_WATER && s->floor > o->floor && s->floor - o->floor < 0.6f && i == n - 1) {
 			sh->wet = best;
 			sh->wet_bot = under;
 			shore(sh, t, s->floor, t + bank_run(dx * ey - dy * ex, wide), o->floor, from, under, s, fog);
@@ -736,7 +743,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	}
 	const struct cl_sector *o = &f->m->s[list[n - 1]];
 	/* (the bank of a river or a lake is earth, not the fence round the yard) */
-	bool bank = s->floor_tex == CL_TEX_WATER && !s->skin && o->floor_tex != CL_TEX_WATER;
+	bool bank = river(s) && o->floor_tex != CL_TEX_WATER;
 	upright(f, col, done, g, t, along, bank ? CL_TEX_DIRT : o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
 	/* out of the water onto the land: the far bank */
 	if (bank && o->floor > s->floor && o->floor - s->floor < 0.6f)

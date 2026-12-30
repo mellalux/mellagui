@@ -662,7 +662,7 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 		}
 	if (e->drag == D_STROKE)
 		paint_stroke(e, w, &e->line, true);
-	if (!e->storey && (e->d.bridges || e->d.strokes)) {     /* the bridges, those that a path over water makes too */
+	if (!e->storey) {                                       /* the bridges, those that a path over water makes too */
 		static struct cl_design c;
 		c = e->d;
 		ce_path_bridges(&c);
@@ -867,7 +867,7 @@ static void stepper(struct ced *e, struct wlwin *w, int x, int y, int id, const 
 	button(e, w, x + bw - 34, y, 34, id, 1, "+", -1, false);
 }
 
-static const char *const k_help[] = { "Drag: room, wall or corner.", "A house: its handles turn", "it and carry it.", "Right click a wall: a new", "corner; a corner: remove it.", "Shift: joined corners move.",
+static const char *const k_help[] = { "Drag: room, wall or corner.", "F1: all of the editor's help.", "Right click a wall: a new", "corner; a corner: remove it.", "Shift: joined corners move.",
 	                              "Right drag: pan. Wheel, + -: zoom.", "PgUp PgDn: storey. Tab: tools." };
 #define N_HELP ((int)(sizeof k_help / sizeof k_help[0]))
 

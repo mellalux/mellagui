@@ -250,6 +250,7 @@ struct cl_room {
 	/* with textures of its own (`look` in the file): built as it is, whatever its style and kind would give. `key` is then what the engine
 	 * takes: a lift's stop spacing or a roof's low edge in centimetres too. */
 	bool raw;
+	float slope_x, slope_y, mid_x, mid_y;   /* (raw: a floor drawn as a slope, `floor` high at (mid_x, mid_y); the cat walks it level) */
 	int wall, floor_tex, ceil_tex;  /* CL_TEX_*; `wall` >> 8: furniture's sides */
 };
 

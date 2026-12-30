@@ -1604,12 +1604,16 @@ static void check_village(void)
 	TO(29, 23);
 	TO(42, 23);
 	TO(34.5f, 23);
-	CHECK(walk(&w, &p, 34.5f, 25, 5), "not into the river: %.2f %.2f", p.x, p.y);
+	CHECK(p.z > 0.6f, "the path does not go over the river on a bridge: z %.2f", p.z);
+	TO(27, 23);                             /* (off the bridge: its rails begin at 29) */
+	TO(27, 26);
+	CHECK(walk(&w, &p, 34.5f, 26, 5), "not into the river: %.2f %.2f", p.x, p.y);
 	int health = p.health;
 	for (int i = 0; i < 125; i++)
 		cl_world_step(&w, &p, 0.02f);
 	CHECK(p.health == health - 2 * CL_WATER_HARM, "two seconds and a half in the water took %d", health - p.health);
-	CHECK(walk(&w, &p, 34.5f, 23, 5), "not out of the river again: %.2f %.2f %.2f", p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 27, 26, 5), "not out of the river again: %.2f %.2f %.2f", p.x, p.y, p.z);
+	TO(27, 23);
 	TO(56, 23);
 	walk(&w, &p, 59, 23, 5);
 	cl_world_step(&w, &p, 0.02f);

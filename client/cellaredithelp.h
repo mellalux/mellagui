@@ -1,0 +1,143 @@
+/* cellaredithelp.h - the level editor's own help: the pages of the card that F1 and "?" open while a level is drawn (wlhelp.h). A feature of the
+ * editor needs its line here. Included once, by mellagui-cellar.c. */
+#ifndef MELLAGUI_CELLAREDITHELP_H
+#define MELLAGUI_CELLAREDITHELP_H
+
+#include "wlhelp.h"
+
+static const char *const EH_START[] = {
+	"# The level editor",
+	"You draw a level on a plan seen from above, then walk in it. F4, or the pencil button at the left, opens the editor and takes you back to the game.",
+	"# The first level of your own",
+	"- New: a meadow with forest and mountains round it, and a way out.",
+	"- Building: drag a House on the grass.",
+	"- Things: put fish and corks in it, then some enemies.",
+	"- Land: draw a path to the door, a river, a few trees.",
+	"- Play (Enter) walks in it. Esc pauses, F4 comes back to the plan.",
+	"# Levels",
+	"|New|A new level.",
+	"|Prev  Next|Go through your levels.",
+	"|Name...|Gives the level a name. Enter keeps it.",
+	"|Delete|Deletes the level for good; press it twice.",
+	"A level is saved by itself on Play, on Back, when you take another one and when you quit. Save and Ctrl+S save it at once.",
+};
+static const char *const EH_PLAN[] = {
+	"# The plan",
+	"One square of the grid is a metre. The red line is the edge of the world: nothing goes beyond it.",
+	"|Wheel  + -|Nearer and farther. The Zoom buttons do the same.",
+	"|0  Fit|All of the level.",
+	"|Right drag|Moves the plan. So do the arrow keys, and Select dragged on the grass.",
+	"|Down  Up|The storey that is shown and drawn on: cellars, the ground, upstairs. PgUp and PgDn do the same. Other storeys show faint.",
+	"# The Tools card",
+	"- Land, Building and Things at the top change which tools are shown.",
+	"- Below the buttons are the settings of the tool in hand, or of what is chosen.",
+	"- Drag the card by its title to move it. Tab hides it and brings it back.",
+	"# Messages",
+	"The line at the bottom says what was done, or why something cannot be done there.",
+	"# Mistakes",
+	"Undo (Ctrl+Z) takes back a step, Redo (Ctrl+Y) does it again.",
+};
+static const char *const EH_SELECT[] = {
+	"# Select",
+	"Click a thing to choose it, drag it to move it: a room, a window, a piece of furniture, an enemy or anything that lies about.",
+	"|Drag a room|Moves it with what is in it.",
+	"|Drag a wall|Moves that wall.",
+	"|Drag a corner|Moves that corner.",
+	"|Shift drag|Corners of other rooms at the same spot come along, so a shared wall stays shared.",
+	"|Right click a wall|Of the chosen room: a new corner there.",
+	"|Right click a corner|Takes the corner away.",
+	"|Delete|Deletes the chosen room.",
+	"# The chosen room",
+	"- Its kind (Room, Door, Lift, Exit), Floor height, Height, Light and style.",
+	"- A door: the key it needs, and whether it swings, slides or rises.",
+	"- A lift: Floor is where it starts, Top where it goes.",
+	"- A room of a house also has Delete house.",
+	"# Round corners",
+	"Click a corner of a house, a room, water or a path: the card shows its Radius. 0 is a sharp corner.",
+	"# Erase",
+	"- Takes away a thing, an enemy, a piece of furniture, a tree, a bridge or a room.",
+	"- Water, a path or a fence becomes land again.",
+	"- On a house's floor or wall it takes the whole house.",
+};
+static const char *const EH_HOUSE[] = {
+	"# A house",
+	"Building, House: drag it on the grass, at least 3 m each way. It comes with a door on its south side.",
+	"|- +  -5 +5|How many floors, up to 25.",
+	"|Plaster  Logs|What the walls are made of.",
+	"|Pitched  Flat|The roof.",
+	"# Turning and carrying it",
+	"Choose Select and click in the house. Two yellow handles come over its north side.",
+	"|Round arrow|Drag it to turn the house, 5 degrees a step; with Shift 1.",
+	"|Four arrows|Drag it to carry the house with everything in it, half a metre a step.",
+	"- It goes only where there is land or water, never onto another building.",
+	"- A house whose cellar reaches out from under it stays as it is.",
+	"- Paths and floor boards do not turn with it.",
+	"- A turned house is edited inside as before.",
+};
+static const char *const EH_INSIDE[] = {
+	"# Rooms and openings",
+	"|Room|Drag inside a house: it is cut out of the floor there.",
+	"|Door|Click a house wall for a door in it. A thin door dragged across a room makes a wall with a door.",
+	"|Window|Click a house wall. The card sets width, sill (height from the floor) and height; drag the window along the wall.",
+	"|Balcony|Go Up a storey, then drag it against the house.",
+	"|Wall|Drag along it, a metre or more: on the land, or across a house's floor from side to side.",
+	"# Up and down",
+	"|Stairs|Drag the way they go up: the arrow shows it.",
+	"|Lift|Drag it, 1.5 m each way or more, in a house of two floors or more.",
+	"|Cellar|Drag it, 4.5 x 2 m or more, in a house or on the meadow: a room underground with its stairs. Down shows it.",
+};
+static const char *const EH_LAND[] = {
+	"# Land",
+	"|Land|Drag a rectangle of grass.",
+	"|Path|By hand, or a rectangle. Width, and what it is laid with: earth, cobbles, gravel, sand, stone, brick or planks.",
+	"|Water|A river by hand (Width), a lake by drawing round its shore, or a rectangle.",
+	"|Bridge|Drag from bank to bank, 3 m or more. Width and material.",
+	"|Fence|Drag corner to corner.",
+	"|Pine  Tree  Bush|Click to plant; drag to plant many.",
+	"# Good to know",
+	"- A path drawn over water gets a bridge by itself.",
+	"- Tom can wade through water, but each second in it takes a tenth of his life.",
+	"- The buttons under the tools change between by hand and rectangle.",
+};
+static const char *const EH_THINGS[] = {
+	"# Things",
+	"|Thing|Choose what, then click on a floor: keys, fish, milk, corks, bottles and the weapons.",
+	"|Furnish|Choose a piece, then click on a floor by a wall. Drag it with Select, take it away with Erase.",
+	"|Start|Click in a room on the ground: where Tom begins. Click him again to turn him.",
+	"|Exit|Click on the land or in a house: the way out.",
+	"# Enemies",
+	"|Enemy|Choose which, then click on a floor. The button under them sets the easiest difficulty that has it.",
+	"# Clean the buildings",
+	"|Clean|Drag round the enemies of one building. The level is then won when every such building has no enemy left.",
+	"With the buildings made, the Enemy card can put a new enemy in one of them.",
+	"# Keys and doors",
+	"A locked door needs its key somewhere in the level: a brass key for brass doors, a red one for red.",
+};
+static const char *const EH_KEYS[] = {
+	"# Keys in the editor",
+	"|Enter|Play the level.",
+	"|Esc|Save and go back to the game.",
+	"|F4|The same.",
+	"|F1|This help.",
+	"|Ctrl+S|Save.",
+	"|Ctrl+Z|Undo. With Shift: redo.",
+	"|Ctrl+Y|Redo.",
+	"|PgUp  PgDn|A storey up or down.",
+	"|Delete|Delete the chosen room.",
+	"|+  -  0|Nearer, farther, all of it.",
+	"|Arrows|Move the plan.",
+	"|Tab|Hide or show the Tools card.",
+	"|Ctrl+Q|Quit.",
+};
+static const struct wlhelp_page CELLAR_EDIT_HELP[] = {
+	{ "Start here", EH_START, WLHELP_N(EH_START) },
+	{ "Plan and tools", EH_PLAN, WLHELP_N(EH_PLAN) },
+	{ "Select, Erase", EH_SELECT, WLHELP_N(EH_SELECT) },
+	{ "Houses", EH_HOUSE, WLHELP_N(EH_HOUSE) },
+	{ "Inside a house", EH_INSIDE, WLHELP_N(EH_INSIDE) },
+	{ "Land and water", EH_LAND, WLHELP_N(EH_LAND) },
+	{ "Things, enemies", EH_THINGS, WLHELP_N(EH_THINGS) },
+	{ "Keys", EH_KEYS, WLHELP_N(EH_KEYS) },
+};
+
+#endif

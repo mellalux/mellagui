@@ -27,6 +27,7 @@
 #include "cellarart.h"
 #include "cellarkeys.h"
 #include "wlhelp.h"
+#include "cellaredithelp.h"
 #include "wlrail.h"
 #include "cellaredit_ui.h"
 #include "cellarview.h"
@@ -99,7 +100,7 @@ struct app {
 	int sure;                       /* the rail's button pressed once that wants another press, and when */
 	int64_t sure_ms;
 	bool help_on;                   /* the help card is up */
-	struct wlhelp help;
+	struct wlhelp help, ed_help;    /* the game's pages and the editor's: each keeps its own place */
 	bool has_pointer;
 };
 
@@ -917,21 +918,8 @@ static const char *const HP_HELPERS[] = {
 };
 static const char *const HP_EDITOR[] = {
 	"# Your own levels",
-	"F4, or the pencil button, opens the level editor. Draw rooms on the plan, put in doors, lifts, stairs, things and enemies, and set where Tom starts.",
-	"- A new level is a meadow with forest and mountains round it. The tools are in three groups: Land, Building, Things.",
-	"- Path and Water are drawn by hand (a river, a lake by its shore) or as rectangles: the button on the card. Width: how wide.",
-	"- Tom can wade through water, but each second in it takes a tenth of his life.",
-	"- Select: click a corner of water, a path, a room or a house to set its Radius and round it.",
-	"- Land: Land, Path, Water, Fence, Pine, Tree, Bush. Drag trees to plant many. Land or a Path across water is a bridge.",
-	"- Building: House (1 to 25 floors, plaster or logs, pitched or flat roof), Wall, Room, Door, Window, Balcony, Stairs, Lift, Cellar.",
-	"- Cellar: drag it (4.5 x 2 m or more) in a house or on the meadow: a room underground with its stairs. Down / Up change storey.",
-	"- Window: click a house wall. The card sets its width, sill (height from the floor) and height; drag it along the wall.",
-	"- Inside a house: Room, Door and Lift are cut into the floor there. A thin door drawn across a room is a wall with a door.",
-	"- A way out: click with Exit on the land or in a house. A locked door needs its key somewhere.",
-	"- Drag to draw. Choose a room to change its floor, height, light, style, kind, key and how its door opens.",
-	"- PgUp and PgDn change the storey; the wheel zooms.",
-	"- Erase takes away a tree or a thing; a path, water or fence becomes land again; a house's floor or wall: the whole house.",
-	"A level is saved by itself on Play, on Back, when you take another and when you quit.",
+	"F4, or the pencil button, opens the level editor. Draw houses, rooms, land and water on the plan, put in things and enemies, and set where Tom starts.",
+	"The editor has a help of its own: press F1 or the ? button while you are in it.",
 };
 static const char *const HP_KEYS[] = {
 	"# The buttons at the left",
@@ -963,6 +951,8 @@ static const struct wlhelp_page CELLAR_HELP[] = {
 	{ "Buttons and keys", HP_KEYS, WLHELP_N(HP_KEYS) },
 };
 
+static struct wlhelp *help_of(struct app *a) { return a->editing ? &a->ed_help : &a->help; }
+
 static void help_rect(const struct app *a, struct wlcard *c)
 {
 	c->w = LM_MIN(900, a->win.bw - 16);
@@ -975,8 +965,8 @@ static void paint_help(struct app *a)
 	struct wlwin *w = &a->win;
 	struct wlcard c;
 	help_rect(a, &c);
-	wlcard_frame(w, &c, c.w, c.h, "Help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-	wlhelp_paint(&a->help, w, &c, a->px, a->py, a->has_pointer);
+	wlcard_frame(w, &c, c.w, c.h, a->editing ? "Editor help" : "Help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+	wlhelp_paint(help_of(a), w, &c, a->px, a->py, a->has_pointer);
 	int x, y, bw, bh;
 	wlcard_button_rect(&c, 0, 1, &x, &y, &bw, &bh);
 	wlcard_drop(w, x, y, bw, bh, lm_theme.btn_green, a->hover == 0, false, "Close", ink_on(lm_theme.btn_green));
@@ -987,7 +977,7 @@ static void help_open(struct app *a, bool on)
 	if (on && a->playing)
 		pause_game(a);
 	if (on)
-		wlhelp_open(&a->help);
+		wlhelp_open(help_of(a));
 	a->help_on = on;
 	a->hover = -1;
 	a->win.redraw = true;
@@ -1002,9 +992,9 @@ static void help_key(struct app *a, int code)
 	if (code == K_ESC || code == K_F1 || code == K_ENTER)
 		help_open(a, false);
 	else if (act)
-		wlhelp_nav(&a->help, &c, act, 0);
+		wlhelp_nav(help_of(a), &c, act, 0);
 	else if (code >= K_1 && code < K_1 + 9)
-		wlhelp_nav(&a->help, &c, WLHELP_PAGE, code - K_1);
+		wlhelp_nav(help_of(a), &c, WLHELP_PAGE, code - K_1);
 	a->win.redraw = true;
 }
 
@@ -1018,19 +1008,19 @@ static void help_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 	bool on_close = a->px >= x && a->px < x + bw && a->py >= y && a->py < y + bh;
 	if (op == LM_WL_POINTER_EVT_MOTION) {
 		if (!wlcard_drag_motion(w, &c, a->px, a->py)) {
-			wlhelp_motion(&a->help, &c, a->px, a->py);
+			wlhelp_motion(help_of(a), &c, a->px, a->py);
 			a->hover = on_close ? 0 : -1;
 		}
 	} else if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && args[2].f != 0) {
-		wlhelp_scroll(&a->help, &c, args[2].f > 0 ? WLHELP_LH * 3 : -WLHELP_LH * 3);
+		wlhelp_scroll(help_of(a), &c, args[2].f > 0 ? WLHELP_LH * 3 : -WLHELP_LH * 3);
 	} else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u) {
 		if (on_close)
 			help_open(a, false);
-		else if (!wlhelp_press(&a->help, &c, a->px, a->py) && a->py < c.y + 36)
+		else if (!wlhelp_press(help_of(a), &c, a->px, a->py) && a->py < c.y + 36)
 			wlcard_drag_press(w, &c, a->px, a->py);
 	} else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
 		wlcard_drag_release(w);
-		wlhelp_release(&a->help, &c, a->px, a->py);
+		wlhelp_release(help_of(a), &c, a->px, a->py);
 	}
 	w->redraw = true;
 }
@@ -1123,7 +1113,7 @@ static void rail_build(const struct app *a, struct wlrail *L)
 	        .lite = lm_theme.btn_slate_lit, .show = game, .lit = a->sounds };
 	it[RB_KEYS] = (struct wlrail_item){ .tip = "Controls  F2", .icon = ic_keys, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit, .show = game,
 	        .lit = a->controls, .bottom = true };
-	it[RB_HELP] = (struct wlrail_item){ .tip = "Help  F1", .text = "?", .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit, .show = true,
+	it[RB_HELP] = (struct wlrail_item){ .tip = a->editing ? "Editor help  F1" : "Help  F1", .text = "?", .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit, .show = true,
 	        .lit = a->help_on, .bottom = true };
 	/* while playing the pointer is locked and nothing here can be clicked: each button shows the key that does it */
 	static const char *const key[RB_N] = { "Esc", "F5", "F6", "F4", "V", "Tab", "H", "M", "N", "F2", "F1" };
@@ -1221,7 +1211,7 @@ static void write_dump(const struct app *a)
 	for (int i = 0; i < rail.n; i++)                        /* (the middle of each, in window pixels) */
 		if (ry[i] >= 0)
 			fprintf(f, "rail%d %d %d\n", i, WLRAIL_W / 2, ry[i] + WLRAIL_D / 2);
-	fprintf(f, "help %d\nhelppage %d\n", a->help_on, a->help.page);
+	fprintf(f, "help %d\nhelppage %d\n", a->help_on, help_of((struct app *)a)->page);
 	fprintf(f, "controls %d\nwaiting %d\nforward %d\n", a->controls, a->waiting, a->keys.key[CK_FORWARD][0]);
 	fprintf(f, "edit %d\ncustom %d\nrooms %d\n", a->editing, a->custom, a->editing ? a->ed.d.rooms : 0);
 	fprintf(f, "own %d\npals %d\n", a->own, a->map.pals);
@@ -1733,6 +1723,7 @@ int main(int argc, char **argv)
 	a.threads = (int)LM_CLAMP(cpus, 1, 8);
 	a.hover = a.rail_hover = -1;
 	wlhelp_init(&a.help, CELLAR_HELP, WLHELP_N(CELLAR_HELP));
+	wlhelp_init(&a.ed_help, CELLAR_EDIT_HELP, WLHELP_N(CELLAR_EDIT_HELP));
 	wlrail_init(&a.ran);
 	bool edit = false;
 	const char *edit_file = NULL;

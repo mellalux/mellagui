@@ -123,11 +123,12 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 			s->slope = sp[i].top;
 			s->eave_y = (float)sp[i].key / 100.0f;
 			s->key = 0;
-			if (sp[i].turned) {
-				s->slope_x = sp[i].slope_x;
-				s->eave_x = sp[i].eave_x;
-				s->eave_y = sp[i].eave_y;
-			}
+		}
+		if (sp[i].turned) {             /* (a turned roof, a ramp) */
+			s->slope = sp[i].top;
+			s->slope_x = sp[i].slope_x;
+			s->eave_x = sp[i].eave_x;
+			s->eave_y = sp[i].eave_y;
 		}
 		if (s->kind == CL_DOOR) {
 			s->low = s->floor;
@@ -716,6 +717,13 @@ static int specs(const struct cl_design *d, struct spec *sp, struct cl_deco *pro
 		if (r->raw)
 			sp[i] = (struct spec){ .floor = r->floor, .ceil = r->floor + r->height, .light = r->light, .wall = r->wall, .floor_tex = r->floor_tex,
 			                       .ceil_tex = r->ceil_tex, .kind = r->kind == CL_WINDOW ? CL_PLAIN : r->kind, .key = r->key, .top = r->top };
+		if (r->raw && (r->slope_x != 0.0f || r->slope_y != 0.0f)) {      /* (a bridge's ramp) */
+			sp[i].turned = true;
+			sp[i].top = r->slope_y;
+			sp[i].slope_x = r->slope_x;
+			sp[i].eave_x = r->mid_x;
+			sp[i].eave_y = r->mid_y;
+		}
 		for (int k = 0; k < corners; k++) {
 			sp[i].pt[k][0] = r->x[k];
 			sp[i].pt[k][1] = r->y[k];
@@ -789,7 +797,7 @@ static void turn_weld(struct spec *sp, int ground, int n)
 
 void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 {
-	struct cl_design *round = d->rounds || d->strokes || d->bridges || d->turns ? malloc(sizeof *round) : NULL;
+	struct cl_design *round = malloc(sizeof *round);
 	struct cl_design *house[CE_TURNS];
 	struct cl_turn_at turn[CE_TURNS];
 	int houses = 0;

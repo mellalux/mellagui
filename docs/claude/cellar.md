@@ -313,6 +313,9 @@ cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one pict
   Tested: `check_high_bridge`; pictures; drawn by mouse headless. Not tried by playing.
 * A path over water gets a bridge by itself (`ce_path_bridges`, on the copy that is built, not kept in the file): a drawn path, or a path's
   rectangle over drawn water, that goes from land into water and out again; as wide as the path, of its material. The editor's plan shows it.
+* The same for a path's rectangle that was cut into a river of rooms (water on both its sides, as in the first level): under it water again.
+* The ramps are drawn as slopes (`cl_room.slope_x` / `slope_y` on the raw pieces) while the cat walks them in small level steps. A water's bank is
+  never painted over what stands in front of the river (`look` in cellarview.c bounds it at every step that is not water to water).
 * Areas of polygons (`poly_area`, `map_build`'s turn) are taken from the first corner: with the map's coordinates the plain shoelace sum lost
   small pieces, which showed as walls up to the sky.
 
@@ -328,3 +331,8 @@ Select, a click in a house: two yellow handles over its north side. The round ar
 * It turns only onto land and water, and not at all if its cellar reaches out from under it. Carried, its straight footprint too must be on land.
 * The editor shows it turned; a press inside maps the pointer back into the straight house, so rooms, things and furniture are edited as before.
 * The floor textures do not turn with the house. Not tried by playing on a real screen.
+
+## The editor's help
+
+F1 or "?" in the editor opens pages of its own (`client/cellaredithelp.h`, `wlhelp.h`, `a->ed_help`); in the game they open the game's. A feature of the
+editor needs its line in those pages.

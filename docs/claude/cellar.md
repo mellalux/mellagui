@@ -1,5 +1,8 @@
 # Tom's Cellar (mellagui-cellar)
 
+**No level is built into the program any more** (see "The game is a file" at the end): what the stage notes below say about `k_cellar`, `k_levels`, `cl_map_cellar`,
+`cl_map_load`, the generators and the three levels is history.
+
 A first person game of its own: a cellar where Tom the cat fights mechanical mice. Sector engine (the user chose it over a grid raycaster and the
 Blocks voxels, 2026-12-23). App id `mellagui.cellar`, launcher entry `Tom's Cellar = [mouse] mellagui-cellar` (icon `icon-mouse`).
 
@@ -270,3 +273,23 @@ the mode (by hand / lake / rectangle) and Width. `ce_stroke_apply` cuts them int
 path (by hand or a rectangle, `check_bridge`) goes over water; houses, fences and walls are left. Land is tiled at 8 m round them (`CL_EDGES`). Erase on one removes it. Both are
 applied by `cl_map_design` and by the second pass of `ce_check` (a few hundred ms with long rivers, so the editor's status line is
 cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one picture from inside.
+
+## The game is a file: level-0.lvl
+
+* `data/cellar/level-0.lvl` is the game (the world with its six buildings). `make install` puts it in `$(DATADIR)/mellagui/cellar/`. The editor's and the game's
+  `ced_own_load` look for level 0 in `~/.local/share/mellagui/cellar/` and then where the program's `../data/cellar/` or `../share/mellagui/cellar/` is; a
+  missing own copy is made from the shipped one (`give_level0`, never over an existing file, so a newer shipped level does not reach one who has a copy).
+* Levels 1.. are the player's own; `own` = the level number (0 the game).
+* File lines beyond the older ones: `start x y yaw [z]`; `look wall floor ceil key` before a room line makes it a RAW room (its own textures; the key then is
+  the engine's: lift stop spacing, roof low edge in cm, door key); `piece kind dir a b wall z` (furniture, `CL_P_*`, `CL_DIR_*` = the way it faces);
+  `site x y name` (a building to clean); `foe x y type from z group` (group = the site's number from 1); `deco x y kind z`.
+* A level with sites is won when every site is clean (no Exit needed); without sites by the Exit.
+* Furniture is applied at build time (`furniture` / `furnished` in cellar.c cut the room into parts; the parts keep the room's place in the list, a room
+  before the roof over it). `ce_piece_place` turns a piece to the nearest wall within 2.5 m and shortens it to fit.
+* Editor: Building > **Furnish** (click a floor by a wall; the card's button chooses the piece; Select drags it, Erase removes it), Things > **Clean** (drag
+  round the enemies of a building; the card lists the buildings with `x`; the Enemy card then also chooses the building). A building's name is "Building N"
+  when made in the editor; other names come from the file.
+* Not done: the raw rooms of level 0 (chimneys, lean-tos, their roofs) can be moved and erased room by room but not made with a tool; "delete house" is made
+  for the editor's own houses and was not tried on the six of level 0; renaming a building.
+* Tests: `tests/cellar/{cellar,yard,tower,village}.lvl` are the former built-in levels as fixtures for `build/cellar-test`; `check_furnish`. TestCellar gives
+  every run its own `XDG_DATA_HOME`.

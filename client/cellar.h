@@ -24,8 +24,6 @@
 #define CL_SHOTS 96
 #define CL_BURSTS 4
 
-#define CL_LEVELS 4
-#define CL_WORLD CL_LEVELS       /* all of them on one ground, the game itself */
 #define CL_SITES 6              /* the buildings to be cleared: the foes' groups 1 .. CL_SITES */
 enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what bites, how many there are */
 
@@ -170,15 +168,21 @@ struct cl_pal {
 };
 
 #define CL_HINGES 128           /* the most swinging doors a level has */
+#define CL_NAME 32
+/* a building to be cleared: its name, and where the plan shows it. The foes of its group are the ones in it. */
+struct cl_site {
+	char name[CL_NAME];
+	float x, y;
+};
 struct cl_map {
 	int hinge[CL_HINGES], hinges;   /* the sectors of the swinging doors */
-	int level, skill;
+	int skill;
 	int pals;
 	struct cl_pal pal[CL_PALS];
 	int decos;
 	struct cl_deco deco[CL_DECOS];
-	int parts, part;                /* a level of several keys' worlds: where each begins (a sector index), the furthest the cat has been */
-	int part_first[4];
+	int sites;
+	struct cl_site site[CL_SITES];
 	int n;
 	struct cl_sector s[CL_SECTORS];
 	float start_x, start_y, start_yaw;
@@ -224,11 +228,11 @@ struct cl_foe_at {
 	float x, y;
 	int type, from;
 	float z;
+	int group;                      /* 0 none, else the building (1 ..) that is not clean while it lives */
 };
 
 /* A level made of rooms (plain polygons) that touch (the editor's, cellaredit.h): a room, a door, a lift or the way out. */
 #define CL_ROOM_CORNERS 12
-#define CL_NAME 32
 
 /* how a door opens. A room keeps it in `top` (nothing else of a door's); CL_DOOR_AUTO: by where it is and whether it is locked. */
 enum cl_door { CL_DOOR_AUTO, CL_DOOR_HINGE, CL_DOOR_SLIDE, CL_DOOR_RISE, CL_DOOR_N };
@@ -241,6 +245,10 @@ struct cl_room {
 	float light;
 	int style;                      /* CL_ST_*: the textures */
 	int kind, key;                  /* CL_PLAIN ...; a door: CL_KEY_* */
+	/* with textures of its own (`look` in the file): built as it is, whatever its style and kind would give. `key` is then what the engine
+	 * takes: a lift's stop spacing or a roof's low edge in centimetres too. */
+	bool raw;
+	int wall, floor_tex, ceil_tex;  /* CL_TEX_*; `wall` >> 8: furniture's sides */
 };
 
 enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_GARDEN, CL_ST_PATH, CL_ST_HOUSE, CL_ST_LOGS, CL_ST_DECK, CL_ST_WATER, CL_ST_LAND, CL_ST_ROAD, CL_ST_FENCE, CL_ST_WALL, CL_ST_N };
@@ -251,7 +259,15 @@ enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, 
 #define CL_SKY_H 84.0f          /* the top of the outdoors: over a house of 25 floors and its roof */
 #define CL_SKY_MIN 80.0f        /* a room that reaches this high has the sky for its ceiling */
 
-#define CE_DECOS 200            /* trees and bushes of a level of one's own */
+/* a piece of furniture against a wall: from a to b along it, the wall at `wall`, the room lying to CL_DIR_* of it */
+enum cl_piece_kind { CL_P_BED, CL_P_TABLE, CL_P_TABLE_JUG, CL_P_SOFA, CL_P_CABINET, CL_P_BOOKS, CL_P_STOVE, CL_P_CRATES, CL_P_N };
+enum cl_dir { CL_DIR_SOUTH, CL_DIR_NORTH, CL_DIR_EAST, CL_DIR_WEST };      /* (south: the wall is north of the room) */
+struct cl_piece_at {
+	int kind, dir;
+	float a, b, wall, z;
+};
+#define CE_PIECES 512
+#define CE_DECOS 256            /* trees and bushes of a level of one's own */
 #define CE_ROOFS 32
 struct cl_roof_at {                                     /* a house's pitched roof: its outline, and the height of its walls' tops */
 	float x0, y0, x1, y1, eave;
@@ -285,14 +301,15 @@ struct cl_design {
 	struct cl_round_at round[CE_ROUNDS];
 	int strokes;
 	struct cl_stroke stroke[CE_STROKES];
-	float start_x, start_y, start_yaw;
+	int pieces;
+	struct cl_piece_at piece[CE_PIECES];
+	int sites;                      /* with any: the level is won when all are clean, and it needs no way out */
+	struct cl_site site[CL_SITES];
+	float start_x, start_y, start_yaw, start_z;
 };
 
 void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill);
 
-const struct cl_map *cl_map_cellar(void);                       /* the first level, CL_CAT */
-void cl_map_load(struct cl_map *m, int level, int skill);       /* a level (0 .. CL_LEVELS - 1) as it starts */
-const char *cl_level_name(int level);
 /* Start on m with what the cat carries from `from` (health, at least half; weapons, ammunition; no keys). NULL: as a new game. */
 void cl_player_enter(const struct cl_map *m, struct cl_player *p, const struct cl_player *from);
 /* Sectors may lie over each other. The one (x, y) is in for feet at height z: of those there, the highest floor that is not more than a step above z,
@@ -332,10 +349,10 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt);
 
 enum cl_use { CL_USE_NOTHING, CL_USE_DOOR, CL_USE_LIFT, CL_USE_NEEDS_BRASS, CL_USE_NEEDS_RED, CL_USE_NEEDS_CLEAR };
 int cl_left(const struct cl_map *m, int group);                  /* enemies of a group still going (0: of any group) */
-/* The world's buildings to be cleared, 0 .. CL_SITES - 1 (bit i of a mask): their names, where they are on the plan, which have nobody left,
+/* The level's buildings to be cleared, 0 .. m->sites - 1 (bit i of a mask): their names, where they are on the plan, which have nobody left,
  * and taking the enemies of those out of a world just loaded (a game gone on with). The world is won when all are clean. */
-const char *cl_site_name(int site);
-void cl_site_at(int site, float *x, float *y);
+const char *cl_site_name(const struct cl_map *m, int site);
+void cl_site_at(const struct cl_map *m, int site, float *x, float *y);
 unsigned cl_sites_clean(const struct cl_map *m);
 void cl_clear_sites(struct cl_map *m, unsigned mask);
 int cl_use(struct cl_map *m, const struct cl_player *p);        /* the paw on the door or the lift in front */

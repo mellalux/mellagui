@@ -35944,7 +35944,7 @@ class TestCellar(Base):
             os.unlink(dump)
         conf = os.path.join(tmp, 'cellar-conf')
         shutil.rmtree(conf, ignore_errors=True)
-        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=conf, MELLAGUI_HOP_PLAYER='none')
+        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=conf, MELLAGUI_HOP_PLAYER='none', XDG_DATA_HOME=os.path.join(tmp, 'cellar-data'))
         p = subprocess.Popen([self.EXE, '--size', '640x400', '--render', '160x100', '--threads', '2'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')
@@ -35968,7 +35968,7 @@ class TestCellar(Base):
 
         wait(lambda s: s.get('state') == 'paused')
         start = float(state()['pos'].split()[1])
-        self.assertEqual((state()['level'], state()['skill']), ('4', '1'))
+        self.assertEqual((state()['level'], state()['skill']), ('0', '1'))
         tap(50)                                                 # M: the music off, and that is kept
         wait(lambda s: s.get('music') == '0')
         with open(os.path.join(conf, 'mellagui', 'cellar.conf')) as f:
@@ -36048,7 +36048,7 @@ class TestCellar(Base):
             self.skipTest('mellagui-cellar not built')
         dump, conf = os.path.join(tmp, 'cellarkeys.dump'), os.path.join(tmp, 'cellar-keys')
         shutil.rmtree(conf, ignore_errors=True)
-        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=conf, MELLAGUI_HOP_PLAYER='none')
+        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=conf, MELLAGUI_HOP_PLAYER='none', XDG_DATA_HOME=os.path.join(tmp, 'cellar-data'))
         p = subprocess.Popen([self.EXE, '--size', '640x400', '--render', '160x100'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')
@@ -36119,7 +36119,7 @@ class TestCellar(Base):
         for f in (dump, level):
             if os.path.exists(f):
                 os.unlink(f)
-        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=os.path.join(tmp, 'cellar-conf'), MELLAGUI_HOP_PLAYER='none')
+        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=os.path.join(tmp, 'cellar-conf'), MELLAGUI_HOP_PLAYER='none', XDG_DATA_HOME=os.path.join(tmp, 'cellar-data'))
         p = subprocess.Popen([self.EXE, '--edit', level, '--size', '640x400', '--render', '160x100'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')

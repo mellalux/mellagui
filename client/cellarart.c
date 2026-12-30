@@ -1258,6 +1258,24 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		L(15, 12, 11, 8, 1.2f);
 		L(15, 12, 11, 16, 1.2f);
 		break;
+	case CL_IC_FURNISH:                                            /* a sofa */
+		L(4, 8, 20, 8, 1.6f);
+		L(4, 8, 4, 18, 1.6f);
+		L(20, 8, 20, 18, 1.6f);
+		L(4, 14, 20, 14, 1.4f);
+		L(4, 18, 20, 18, 1.6f);
+		L(7, 18, 7, 21, 1.2f);
+		L(17, 18, 17, 21, 1.2f);
+		break;
+	case CL_IC_CLEAN:                                              /* a house with a tick */
+		L(3, 11, 12, 4, 1.4f);
+		L(12, 4, 21, 11, 1.4f);
+		L(5, 10, 5, 20, 1.2f);
+		L(19, 10, 19, 20, 1.2f);
+		L(5, 20, 19, 20, 1.2f);
+		L(8, 14, 11, 17, 1.6f);
+		L(11, 17, 16, 11, 1.6f);
+		break;
 	case CL_IC_CELLAR:                                             /* the ground, and steps down under it */
 		L(2, 7, 22, 7, 1.4f);
 		L(5, 7, 5, 12, 1.2f);

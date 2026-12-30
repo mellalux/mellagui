@@ -3,7 +3,8 @@
 
 /*
  * Translation of the on-screen texts, shared by the compositor and the programs. The English text in the code is the key; a language is
- * one file, data/lang/<code>.lang, and what it does not hold stays English. Which language: [language] name = et in mellagui.conf (read
+ * the folder data/lang/<code>/: common.lang (the language's name, @name, and the texts several programs share) and a .lang file for a
+ * program. What they do not hold stays English. Which language: [language] name = et in mellagui.conf (read
  * with [theme], so it changes at once in the running programs too), or $MELLAGUI_LANG, which wins (tests, trying a translation out).
  * The code "xx" is not a file: every text that went through here shows in [brackets], so what did not shows without them.
  *
@@ -13,6 +14,8 @@
  *     "Close" = "Sulge"
  *     lock "Exit" = "Välju"                               a context: the same English word, another meaning (trc)
  *     "%d window" "%d windows" = "%d aken" "%d akent"     one and many (trn; two forms: English, Estonian and their like)
+ *
+ * An empty translation ("") is one not made yet (tools/i18n.py --new writes such files): the text stays English.
  *
  * A translation whose % conversions differ from the English ones (their kinds or order) is left out with a warning: a file must not
  * be able to make printf read what was never passed.

@@ -1,4 +1,5 @@
 #include "smb.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -92,13 +93,13 @@ int smb_run_program(const char *prog_name, char **argv, const char *input, const
     }
     int po[2], pe[2], px[2], ps[2], pi[2] = { -1, -1 };            /* px: tells the parent that exec failed; ps: the exit status, from the supervisor */
     if (pipe(po) < 0 || pipe(pe) < 0 || pipe2(px, O_CLOEXEC) < 0 || pipe2(ps, O_CLOEXEC) < 0 || (input && pipe2(pi, O_CLOEXEC) < 0)) {
-        snprintf(err, errsz, "cannot make a pipe");
+        snprintf(err, errsz, tr("cannot make a pipe"));
         return -1;
     }
     argv[0] = (char *)prog_name;
     pid_t pid = fork();
     if (pid < 0) {
-        snprintf(err, errsz, "cannot start %s", prog_name);
+        snprintf(err, errsz, tr("cannot start %s"), prog_name);
         return -1;
     }
     if (pid == 0) {                                                /* the supervisor: it starts the program and tells the exit status (the caller may ignore SIGCHLD, then it cannot wait) */
@@ -202,10 +203,10 @@ int smb_run_program(const char *prog_name, char **argv, const char *input, const
         clock_gettime(CLOCK_MONOTONIC, &now);
         long ms = (now.tv_sec - t0.tv_sec) * 1000L + (now.tv_nsec - t0.tv_nsec) / 1000000L;
         if (timeout_ms > 0 && ms > timeout_ms) {
-            snprintf(err, errsz, "The server does not answer");
+            snprintf(err, errsz, tr("The server does not answer"));
             gave_up = true;
         } else if (poll_fn && !poll_fn(pd)) {
-            snprintf(err, errsz, "Cancelled");
+            snprintf(err, errsz, tr("Cancelled"));
             gave_up = true;
         }
     }
@@ -251,7 +252,7 @@ static int run(char **argv, int timeout_ms, char **out, char *err, size_t errsz,
 {
     (void)progress_file;
     return smb_run_program(program(), argv, NULL, NULL, timeout_ms, out, err, errsz, poll_fn, pd,
-                           "smbclient is not installed (package smbclient / samba-client)");
+                           tr("smbclient is not installed (package smbclient / samba-client)"));
 }
 
 /* Builds the common arguments and runs `-c cmd` (or the listing of the server when share is NULL). */
@@ -274,7 +275,7 @@ static int call(const struct smb_conn *c, const char *share, const char *dir, co
     bool have_auth = false;
     if (c->user[0]) {
         if (!write_auth(c, auth, sizeof(auth))) {
-            snprintf(err, errsz, "Cannot write the credentials");
+            snprintf(err, errsz, tr("Cannot write the credentials"));
             return -1;
         }
         argv[n++] = "-A";
@@ -321,23 +322,23 @@ static int judge(int rc, const char *out, char *err, size_t errsz)
 void smb_explain(const char *o, char *out, size_t n)
 {
     static const struct { const char *needle, *text; } t[] = {
-        { "NT_STATUS_LOGON_FAILURE", "Wrong user name or password" },
-        { "NT_STATUS_ACCESS_DENIED", "Access denied" },
-        { "NT_STATUS_BAD_NETWORK_NAME", "No such share" },
-        { "NT_STATUS_OBJECT_NAME_NOT_FOUND", "Not found" },
-        { "NT_STATUS_OBJECT_PATH_NOT_FOUND", "Not found" },
-        { "NT_STATUS_OBJECT_NAME_COLLISION", "It exists already" },
-        { "NT_STATUS_DIRECTORY_NOT_EMPTY", "The folder is not empty" },
-        { "NT_STATUS_DISK_FULL", "The disk is full" },
-        { "NT_STATUS_CONNECTION_REFUSED", "The server refuses the connection" },
-        { "NT_STATUS_HOST_UNREACHABLE", "Cannot reach the server" },
-        { "NT_STATUS_IO_TIMEOUT", "The server does not answer" },
-        { "NT_STATUS_UNSUCCESSFUL", "The server could not be reached" },
-        { "NT_STATUS_ACCOUNT_DISABLED", "The account is disabled" },
-        { "NT_STATUS_ACCOUNT_LOCKED_OUT", "The account is locked" },
-        { "protocol negotiation failed", "The server only speaks the old SMB1 protocol (switch 'legacy' on for this connection)" },
-        { "NT_STATUS_INVALID_NETWORK_RESPONSE", "The server only speaks the old SMB1 protocol (switch 'legacy' on for this connection)" },
-        { "Connection to ", "Cannot reach the server" },
+        { "NT_STATUS_LOGON_FAILURE", N_("Wrong user name or password") },
+        { "NT_STATUS_ACCESS_DENIED", N_("Access denied") },
+        { "NT_STATUS_BAD_NETWORK_NAME", N_("No such share") },
+        { "NT_STATUS_OBJECT_NAME_NOT_FOUND", N_("Not found") },
+        { "NT_STATUS_OBJECT_PATH_NOT_FOUND", N_("Not found") },
+        { "NT_STATUS_OBJECT_NAME_COLLISION", N_("It exists already") },
+        { "NT_STATUS_DIRECTORY_NOT_EMPTY", N_("The folder is not empty") },
+        { "NT_STATUS_DISK_FULL", N_("The disk is full") },
+        { "NT_STATUS_CONNECTION_REFUSED", N_("The server refuses the connection") },
+        { "NT_STATUS_HOST_UNREACHABLE", N_("Cannot reach the server") },
+        { "NT_STATUS_IO_TIMEOUT", N_("The server does not answer") },
+        { "NT_STATUS_UNSUCCESSFUL", N_("The server could not be reached") },
+        { "NT_STATUS_ACCOUNT_DISABLED", N_("The account is disabled") },
+        { "NT_STATUS_ACCOUNT_LOCKED_OUT", N_("The account is locked") },
+        { "protocol negotiation failed", N_("The server only speaks the old SMB1 protocol (switch 'legacy' on for this connection)") },
+        { "NT_STATUS_INVALID_NETWORK_RESPONSE", N_("The server only speaks the old SMB1 protocol (switch 'legacy' on for this connection)") },
+        { "Connection to ", N_("Cannot reach the server") },
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
         if (strstr(o, t[i].needle)) {
@@ -353,7 +354,7 @@ void smb_explain(const char *o, char *out, size_t n)
     while (*o == '\n' || *o == ' ')
         o++;
     size_t l = strcspn(o, "\n");
-    snprintf(out, n, "%.*s", (int)(l < 200 ? l : 200), *o ? o : "smbclient failed");
+    snprintf(out, n, "%.*s", (int)(l < 200 ? l : 200), *o ? o : tr("smbclient failed"));
 }
 
 bool smb_parse_ls_line(const char *line, struct smb_item *it)
@@ -479,7 +480,7 @@ int smb_ls(const struct smb_conn *c, const char *share, const char *dir, struct 
            void *pd)
 {
     if (dir && *dir && !names_ok(dir)) {
-        snprintf(err, errsz, "A folder name with a quote, ';' or a back slash cannot be opened on a network drive");
+        snprintf(err, errsz, tr("A folder name with a quote, ';' or a back slash cannot be opened on a network drive"));
         return -1;
     }
     char *o;
@@ -540,7 +541,7 @@ static int simple(const struct smb_conn *c, const char *share, const char *verb,
 {
     char cmd[1200], q[1100];
     if (!names_ok(a) || (b && !names_ok(b)) || !quoted(q, sizeof(q), a, b)) {
-        snprintf(err, errsz, "A name with a quote, ';' or a back slash cannot be used on a network drive");
+        snprintf(err, errsz, tr("A name with a quote, ';' or a back slash cannot be used on a network drive"));
         return -1;
     }
     snprintf(cmd, sizeof(cmd), "%s %s", verb, q);

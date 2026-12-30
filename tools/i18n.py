@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Every on-screen text of the translated sources goes through tr() / trc() / trn() / N_() (src/lang.h), and data/lang/*.lang holds it.
+"""Every on-screen text of the translated sources goes through tr() / trc() / trn() / N_() (src/lang.h), and data/lang/<code>/*.lang holds it.
 
     tools/i18n.py               check (exit status 1: something is missing)
     tools/i18n.py --candidates  the literals that look like text and are neither marked nor listed in tools/i18n-notext.txt
     tools/i18n.py --keys        the texts that are marked, with their file
+    tools/i18n.py --new CODE [NAME]
+                                data/lang/CODE/ with every text and an empty translation to fill in (NAME: the language's own, "Suomi");
+                                an empty one stays English on the screen, and the check counts it as missing
 
 A literal "looks like text" when it has two words or starts like one, or is passed to a function that draws. One that is not for the
 screen (a command, a name in a file or on the wire) and yet looks so is listed in tools/i18n-notext.txt as `file<TAB>"literal"`.
@@ -16,7 +19,7 @@ import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 # The sources that are translated. A program is added here when its texts have been marked.
-SCOPE = ['src/*.c', 'client/mellagui-calc.c', 'client/convert.c', 'client/wlwin.c', 'client/wltext.c', 'client/wlclip.c'] + ['client/mellagui-settings.c', 'client/settingshelp.c', 'client/aiconf.c', 'client/printers.c', 'client/mellagui-quick.c', 'client/eq.c', 'client/eqspec.c', 'client/mellagui-calendar.c', 'client/events.c', 'client/mellagui-notify.c', 'client/mellagui-notes.c', 'client/mellagui-status.c', 'client/drives.c', 'client/btctl.c', 'client/mellagui-run.c', 'client/mellagui-desktop.c', 'client/ficons.c', 'client/fthumbs.c', 'client/mellagui-gadget.c', 'client/deskcard.c', 'client/weather.c', 'client/spotprice.c', 'client/stocks.c', 'client/mellagui-gadgets.c', 'client/mellagui-keys.c', 'client/mellagui-timer.c', 'client/mellagui-shot.c', 'client/wlarea.h', 'client/wlcard.h', 'client/wlclip.h', 'client/wlconvert.h', 'client/wlhelp.h', 'client/wlpicker.h', 'client/wlpop.h', 'client/wlrail.h', 'client/wlsbar.h', 'client/wltabs.h', 'client/wltext.h', 'client/wltrash.h', 'client/wlwatch.h', 'client/wlwin.h']
+SCOPE = ['src/*.c', 'client/mellagui-calc.c', 'client/convert.c', 'client/wlwin.c', 'client/wltext.c', 'client/wlclip.c'] + ['client/mellagui-settings.c', 'client/settingshelp.c', 'client/aiconf.c', 'client/printers.c', 'client/mellagui-quick.c', 'client/eq.c', 'client/eqspec.c', 'client/mellagui-calendar.c', 'client/events.c', 'client/mellagui-notify.c', 'client/mellagui-notes.c', 'client/mellagui-status.c', 'client/drives.c', 'client/btctl.c', 'client/mellagui-run.c', 'client/mellagui-desktop.c', 'client/ficons.c', 'client/fthumbs.c', 'client/mellagui-gadget.c', 'client/deskcard.c', 'client/weather.c', 'client/spotprice.c', 'client/stocks.c', 'client/mellagui-gadgets.c', 'client/mellagui-keys.c', 'client/mellagui-timer.c', 'client/mellagui-shot.c', 'client/wlarea.h', 'client/wlcard.h', 'client/wlclip.h', 'client/wlconvert.h', 'client/wlhelp.h', 'client/wlpicker.h', 'client/wlpop.h', 'client/wlrail.h', 'client/wlsbar.h', 'client/wltabs.h', 'client/wltext.h', 'client/wltrash.h', 'client/wlwatch.h', 'client/wlwin.h'] + ['client/mellagui-files.c', 'client/mellagui-edit.c', 'client/mellagui-view.c', 'client/mellagui-archive.c', 'client/mellagui-du.c', 'client/mellagui-term.c', 'client/termpanel.c', 'client/arcio.c', 'client/archread.c', 'client/fplaces.c', 'client/sftp.c', 'client/smb.c', 'client/smbfs.c']
 # Whole files with nothing for the screen: protocol tables, readers of file formats, the headless test backend.
 NOT_GUI = {'src/protocol.c', 'src/backend_headless.c', 'src/font.c', 'src/gl.c', 'src/logind.c', 'src/dmabuf.c', 'src/edid.c', 'src/wlc.c',
            'src/jpeg.c', 'src/ttf.c', 'src/mp4.c', 'src/mp4read.c', 'src/h264dec.c', 'src/h264enc.c'}
@@ -131,17 +134,59 @@ def read_lang(path):
             if not line or line[0] in '#@':
                 continue
             m = line_re.match(line)
-            if not m or bool(m.group(3)) != bool(m.group(5)):
+            if not m or (m.group(3) is None) != (m.group(5) is None):
                 bad.append('%s:%d: not a translation line' % (path, no))
                 continue
             ctx, one, many, val, vmany = (unescape(g) if g else g for g in m.groups())
             ctx = ctx or ''
+            if not val or (many and not vmany):                        # not translated yet (--new)
+                continue
             if conversions(one) != conversions(val or '') or (many and conversions(many) != conversions(vmany)):
                 bad.append('%s:%d: the %% conversions differ' % (path, no))
             if (ctx, one, many) in table:
                 bad.append('%s:%d: twice' % (path, no))
             table[(ctx, one, many)] = val
     return table, bad
+
+
+def new_language(code, name):
+    """data/lang/<code>/ laid out like the Estonian one, the translations empty; texts it does not hold go into common.lang."""
+    folder = os.path.join(ROOT, 'data', 'lang', code)
+    if not re.fullmatch(r'[A-Za-z_-]{1,15}', code) or code in ('en', 'xx'):
+        sys.exit('not a code for a new language: %r (letters, _ and -; not en or xx)' % code)
+    if os.path.exists(folder):
+        sys.exit('%s is there already' % os.path.relpath(folder, ROOT))
+    model = os.path.join(ROOT, 'data', 'lang', 'et')
+    q = r'"(?:\\.|[^"\\])*"'
+    line_re = re.compile(r'^((?:\w+\s+)?' + q + r'(?:\s+' + q + r')?)\s*=')
+    have, files = set(), {}
+    for path in sorted(glob.glob(os.path.join(model, '*.lang'))):
+        part = os.path.basename(path)
+        out = ['# MellaGUI: %s, %s' % (name, part[:-len('.lang')])]
+        if part == 'common.lang':
+            out += ['# Fill in the right side of the lines (format: src/lang.h; check: tools/i18n.py).', '@name = %s' % name]
+        out.append('')
+        have |= set(read_lang(path)[0])
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                m = line_re.match(line.strip())
+                if m:
+                    two = len(re.findall(q, re.sub(r'^\w+\s+', '', m.group(1)))) == 2
+                    out.append('%s = ""%s' % (m.group(1), ' ""' if two else ''))
+        files[part] = out
+    esc = lambda s: s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\t', '\\t')
+    for ctx, one, many in scan()[0]:
+        k = (ctx, unescape(one), unescape(many) if many else None)
+        if k not in have:
+            have.add(k)
+            head = (ctx + ' ' if ctx else '') + ' '.join('"%s"' % esc(s) for s in k[1:] if s is not None)
+            files['common.lang'].append('%s = ""%s' % (head, ' ""' if many else ''))
+    os.makedirs(folder)
+    for part, out in files.items():
+        with open(os.path.join(folder, part), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(out) + '\n')
+    print('%s: %d files, %d texts to translate' % (os.path.relpath(folder, ROOT), len(files), sum(' = ""' in l for o in files.values() for l in o)))
+    return 0
 
 
 def notext():
@@ -152,6 +197,11 @@ def notext():
 
 
 def main():
+    if '--new' in sys.argv:
+        args = sys.argv[sys.argv.index('--new') + 1:]
+        if not 1 <= len(args) <= 2:
+            sys.exit('usage: tools/i18n.py --new CODE [NAME]')
+        return new_language(args[0], args[-1])
     keys, loose = scan()
     skip = notext()
     loose = [(f, l, s) for f, l, s in loose if (f, '"%s"' % s) not in skip]
@@ -165,10 +215,15 @@ def main():
         return 0
     problems = ['%s:%d: text that is not marked: "%s"' % x for x in loose]
     wanted = {(c, unescape(o), unescape(m) if m else None): at for (c, o, m), at in keys.items()}
-    for path in sorted(glob.glob(os.path.join(ROOT, 'data', 'lang', '*.lang'))):
-        table, bad = read_lang(path)
-        rel = os.path.relpath(path, ROOT)
-        problems += bad
+    for folder in sorted(glob.glob(os.path.join(ROOT, 'data', 'lang', '*', ''))):
+        table, rel = {}, os.path.relpath(folder, ROOT)
+        if not os.path.exists(os.path.join(folder, 'common.lang')):
+            problems.append('%s: no common.lang' % rel)
+        for path in sorted(glob.glob(folder + '*.lang')):
+            more, bad = read_lang(path)
+            problems += bad
+            problems += ['%s: "%s" is in another file of this language too' % (os.path.relpath(path, ROOT), k[1]) for k in more if k in table]
+            table.update(more)
         problems += ['%s: no translation of "%s" (%s:%d)' % (rel, k[1], *at) for k, at in wanted.items() if k not in table]
     for p in problems:
         print(p)

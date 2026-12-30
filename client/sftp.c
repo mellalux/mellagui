@@ -1,5 +1,6 @@
 #include "sftp.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -64,25 +65,25 @@ void sftp_explain(const char *o, char *out, size_t n, bool *need_login)
     if (need_login)
         *need_login = false;
     static const struct { const char *needle, *text; } t[] = {
-        { "REMOTE HOST IDENTIFICATION HAS CHANGED", "The server's key has changed: check ~/.ssh/known_hosts (somebody may be listening in)" },
-        { "Host key verification failed", "The server's key is not trusted: check ~/.ssh/known_hosts" },
-        { "Could not resolve hostname", "Cannot find that server name" },
-        { "Connection refused", "The server refuses the connection (is SSH running, is the port right?)" },
-        { "Connection timed out", "The server does not answer" },
-        { "Operation timed out", "The server does not answer" },
-        { "No route to host", "No route to the server" },
-        { "Network is unreachable", "The network cannot reach the server" },
-        { "Connection closed", "The server closed the connection" },
-        { "Connection reset", "The connection was reset" },
-        { "No such file or directory", "Not found" },
-        { "not found", "Not found" },
-        { "Permission denied", "Access denied" },
-        { "Failure", "The server could not do that" },
+        { "REMOTE HOST IDENTIFICATION HAS CHANGED", N_("The server's key has changed: check ~/.ssh/known_hosts (somebody may be listening in)") },
+        { "Host key verification failed", N_("The server's key is not trusted: check ~/.ssh/known_hosts") },
+        { "Could not resolve hostname", N_("Cannot find that server name") },
+        { "Connection refused", N_("The server refuses the connection (is SSH running, is the port right?)") },
+        { "Connection timed out", N_("The server does not answer") },
+        { "Operation timed out", N_("The server does not answer") },
+        { "No route to host", N_("No route to the server") },
+        { "Network is unreachable", N_("The network cannot reach the server") },
+        { "Connection closed", N_("The server closed the connection") },
+        { "Connection reset", N_("The connection was reset") },
+        { "No such file or directory", N_("Not found") },
+        { "not found", N_("Not found") },
+        { "Permission denied", N_("Access denied") },
+        { "Failure", N_("The server could not do that") },
     };
     if (strstr(o, "Permission denied (")) {                             /* "Permission denied (publickey,password)." is the login, not a file */
         if (need_login)
             *need_login = true;
-        snprintf(out, n, "Login refused: wrong user, password or key");
+        snprintf(out, n, tr("Login refused: wrong user, password or key"));
         return;
     }
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
@@ -96,7 +97,7 @@ void sftp_explain(const char *o, char *out, size_t n, bool *need_login)
     while (*l && !strncmp(l, "sftp> ", 6))
         l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0);
     size_t len = strcspn(l, "\n");
-    snprintf(out, n, "%.*s", (int)(len < 200 ? len : 200), *l ? l : "sftp failed");
+    snprintf(out, n, "%.*s", (int)(len < 200 ? len : 200), *l ? l : tr("sftp failed"));
 }
 
 bool sftp_parse_ls_line(const char *line, struct smb_item *it)
@@ -195,7 +196,7 @@ static int batch(const struct smb_conn *c, const char *commands, int timeout_ms,
     int n = 1;
     char port[16], target[200];
     if (!sftp_target_ok(c->user, c->host)) {
-        snprintf(err, errsz, "That is not a usable server or user name");
+        snprintf(err, errsz, tr("That is not a usable server or user name"));
         return -1;
     }
     argv[n++] = "-b";
@@ -237,7 +238,7 @@ static int batch(const struct smb_conn *c, const char *commands, int timeout_ms,
         env[ne++] = pass;
     }
     env[ne] = NULL;
-    return smb_run_program(program(), argv, commands, env, timeout_ms, out, err, errsz, poll_fn, pd, "sftp is not installed (package openssh-client)");
+    return smb_run_program(program(), argv, commands, env, timeout_ms, out, err, errsz, poll_fn, pd, tr("sftp is not installed (package openssh-client)"));
 }
 
 static int judge(int rc, const char *out, char *err, size_t errsz, bool *need_login)
@@ -260,7 +261,7 @@ static bool quote(char *dst, size_t n, const char *path)
 
 static bool bad_name(char *err, size_t errsz)
 {
-    snprintf(err, errsz, "A name with a quote or a back slash cannot be used on an SSH server");
+    snprintf(err, errsz, tr("A name with a quote or a back slash cannot be used on an SSH server"));
     return false;
 }
 
@@ -275,7 +276,7 @@ int sftp_pwd(const struct smb_conn *c, char *out, size_t n, char *err, size_t er
     const char *k = strstr(o, "Remote working directory: ");
     if (!k) {
         free(o);
-        snprintf(err, errsz, "The server did not say where its home folder is");
+        snprintf(err, errsz, tr("The server did not say where its home folder is"));
         return -1;
     }
     k += 26;
@@ -382,7 +383,7 @@ static int del_tree(const struct smb_conn *c, const char *path, bool dir, int de
 {
     char q[PATH_MAX + 4];
     if (depth > 64 || !quote(q, sizeof(q), path)) {
-        snprintf(err, errsz, depth > 64 ? "The folder is nested too deeply" : "A name with a quote or a back slash cannot be used on an SSH server");
+        snprintf(err, errsz, depth > 64 ? tr("The folder is nested too deeply") : tr("A name with a quote or a back slash cannot be used on an SSH server"));
         return -1;
     }
     if (dir) {

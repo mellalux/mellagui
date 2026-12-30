@@ -19,6 +19,7 @@
 
 #include "sftp.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 /* libsmbclient's own: the simple calls (libsmbclient.h) */
 struct smbc_dirent {
@@ -110,7 +111,7 @@ static bool load(char *err, size_t errsz)
         const char *name = getenv("MELLAGUI_SMBLIB");
         void *lib = dlopen(name && *name ? name : "libsmbclient.so.0", RTLD_NOW | RTLD_LOCAL);
         if (!lib) {
-            snprintf(L.why, sizeof(L.why), "libsmbclient is not installed (package smbclient)");
+            snprintf(L.why, sizeof(L.why), tr("libsmbclient is not installed (package smbclient)"));
         } else {
             *(void **)&L.init = dlsym(lib, "smbc_init");
             *(void **)&L.open = dlsym(lib, "smbc_open");
@@ -122,7 +123,7 @@ static bool load(char *err, size_t errsz)
             *(void **)&L.closedir = dlsym(lib, "smbc_closedir");
             *(void **)&L.stat = dlsym(lib, "smbc_stat");
             if (!L.init || !L.open || !L.lseek || !L.read || !L.close || !L.opendir || !L.readdir || !L.closedir || !L.stat || L.init(auth, 0) < 0) {
-                snprintf(L.why, sizeof(L.why), "libsmbclient cannot be used");
+                snprintf(L.why, sizeof(L.why), tr("libsmbclient cannot be used"));
                 dlclose(lib);
             } else {
                 L.lib = lib;
@@ -257,12 +258,12 @@ static int code_of(int e, char *err, size_t errsz)
     switch (e) {
     case EACCES:
     case EPERM:
-        snprintf(err, errsz, "Access denied");
+        snprintf(err, errsz, tr("Access denied"));
         return SMBFS_AUTH;
     case ENOENT:
     case ENOTDIR:
     case ENODEV:
-        snprintf(err, errsz, "Not found");
+        snprintf(err, errsz, tr("Not found"));
         return SMBFS_GONE;
     case ETIMEDOUT:
     case EHOSTUNREACH:
@@ -271,7 +272,7 @@ static int code_of(int e, char *err, size_t errsz)
     case ECONNREFUSED:
     case ECONNRESET:
     case ECONNABORTED:
-        snprintf(err, errsz, "The server does not answer");
+        snprintf(err, errsz, tr("The server does not answer"));
         return SMBFS_NET;
     default:
         snprintf(err, errsz, "%s", strerror(e));
@@ -290,7 +291,7 @@ int smbfs_list(const char *url, struct smbfs_ent **out, int *n, char *err, size_
     if (smbfs_is_sftp(url)) {
         struct smbfs_where w;
         if (!smbfs_split(url, &w)) {
-            snprintf(err, errsz, "Not an address of a server");
+            snprintf(err, errsz, tr("Not an address of a server"));
             return SMBFS_OTHER;
         }
         return sftp_list(&w, out, n, err, errsz);
@@ -299,7 +300,7 @@ int smbfs_list(const char *url, struct smbfs_ent **out, int *n, char *err, size_
         return SMBFS_NOLIB;
     char u[4 * PATH_MAX];
     if (!lib_url(url, u, sizeof(u) - 300)) {
-        snprintf(err, errsz, "Not an address of a share");
+        snprintf(err, errsz, tr("Not an address of a share"));
         return SMBFS_OTHER;
     }
     errno = 0;
@@ -551,7 +552,7 @@ static int s_why(char *err, size_t errsz)
     if (said[0])
         sftp_explain(said, err, errsz, &login);
     else
-        snprintf(err, errsz, "The server does not answer");
+        snprintf(err, errsz, tr("The server does not answer"));
     return login ? SMBFS_AUTH : strstr(err, "Not found") ? SMBFS_GONE : SMBFS_NET;
 }
 
@@ -568,7 +569,7 @@ static int s_begin(const struct smbfs_where *w, char *err, size_t errsz)
     if (S.pid > 0)
         return SMBFS_OK;
     if (!s_spawn(w)) {
-        snprintf(err, errsz, "ssh cannot be started");
+        snprintf(err, errsz, tr("ssh cannot be started"));
         return SMBFS_NOLIB;
     }
     snprintf(S.host, sizeof(S.host), "%s", w->host);
@@ -600,7 +601,7 @@ static bool s_req(uint8_t type, const void *str, size_t len, const uint8_t *more
 static int s_status(char *err, size_t errsz)
 {
     uint32_t code = S.mlen >= 8 ? get32(S.msg + 4) : 4;
-    snprintf(err, errsz, "%s", code == 2 ? "Not found" : code == 3 ? "Access denied" : "The server could not do that");
+    snprintf(err, errsz, "%s", code == 2 ? tr("Not found") : code == 3 ? tr("Access denied") : tr("The server could not do that"));
     return code == 2 ? SMBFS_GONE : SMBFS_OTHER;
 }
 
@@ -670,7 +671,7 @@ static int sftp_list(const struct smbfs_where *w, struct smbfs_ent **out, int *n
     uint8_t handle[256];
     uint32_t hl = S.mlen >= 8 ? get32(S.msg + 4) : 0;
     if (t != FX_HANDLE || !hl || hl > sizeof(handle) || hl > S.mlen - 8) {
-        snprintf(err, errsz, "The server answers strangely");
+        snprintf(err, errsz, tr("The server answers strangely"));
         return SMBFS_OTHER;
     }
     memcpy(handle, S.msg + 8, hl);
@@ -822,7 +823,7 @@ static struct smbfs_file *sftp_open(const char *url, int *code, char *err, size_
 {
     struct smbfs_where w;
     if (!smbfs_split(url, &w)) {
-        snprintf(err, errsz, "Not an address of a server");
+        snprintf(err, errsz, tr("Not an address of a server"));
         *code = SMBFS_OTHER;
         return NULL;
     }
@@ -844,7 +845,7 @@ static struct smbfs_file *sftp_open(const char *url, int *code, char *err, size_
     uint32_t hl = S.mlen >= 8 ? get32(S.msg + 4) : 0;
     if (!f || t != FX_HANDLE || !hl || hl > sizeof(f->handle) || hl > S.mlen - 8) {
         free(f);
-        snprintf(err, errsz, "The server answers strangely");
+        snprintf(err, errsz, tr("The server answers strangely"));
         *code = SMBFS_OTHER;
         return NULL;
     }
@@ -860,7 +861,7 @@ static struct smbfs_file *sftp_open(const char *url, int *code, char *err, size_
         free(f);
         *code = t < 0 ? s_why(err, errsz) : SMBFS_OTHER;
         if (t >= 0)
-            snprintf(err, errsz, "The server does not tell the size");
+            snprintf(err, errsz, tr("The server does not tell the size"));
         return NULL;
     }
     return f;
@@ -877,7 +878,7 @@ struct smbfs_file *smbfs_open(const char *url, int *code, char *err, size_t errs
     }
     char u[4 * PATH_MAX];
     if (!lib_url(url, u, sizeof(u))) {
-        snprintf(err, errsz, "Not an address of a share");
+        snprintf(err, errsz, tr("Not an address of a share"));
         *code = SMBFS_OTHER;
         return NULL;
     }
@@ -892,7 +893,7 @@ struct smbfs_file *smbfs_open(const char *url, int *code, char *err, size_t errs
     if (!f) {
         *code = end < 0 ? code_of(errno ? errno : EIO, err, errsz) : SMBFS_OTHER;
         if (end >= 0)
-            snprintf(err, errsz, "Out of memory");
+            snprintf(err, errsz, tr("Out of memory"));
         L.close(fd);
         return NULL;
     }
@@ -981,7 +982,7 @@ int smbfs_read_all(const char *url, size_t max, uint8_t **data, size_t *len, cha
     if (!f)
         return code;
     if (f->size <= 0 || (uint64_t)f->size > max) {
-        snprintf(err, errsz, "%s", f->size <= 0 ? "Empty" : "Too big");
+        snprintf(err, errsz, "%s", f->size <= 0 ? tr("Empty") : tr("Too big"));
         smbfs_close(f);
         return SMBFS_OTHER;
     }
@@ -991,7 +992,7 @@ int smbfs_read_all(const char *url, size_t max, uint8_t **data, size_t *len, cha
     smbfs_close(f);
     if (!ok) {
         free(b);
-        snprintf(err, errsz, "It could not be read");
+        snprintf(err, errsz, tr("It could not be read"));
         return SMBFS_NET;
     }
     *data = b;

@@ -1,0 +1,18 @@
+# MellaGUI: eesti keel, shot
+
+"Select" = "Vali"
+"Pen" = "Pliiats"
+"Arrow" = "Nool"
+"Box" = "Kast"
+"Mark" = "Märgi"
+"Text" = "Tekst"
+"Screenshot\x1f%s\t%s\t6000" = "Kuvatõmmis\x1f%s\t%s\t6000"
+"nothing to save" = "pole midagi salvestada"
+"PNG encoding failed" = "PNG kodeerimine nurjus"
+"cannot write into %s: %s" = "kausta %s ei saa kirjutada: %s"
+"cannot write the clipboard file" = "lõikelaua faili ei saa kirjutada"
+"Screenshot copied" = "Kuvatõmmis kopeeritud"
+"Screenshot saved" = "Kuvatõmmis salvestatud"
+"Thick" = "Jäme"
+"Thin" = "Peen"
+"Drag to choose an area   Enter: the whole screen   Esc: cancel" = "Ala valimiseks lohista   Enter: kogu ekraan   Esc: loobu"

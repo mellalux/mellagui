@@ -47,6 +47,7 @@
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_KIDS 400
 #define MAX_DEPTH 64
@@ -290,7 +291,7 @@ static struct node *scan_dir(struct scan *sc, const char *path, struct node *par
                 node_free(n->kid[i]);
             }
             char label[48];
-            snprintf(label, sizeof(label), "(%d smaller items)", gone);
+            snprintf(label, sizeof(label), tr("(%d smaller items)"), gone);
             free(o->name);
             o->name = strdup(label);
             n->nkid = cut;
@@ -522,7 +523,7 @@ static void set_title(struct app *a)
     char t[PATH_MAX + 32];
     const char *nm = a->cur ? a->cur->name : "";
     const char *base = strrchr(nm, '/') && strlen(strrchr(nm, '/')) > 1 ? strrchr(nm, '/') + 1 : nm;
-    snprintf(t, sizeof(t), "%s - Disk usage", base);
+    snprintf(t, sizeof(t), tr("%s - Disk usage"), base);
     WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
 }
 
@@ -597,7 +598,7 @@ static void take_scan(struct app *a)
     }
     if (atomic_load(&sc->cancel) || !sc->root) {
         scan_free(sc);
-        msg(a, "Scan stopped");
+        msg(a, tr("Scan stopped"));
         return;
     }
     scan_free(a->held);
@@ -605,7 +606,7 @@ static void take_scan(struct app *a)
     a->root = sc->root;
     show(a, a->root);
     if (sc->errs > 0)
-        msg(a, "%lld things could not be read (no permission?)", (long long)atomic_load(&sc->errs));
+        msg(a, tr("%lld things could not be read (no permission?)"), (long long)atomic_load(&sc->errs));
 }
 
 static void go_into(struct app *a, int i)
@@ -614,7 +615,7 @@ static void go_into(struct app *a, int i)
     if (k && k->dir && k->nkid > 0)
         show(a, a->cur->kid[i]);
     else if (k && k->dir)
-        msg(a, "%s is empty (or not read)", k->name);
+        msg(a, tr("%s is empty (or not read)"), k->name);
 }
 
 static void go_up(struct app *a)
@@ -685,7 +686,7 @@ static void show_in_files(struct app *a)
         execlp(prog, prog, path, (char *)NULL);
         _exit(127);
     }
-    msg(a, pid > 0 ? "Opened %s in the file manager" : "Could not start the file manager", path);
+    msg(a, pid > 0 ? tr("Opened %s in the file manager") : tr("Could not start the file manager"), path);
 }
 
 /* ---- deleting -------------------------------------------------------------------------------------------------------------- */
@@ -719,17 +720,17 @@ static void do_delete(struct app *a)
 {
     const struct node *k = nth(a, a->sel);
     if (!k || k->other) {
-        msg(a, "Select a file or folder");
+        msg(a, tr("Select a file or folder"));
         return;
     }
     char path[PATH_MAX];
     node_path(k, a->root_path, path, sizeof(path));
     if (!strcmp(path, "/") || !strcmp(path, a->root_path)) {
-        msg(a, "That one is not deleted from here");
+        msg(a, tr("That one is not deleted from here"));
         return;
     }
     if (remove_tree(path, 0) < 0) {
-        msg(a, "Could not delete %s: %s", k->name, strerror(errno));
+        msg(a, tr("Could not delete %s: %s"), k->name, strerror(errno));
         return;
     }
     struct node *victim = a->cur->kid[a->sel];
@@ -745,7 +746,7 @@ static void do_delete(struct app *a)
     a->cur->nkid--;
     relayout(a);
     select_row(a, a->sel);
-    msg(a, "Deleted %s", nm);
+    msg(a, tr("Deleted %s"), nm);
 }
 
 /* ---- buttons --------------------------------------------------------------------------------------------------------------- */
@@ -764,20 +765,20 @@ static int build_buttons(const struct app *a, struct btn *b)
 {
     bool have = a->cur && nth(a, a->sel) && !nth(a, a->sel)->other;
     struct { enum btn_id id; const char *l; uint32_t base, hover; bool on, en; } d[N_BTN] = {
-        { B_UP, "Up", lm_theme.btn_blue, lm_theme.btn_blue_lit, false, a->cur != NULL },
-        { B_HOME, "Home", lm_theme.btn_green, lm_theme.btn_green_lit, false, true },
+        { B_UP, N_("Up"), lm_theme.btn_blue, lm_theme.btn_blue_lit, false, a->cur != NULL },
+        { B_HOME, N_("Home"), lm_theme.btn_green, lm_theme.btn_green_lit, false, true },
         { B_ROOT, "/", lm_theme.btn_purple, lm_theme.btn_purple_lit, false, true },
-        { B_RESCAN, "Rescan", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, true },
-        { B_FS, a->one_fs ? "This disk" : "All disks", lm_theme.btn_grey, lm_theme.btn_grey_lit, !a->one_fs, true },
-        { B_APP, g_apparent ? "Apparent" : "On disk", lm_theme.btn_grey, lm_theme.btn_grey_lit, g_apparent, true },
-        { B_FILES, "Files", lm_theme.btn_amber, lm_theme.btn_amber_lit, false, a->cur != NULL },
-        { B_DELETE, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, false, have },
+        { B_RESCAN, N_("Rescan"), lm_theme.btn_teal, lm_theme.btn_teal_lit, false, true },
+        { B_FS, a->one_fs ? N_("This disk") : N_("All disks"), lm_theme.btn_grey, lm_theme.btn_grey_lit, !a->one_fs, true },
+        { B_APP, g_apparent ? N_("Apparent") : N_("On disk"), lm_theme.btn_grey, lm_theme.btn_grey_lit, g_apparent, true },
+        { B_FILES, N_("Files"), lm_theme.btn_amber, lm_theme.btn_amber_lit, false, a->cur != NULL },
+        { B_DELETE, N_("Delete"), lm_theme.btn_red, lm_theme.btn_red_lit, false, have },
     };
     int x = PAD;
     for (int i = 0; i < N_BTN; i++) {
         b[i].id = d[i].id;
-        b[i].label = d[i].l;
-        b[i].w = lm_font_text_width(d[i].l) + 22;
+        b[i].label = tr(d[i].l);
+        b[i].w = lm_font_text_width(tr(d[i].l)) + 22;
         b[i].x = x;
         b[i].base = d[i].on ? d[i].hover : d[i].base;
         b[i].hover = d[i].on ? lm_mix_rgb(d[i].hover, 0xffffff, 0.25) : d[i].hover;
@@ -854,13 +855,13 @@ static void paint_head(struct app *a, struct wlwin *w)
         snprintf(path, sizeof(path), "%s", a->sc->cur);
         pthread_mutex_unlock(&a->sc->mu);
         human(atomic_load(&a->sc->disk), sz, sizeof(sz));
-        snprintf(t, sizeof(t), "Scanning %.100s ...   %s read, %lld things   Esc stops", a->root_path, sz, (long long)atomic_load(&a->sc->items));
+        snprintf(t, sizeof(t), tr("Scanning %.100s ...   %s read, %lld things   Esc stops"), a->root_path, sz, (long long)atomic_load(&a->sc->items));
         wlwin_text(w, PAD, y + 4, t, 1, lm_theme.accent, w->bw - 2 * PAD);
         wlwin_text(w, PAD, y + 22, path, 1, COL_DIM, w->bw - 2 * PAD);
         return;
     }
     if (!a->cur) {
-        wlwin_text(w, PAD, y + 12, "Nothing scanned.", 1, COL_DIM, 0);
+        wlwin_text(w, PAD, y + 12, tr("Nothing scanned."), 1, COL_DIM, 0);
         return;
     }
     node_path(a->cur, a->root_path, path, sizeof(path));
@@ -868,8 +869,8 @@ static void paint_head(struct app *a, struct wlwin *w)
     human(nsize(a->cur), sz, sizeof(sz));
     human(a->fs_total, tot, sizeof(tot));
     human(a->fs_used, used, sizeof(used));
-    snprintf(t, sizeof(t), "%s in %lld things (%s)%s   the disk: %s used of %s%s", sz, a->cur->items, g_apparent ? "apparent size" : "disk usage",
-             a->cur->errs ? "   some could not be read" : "", used, tot, a->one_fs ? "" : "   (all disks below)");
+    snprintf(t, sizeof(t), tr("%s in %lld things (%s)%s   the disk: %s used of %s%s"), sz, a->cur->items, g_apparent ? tr("apparent size") : tr("disk usage"),
+             a->cur->errs ? tr("   some could not be read") : "", used, tot, a->one_fs ? "" : tr("   (all disks below)"));
     wlwin_text(w, PAD, y + 22, t, 1, COL_DIM, w->bw - 2 * PAD);
 }
 
@@ -954,16 +955,16 @@ static void du_rail(const struct app *a, struct wlrail *L)
 {
     struct btn b[N_BTN];
     build_buttons(a, b);
-    static const char *const text[N_BTN] = { NULL, NULL, "/", "Rs", "Dk", "Sz", NULL, NULL };
+    static const char *const text[N_BTN] = { NULL, NULL, "/", N_("Rs"), N_("Dk"), N_("Sz"), NULL, NULL };
     static void (*const icons[N_BTN])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_up, wlrail_ic_home, NULL, NULL, NULL, NULL, wlrail_ic_open, wlrail_ic_trash };
-    const char *tips[N_BTN] = { "Up one folder", "Home folder", "The root folder", "Scan again", a->one_fs ? "This disk only: click for all disks" : "All disks: click for this disk",
-                                g_apparent ? "File sizes: click for space on disk" : "Space on disk: click for file sizes", "Show it in Files", "Delete..." };
+    const char *tips[N_BTN] = { N_("Up one folder"), N_("Home folder"), N_("The root folder"), N_("Scan again"), a->one_fs ? N_("This disk only: click for all disks") : N_("All disks: click for this disk"),
+                                g_apparent ? N_("File sizes: click for space on disk") : N_("Space on disk: click for file sizes"), N_("Show it in Files"), N_("Delete...") };
     memset(L, 0, sizeof(*L));
     L->y0 = 0;
     L->y1 = a->win.bh > 0 ? a->win.bh - STATUS_H : 400;
     L->n = N_BTN;
     for (int i = 0; i < N_BTN; i++)
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .text = text[i], .icon = icons[i], .base = b[i].base, .lite = b[i].hover, .show = true, .idle = !b[i].enabled };
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .text = text[i] ? tr(text[i]) : NULL, .icon = icons[i], .base = b[i].base, .lite = b[i].hover, .show = true, .idle = !b[i].enabled };
 }
 
 static void paint(struct wlwin *w)
@@ -981,7 +982,7 @@ static void paint(struct wlwin *w)
         long long done = atomic_load(&a->sc->disk), tot = a->fs_used > 0 ? a->fs_used : 0;
         int fillw = tot > 0 ? (int)LM_MIN((long long)bw * done / tot, bw) : 0;
         wlwin_fill(w, PAD, y, fillw, 12, lm_theme.accent);
-        wlwin_text(w, PAD, y + 22, "A folder is read once; then everything can be moved around at once.", 1, COL_DIM, bw);
+        wlwin_text(w, PAD, y + 22, tr("A folder is read once; then everything can be moved around at once."), 1, COL_DIM, bw);
     } else {
         paint_list(a, w);
         paint_map(a, w);
@@ -993,7 +994,7 @@ static void paint(struct wlwin *w)
     if (a->confirm == C_DELETE && k) {
         char sz[24];
         human(nsize(k), sz, sizeof(sz));
-        snprintf(line, sizeof(line), "Delete %s%s (%s) for good? This cannot be undone: Enter deletes, Esc cancels", k->name, k->dir ? "/" : "", sz);
+        snprintf(line, sizeof(line), tr("Delete %s%s (%s) for good? This cannot be undone: Enter deletes, Esc cancels"), k->name, k->dir ? "/" : "", sz);
         wlwin_text(w, PAD, sy + 4, line, 1, lm_theme.error, w->bw - 2 * PAD);
     } else if (a->msg[0] && lm_mono_ms() < a->msg_until) {
         wlwin_text(w, PAD, sy + 4, a->msg, 1, lm_theme.caution, w->bw - 2 * PAD);
@@ -1006,7 +1007,7 @@ static void paint(struct wlwin *w)
             snprintf(line, sizeof(line), "%.300s   %s", hv->other ? hv->name : p, sz);
             wlwin_text(w, PAD, sy + 4, line, 1, COL_TEXT, w->bw - 2 * PAD);
         } else {
-            wlwin_text(w, PAD, sy + 4, "Enter / double click goes in   Backspace out   A apparent size   X disks   R rescan   F files   Delete deletes", 1, COL_DIM,
+            wlwin_text(w, PAD, sy + 4, tr("Enter / double click goes in   Backspace out   A apparent size   X disks   R rescan   F files   Delete deletes"), 1, COL_DIM,
                        w->bw - 2 * PAD);
         }
     }
@@ -1051,7 +1052,7 @@ static void menu_event(struct wlwin *w, int index)
         char p[PATH_MAX];
         sel_path(a, p, sizeof(p));
         wlclip_copy(&a->clip, p);
-        msg(a, "Copied the path");
+        msg(a, tr("Copied the path"));
     } else if (index == 3) {
         press_button(a, B_DELETE);
     }
@@ -1131,7 +1132,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             }
             if (right) {
                 const struct node *k = nth(a, c);
-                wlwin_menu(w, k && k->dir ? "Open\nShow in Files\nCopy path\nDelete..." : "~Open\nShow in Files\nCopy path\nDelete...");
+                wlwin_menu(w, k && k->dir ? tr("Open\nShow in Files\nCopy path\nDelete...") : tr("~Open\nShow in Files\nCopy path\nDelete..."));
             }
         }
         break;
@@ -1204,7 +1205,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         char p[PATH_MAX];
         sel_path(a, p, sizeof(p));
         wlclip_copy(&a->clip, p);
-        msg(a, "Copied %s", p);
+        msg(a, tr("Copied %s"), p);
         break;
     }
     case 'h': case 'H': press_button(a, B_HOME); break;
@@ -1327,6 +1328,12 @@ static int selftest(void)
     return bad ? 1 : 0;
 }
 
+/* The language or the theme changed: the title is made again. */
+static void look_event(struct wlwin *w)
+{
+    set_title(w->data);
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();                      /* draws through the wlwin_* calls only: sharp on a scaled screen */
@@ -1351,7 +1358,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: mellagui-du [DIR | --list [--apparent] [DIR] [N] | --selftest]\n");
         return 2;
     }
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .look = look_event };
     static struct app a;
     a.hover = a.hovertool = -1;
     a.sb_grab = -1;
@@ -1370,7 +1377,7 @@ int main(int argc, char **argv)
         return 1;
     if (g_rail)
         wlwin_set_inset(&a.win, WLRAIL_W);                              /* (after the connect, which clears the window; before the open: it makes room) */
-    if (wlwin_open(&a.win, "Disk usage", "mellagui.du", 920, 600, 560, 340) < 0)
+    if (wlwin_open(&a.win, N_("Disk usage"), "mellagui.du", 920, 600, 560, 340) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     begin_scan(&a, start);

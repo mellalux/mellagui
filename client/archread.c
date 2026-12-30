@@ -4,6 +4,7 @@
 #include "decomp.h"
 #include "zstddec.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #include <fcntl.h>
 #include <stdbool.h>
@@ -153,7 +154,7 @@ static int zip_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
     uint8_t *t = malloc(tail);
     if (!t || !pread_all(fd, t, tail, fsize - tail)) {
         free(t);
-        seterr(err, errn, "A ZIP file that cannot be read.");
+        seterr(err, errn, tr("A ZIP file that cannot be read."));
         return -2;
     }
     long at = -1;
@@ -164,7 +165,7 @@ static int zip_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
         }
     if (at < 0) {
         free(t);
-        seterr(err, errn, "A damaged ZIP file (no end record).");
+        seterr(err, errn, tr("A damaged ZIP file (no end record)."));
         return -2;
     }
     uint64_t count = u16(t + at + 10), cdsize = u32(t + at + 12), cdoff = u32(t + at + 16);
@@ -179,26 +180,26 @@ static int zip_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
     }
     free(t);
     if (cdsize > CD_MAX || cdoff > fsize || cdsize > fsize - cdoff) {
-        seterr(err, errn, "A damaged ZIP file (its directory).");
+        seterr(err, errn, tr("A damaged ZIP file (its directory)."));
         return -2;
     }
     uint8_t *cd = malloc(cdsize ? cdsize : 1);
     if (!cd || !pread_all(fd, cd, cdsize, cdoff)) {
         free(cd);
-        seterr(err, errn, "A ZIP file whose directory cannot be read.");
+        seterr(err, errn, tr("A ZIP file whose directory cannot be read."));
         return -2;
     }
     size_t p = 0;
     for (uint64_t i = 0; i < count; i++) {
         if (p + 46 > cdsize || memcmp(cd + p, "PK\1\2", 4)) {
-            snprintf(a->note, sizeof(a->note), "The directory ends early: %lld of %llu entries were found.", a->total, (unsigned long long)count);
+            snprintf(a->note, sizeof(a->note), tr("The directory ends early: %lld of %llu entries were found."), a->total, (unsigned long long)count);
             break;
         }
         uint32_t flags = u16(cd + p + 8), tm = u16(cd + p + 12), dt = u16(cd + p + 14);
         uint64_t csize = u32(cd + p + 20), usize = u32(cd + p + 24);
         size_t nl = u16(cd + p + 28), xl = u16(cd + p + 30), cl = u16(cd + p + 32);
         if (p + 46 + nl + xl + cl > cdsize) {
-            snprintf(a->note, sizeof(a->note), "The directory ends early: %lld of %llu entries were found.", a->total, (unsigned long long)count);
+            snprintf(a->note, sizeof(a->note), tr("The directory ends early: %lld of %llu entries were found."), a->total, (unsigned long long)count);
             break;
         }
         if (usize == 0xffffffffu || csize == 0xffffffffu) {                 /* the ZIP64 extra field holds the real sizes, in this order */
@@ -319,9 +320,9 @@ static int tar_list(const struct tarsrc *s, int max, struct arc_list *a, bool tr
         uint8_t h[512];
         if (!tar_read(s, off, h, 512)) {
             if (truncated_src)
-                snprintf(a->note, sizeof(a->note), "The listing stops at the first 64 MB of the unpacked archive.");
+                snprintf(a->note, sizeof(a->note), tr("The listing stops at the first 64 MB of the unpacked archive."));
             else if (off < s->size && !a->note[0])
-                snprintf(a->note, sizeof(a->note), "The archive ends in the middle of a header.");
+                snprintf(a->note, sizeof(a->note), tr("The archive ends in the middle of a header."));
             break;
         }
         bool zero = true;
@@ -336,7 +337,7 @@ static int tar_list(const struct tarsrc *s, int max, struct arc_list *a, bool tr
         zeros = 0;
         if (!tar_header_ok(h)) {
             if (a->total || longname)
-                snprintf(a->note, sizeof(a->note), "A header with a wrong checksum: the listing stops there.");
+                snprintf(a->note, sizeof(a->note), tr("A header with a wrong checksum: the listing stops there."));
             break;
         }
         uint64_t size = tar_num(h + 124, 12);
@@ -440,12 +441,12 @@ static int gz_list(int fd, uint64_t fsize, const char *path, int max, struct arc
     uint8_t *in = malloc(rn + 1);
     if (!in || !pread_all(fd, in, rn, 0)) {
         free(in);
-        seterr(err, errn, "A gzip file that cannot be read.");
+        seterr(err, errn, tr("A gzip file that cannot be read."));
         return -2;
     }
     if (rn < 18 || in[2] != 8) {
         free(in);
-        seterr(err, errn, "A damaged gzip file.");
+        seterr(err, errn, tr("A damaged gzip file."));
         return -2;
     }
     unsigned flg = in[3];
@@ -471,7 +472,7 @@ static int gz_list(int fd, uint64_t fsize, const char *path, int max, struct arc
     if (p >= rn) {
         free(in);
         free(fname);
-        seterr(err, errn, "A damaged gzip file.");
+        seterr(err, errn, tr("A damaged gzip file."));
         return -2;
     }
     uint32_t isize = fsize >= 4 && rn == fsize ? u32(in + rn - 4) : 0;       /* the unpacked size modulo 2^32, when the whole file was read */
@@ -482,7 +483,7 @@ static int gz_list(int fd, uint64_t fsize, const char *path, int max, struct arc
     if (got < 0) {
         free(out);
         free(fname);
-        seterr(err, errn, "A gzip file that does not unpack.");
+        seterr(err, errn, tr("A gzip file that does not unpack."));
         return -2;
     }
     bool is_tar = got >= 512 && tar_header_ok(out);
@@ -592,7 +593,7 @@ static int stream_list(int fd, uint64_t fsize, const char *path, int kind, int m
     uint8_t *in = malloc(rn + 1);
     if (!in || !pread_all(fd, in, rn, 0)) {
         free(in);
-        seterr(err, errn, "A file that cannot be read.");
+        seterr(err, errn, tr("A file that cannot be read."));
         return -2;
     }
     long got = 0;
@@ -601,7 +602,7 @@ static int stream_list(int fd, uint64_t fsize, const char *path, int kind, int m
     uint8_t *out = unpack_mem(in, rn, kind, GZ_CAP, &got, &complete, &why);
     free(in);
     if (!out) {
-        seterr(err, errn, why ? why : "A compressed file that does not unpack.");
+        seterr(err, errn, why ? why : tr("A compressed file that does not unpack."));
         return -2;
     }
     if (got >= 512 && tar_header_ok(out)) {
@@ -621,7 +622,7 @@ static int stream_list(int fd, uint64_t fsize, const char *path, int kind, int m
             base[bl - el] = 0;
         arc_add(a, max, strdup(base), NULL, complete ? got : -1, (long long)fsize);
         if (!complete)
-            snprintf(a->note, sizeof(a->note), "Unpacked only as far as the first 64 MB: the real size is bigger.");
+            snprintf(a->note, sizeof(a->note), tr("Unpacked only as far as the first 64 MB: the real size is bigger."));
     }
     free(out);
     return 0;
@@ -725,14 +726,14 @@ static int ar_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *er
     /* a Debian package: list what the data archive holds */
     snprintf(a->kind, sizeof(a->kind), "DEB");
     if (!data_off) {
-        seterr(err, errn, "A Debian package without a data archive.");
+        seterr(err, errn, tr("A Debian package without a data archive."));
         return -2;
     }
     size_t rn = data_size < GZ_CAP ? (size_t)data_size : GZ_CAP;
     uint8_t *in = malloc(rn + 1);
     if (!in || !pread_all(fd, in, rn, data_off)) {
         free(in);
-        seterr(err, errn, "A Debian package whose data cannot be read.");
+        seterr(err, errn, tr("A Debian package whose data cannot be read."));
         return -2;
     }
     int kind = comp_kind(in, rn);
@@ -751,14 +752,14 @@ static int ar_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *er
     }
     if (!out || got < 512 || !tar_header_ok(out)) {
         free(out);
-        seterr(err, errn, why ? why : "A Debian package whose data archive cannot be read.");
+        seterr(err, errn, why ? why : tr("A Debian package whose data archive cannot be read."));
         return -2;
     }
     struct tarsrc s = { .fd = -1, .mem = out, .size = (uint64_t)got };
     tar_list(&s, max, a, !complete);
     snprintf(a->kind, sizeof(a->kind), "DEB");
     if (!a->note[0])
-        snprintf(a->note, sizeof(a->note), "The files of %s inside the package.", data_name);
+        snprintf(a->note, sizeof(a->note), tr("The files of %s inside the package."), data_name);
     free(out);
     return 0;
 }
@@ -769,7 +770,7 @@ static int cpio_list(const uint8_t *d, size_t n, int max, struct arc_list *a)
     size_t p = 0;
     for (int guard = 0; guard < 3000000 && p + 110 <= n; guard++) {
         if (memcmp(d + p, "070701", 6) && memcmp(d + p, "070702", 6)) {
-            snprintf(a->note, sizeof(a->note), "The cpio archive is in a form that is not read (large file format).");
+            snprintf(a->note, sizeof(a->note), tr("The cpio archive is in a form that is not read (large file format)."));
             return 0;
         }
         uint32_t f[13];
@@ -828,12 +829,12 @@ static int rpm_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
     char pkg[160] = "";
     for (int hdr = 0; hdr < 2; hdr++) {
         if (!pread_all(fd, h, 16, off) || memcmp(h, "\x8e\xad\xe8\x01", 4)) {
-            seterr(err, errn, "A damaged RPM header.");
+            seterr(err, errn, tr("A damaged RPM header."));
             return -2;
         }
         uint32_t ni = be32(h + 8), hs = be32(h + 12);
         if (ni > 100000 || hs > (64u << 20) || off + 16 + (uint64_t)ni * 16 + hs > fsize) {
-            seterr(err, errn, "A damaged RPM header.");
+            seterr(err, errn, tr("A damaged RPM header."));
             return -2;
         }
         if (hdr == 1) {
@@ -861,14 +862,14 @@ static int rpm_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
             off = (off + 7) & ~(uint64_t)7;                                   /* the signature header is padded to 8 bytes */
     }
     if (off >= fsize) {
-        seterr(err, errn, "An RPM without a payload.");
+        seterr(err, errn, tr("An RPM without a payload."));
         return -2;
     }
     size_t rn = fsize - off < GZ_CAP ? (size_t)(fsize - off) : GZ_CAP;
     uint8_t *in = malloc(rn + 1);
     if (!in || !pread_all(fd, in, rn, off)) {
         free(in);
-        seterr(err, errn, "An RPM whose payload cannot be read.");
+        seterr(err, errn, tr("An RPM whose payload cannot be read."));
         return -2;
     }
     int kind = comp_kind(in, rn);
@@ -886,13 +887,13 @@ static int rpm_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
     }
     if (!out || got < 110) {
         free(out);
-        seterr(err, errn, why ? why : "An RPM whose payload does not unpack.");
+        seterr(err, errn, why ? why : tr("An RPM whose payload does not unpack."));
         return -2;
     }
     snprintf(a->kind, sizeof(a->kind), "RPM");
     cpio_list(out, (size_t)got, max, a);
     if (!a->note[0])
-        snprintf(a->note, sizeof(a->note), "Package %s%s", pkg, kind == CK_NONE || complete ? "" : " (the listing stops at the first 64 MB of the payload)");
+        snprintf(a->note, sizeof(a->note), tr("Package %s%s"), pkg, kind == CK_NONE || complete ? "" : tr(" (the listing stops at the first 64 MB of the payload)"));
     free(out);
     return 0;
 }
@@ -1239,13 +1240,13 @@ static int sz_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *er
         return 0;                                                            /* an empty archive */
     }
     if (noff > fsize || nsz > fsize || 32 + noff + nsz > fsize || nsz > (64u << 20)) {
-        seterr(err, errn, "A 7z file that is cut off or damaged.");
+        seterr(err, errn, tr("A 7z file that is cut off or damaged."));
         return -2;
     }
     uint8_t *hdr = malloc((size_t)nsz + 1);
     if (!hdr || !pread_all(fd, hdr, (size_t)nsz, 32 + noff)) {
         free(hdr);
-        seterr(err, errn, "A 7z header that cannot be read.");
+        seterr(err, errn, tr("A 7z header that cannot be read."));
         return -2;
     }
     size_t hn = (size_t)nsz;
@@ -1258,7 +1259,7 @@ static int sz_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *er
         sz_info_free(&si);
         free(hdr);
         if (!nh) {
-            seterr(err, errn, "A 7z archive whose header is encrypted or packed in a way that is not read.");
+            seterr(err, errn, tr("A 7z archive whose header is encrypted or packed in a way that is not read."));
             return -2;
         }
         hdr = nh;
@@ -1415,7 +1416,7 @@ static int sz_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *er
         for (int i = 0; i < si.npack; i++)
             packed += si.pack_size[i];
         if (nfiles && packed)
-            snprintf(a->note, sizeof(a->note), "Packed size in all: %llu bytes (the format packs files together, so there is none per file).", (unsigned long long)packed);
+            snprintf(a->note, sizeof(a->note), tr("Packed size in all: %llu bytes (the format packs files together, so there is none per file)."), (unsigned long long)packed);
     }
     for (uint64_t i = 0; names && i < nfiles; i++)
         free(names[i]);
@@ -1448,7 +1449,7 @@ static int rar_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
 {
     uint8_t sig[8];
     if (!pread_all(fd, sig, 8, 0)) {
-        seterr(err, errn, "A RAR file that cannot be read.");
+        seterr(err, errn, tr("A RAR file that cannot be read."));
         return -2;
     }
     bool v5 = sig[6] == 1 && sig[7] == 0;
@@ -1456,7 +1457,7 @@ static int rar_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
     snprintf(a->kind, sizeof(a->kind), v5 ? "RAR5" : "RAR");
     a->has_packed = 1;
     if (sig[6] > 1) {
-        seterr(err, errn, "A RAR format that is newer than this program knows.");
+        seterr(err, errn, tr("A RAR format that is newer than this program knows."));
         return -2;
     }
     int blocks = 0;
@@ -1479,7 +1480,7 @@ static int rar_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
                 break;
             (void)extra;
             if (type == 4) {
-                seterr(err, errn, "The headers of this RAR archive are encrypted: nothing can be listed without the password.");
+                seterr(err, errn, tr("The headers of this RAR archive are encrypted: nothing can be listed without the password."));
                 return -2;
             }
             if (type == 2 && hstart + hsize <= hn) {                         /* a file or a folder */
@@ -1538,7 +1539,7 @@ static int rar_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
                 break;
             uint64_t add = 0;
             if (type == 0x73 && (flags & 0x80)) {
-                seterr(err, errn, "The headers of this RAR archive are encrypted: nothing can be listed without the password.");
+                seterr(err, errn, tr("The headers of this RAR archive are encrypted: nothing can be listed without the password."));
                 return -2;
             }
             if (type == 0x74) {                                              /* a file header */
@@ -1650,10 +1651,10 @@ static int rar_list(int fd, uint64_t fsize, int max, struct arc_list *a, char *e
         }
     }
     if (blocks == 0 && a->n == 0) {
-        seterr(err, errn, "No files could be read from this RAR archive.");
+        seterr(err, errn, tr("No files could be read from this RAR archive."));
         return -2;
     }
-    snprintf(a->note, sizeof(a->note), "RAR archives are only listed: this program does not unpack them.");
+    snprintf(a->note, sizeof(a->note), tr("RAR archives are only listed: this program does not unpack them."));
     return 0;
 }
 

@@ -18,6 +18,7 @@
 #include "termpanel.h"
 #include "theme.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define PAD 3
 #define FOLLOW_WAIT 150                 /* ms a folder has to stay before the shell is taken there (walking through folders types one cd) */
@@ -193,11 +194,11 @@ void tp_paint(struct termpanel *p, struct wlwin *w, bool focused)
     wlwin_fill(w, p->x, p->y, p->w, TP_HEAD, lm_theme.bar);
     wlwin_fill(w, p->x, p->y, p->w, focused ? 2 : 1, focused ? lm_theme.accent : lm_theme.control);
     int ty = p->y + (TP_HEAD - LM_FONT_H) / 2 + 1;
-    wlwin_text(w, p->x + 8, ty, "Terminal", 1, focused ? lm_theme.bar_text_bright : lm_theme.bar_text, 0);
-    int tx = p->x + 8 + lm_font_text_width("Terminal") + 14, room = p->x + p->w - 28 - tx;
+    wlwin_text(w, p->x + 8, ty, tr("Terminal"), 1, focused ? lm_theme.bar_text_bright : lm_theme.bar_text, 0);
+    int tx = p->x + 8 + lm_font_text_width(tr("Terminal")) + 14, room = p->x + p->w - 28 - tx;
     bool waiting = p->running && strcmp(p->want, p->sent) && p->typed;
     if (room > 40)
-        wlwin_text(w, tx, ty, waiting ? "follows the folder after Enter (there is text on the line)" : p->title, 1, waiting ? lm_theme.accent : lm_theme.muted, room);
+        wlwin_text(w, tx, ty, waiting ? tr("follows the folder after Enter (there is text on the line)") : p->title, 1, waiting ? lm_theme.accent : lm_theme.muted, room);
     wlwin_text(w, p->x + p->w - 18, ty, "x", 1, lm_theme.muted, 0);
 
     int gh = grid_h(p), k = wlwin_scale(w);

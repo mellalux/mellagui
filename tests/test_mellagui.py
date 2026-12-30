@@ -143,7 +143,7 @@ def _lib_present(name):
 
 
 
-PANEL_TABS = ('Accessibility', 'Assistant', 'Clock', 'Config', 'Desktop', 'Display', 'Dock', 'Input', 'Keys', 'Night', 'Printers',
+PANEL_TABS = ('Accessibility', 'Assistant', 'Clock', 'Config', 'Desktop', 'Display', 'Dock', 'Input', 'Keys', 'Language', 'Night', 'Printers',
               'Screensaver', 'Security', 'Sound', 'Themes', 'User', 'Workspaces')       # the settings panel's list: alphabetical
 
 
@@ -10362,11 +10362,11 @@ esac
         self.assertEqual(settings()['sound'], '0')
         # keyboard only: the focus sits on the sound box (last clicked); Tab runs on through the mixer and system monitor boxes,
         # the wallpaper field, its four radio buttons and its three buttons (and the "?" circles on the way), wraps over the page tabs (the headings are skipped)
-        # and reaches the gadget checkbox with the 47th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
+        # and reaches the gadget checkbox with the 48th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
         ctl.cmd('settings gadget 1')                            # (a fresh compositor starts with the card off, a later test finds it on: start from on)
         time.sleep(0.2)
         ctl.abs(x0 + 400, y0 + 300)
-        for _ in range(47):                                     # (17 page tabs; the wallpaper part has the All / 1..4 radios and their "?")
+        for _ in range(48):                                     # (18 page tabs; the wallpaper part has the All / 1..4 radios and their "?")
             ctl.tap(KEY_TAB)
         ctl.tap(KEY_SPACE)
         time.sleep(0.15)
@@ -53704,6 +53704,28 @@ class TestLang(Base):
     def test_every_text_is_marked_and_translated(self):
         r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'i18n.py')], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_language_is_all_the_files_of_its_folder(self):
+        folder = os.path.join(tmp, 'parts-lang', 'et')
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'common.lang'), 'w') as f:
+            f.write('@name = Parts\n')
+        with open(os.path.join(folder, 'calc.lang'), 'w') as f:
+            f.write('"Calculator" = "From a part"\n')
+        conf = os.path.join(tmp, 'parts.conf')
+        with open(conf, 'w') as f:
+            f.write('[language]\nname = et\n')
+        os.environ['MELLAGUI_LANG_DIR'] = os.path.dirname(folder)
+        try:
+            _, ctl, _ = self.private_compositor('mellagui-parts', '--config', conf, '--exec', os.path.join(ROOT, 'build', 'mellagui-calc'))
+        finally:
+            del os.environ['MELLAGUI_LANG_DIR']
+        for _ in range(150):
+            w = ctl.windows()['windows']
+            if w and w[0]['title'] == 'From a part':
+                break
+            time.sleep(0.02)
+        self.assertEqual([x['title'] for x in ctl.windows()['windows']], ['From a part'])
 
     def test_language_of_the_file_and_the_switch(self):
         conf = os.path.join(tmp, 'lang.conf')

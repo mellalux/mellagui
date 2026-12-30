@@ -391,8 +391,8 @@ static int selftest(void)
 #define MAX_KV 300
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
-enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, PAGE_WS, N_PAGES };
-static const char *const PAGE_NAMES[N_PAGES] = { N_("Input"), N_("Accessibility"), N_("Desktop"), N_("Display"), N_("Sound"), N_("Security"), N_("Screensaver"), N_("Config"), N_("Keys"), N_("Themes"), N_("Dock"), N_("Clock"), N_("Night"), N_("Assistant"), N_("Printers"), N_("User"), N_("Workspaces") };
+enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, PAGE_WS, PAGE_LANG, N_PAGES };
+static const char *const PAGE_NAMES[N_PAGES] = { N_("Input"), N_("Accessibility"), N_("Desktop"), N_("Display"), N_("Sound"), N_("Security"), N_("Screensaver"), N_("Config"), N_("Keys"), N_("Themes"), N_("Dock"), N_("Clock"), N_("Night"), N_("Assistant"), N_("Printers"), N_("User"), N_("Workspaces"), N_("Language") };
 
 #define NOTE_SIZE 0.8                                     /* fine print is 80 % of the normal size ... */
 #define NOTE_LINE_H 14                                  /* ... on lines 14 px apart */
@@ -1558,6 +1558,27 @@ static void build_saver(struct app *a, int x, int y, int w)
              "and is not passed on. It does not start over a full screen window."));
 }
 
+/* ---- Language page: of the texts on the screen ([language] name of mellagui.conf), a row for each folder of data/lang ----------- */
+
+static void build_language(struct app *a, int x, int y, int w)
+{
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Language"));
+    y += ROW_H;
+    char list[512];
+    snprintf(list, sizeof(list), "%s", kv_get(a, "languages"));
+    char *save = NULL;
+    for (char *e = strtok_r(list, ";", &save); e; e = strtok_r(NULL, ";", &save)) {
+        char *name = strchr(e, '|');
+        if (!name)
+            continue;
+        *name++ = 0;
+        add_radio(a, x, y, w, name, "language", e, !strcmp(kv_get(a, "language"), e));
+        y += ROW_H;
+    }
+    y += 6;
+    add_note(a, x, y, w, N_("The texts of the desktop and the programs change at once. What a language does not hold stays English."));
+}
+
 /* ---- Clock page: the panel's clock, the date and the calendar that a click on the clock shows (mellagui-calendar) ---------------- */
 
 static void build_clock(struct app *a, int x, int y, int w)
@@ -1596,22 +1617,7 @@ static void build_clock(struct app *a, int x, int y, int w)
     }
     y += ROW_H + 6;
     add_note(a, x, y, w, N_("The calendar is mellagui-calendar, started with the desktop; another program: [commands] calendar = ... in mellagui.conf."));
-    y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, tr("Language"));
-    y += ROW_H;
-    {
-        char list[256];
-        snprintf(list, sizeof(list), "%s", kv_get(a, "languages"));
-        char *save = NULL;
-        int i = 0;
-        for (char *e = strtok_r(list, ";", &save); e && i < 4; e = strtok_r(NULL, ";", &save), i++) {
-            char *name = strchr(e, '|');
-            if (!name)
-                continue;
-            *name++ = 0;
-            add_radio(a, x + i * w / 4, y, w / 4, name, "language", e, !strcmp(kv_get(a, "language"), e));
-        }
-    }
+
 }
 
 /* "HH:MM" -> minutes after midnight rounded down to 15, def when it is not a time */
@@ -2438,6 +2444,7 @@ static void build(struct app *a)
     case PAGE_PRINTERS: build_printers(a, x, y, w); break;
     case PAGE_USER: build_user(a, x, y, w); break;
     case PAGE_WS: build_workspaces(a, x, y, w); break;
+    case PAGE_LANG: build_language(a, x, y, w); break;
     default: build_desktop(a, x, y, w); break;
     }
     attach_help(a, x, w);

@@ -2,14 +2,21 @@
 
 `src/lang.h` is the contract: `tr("Save")`, `trc("power", "Restart")` (the same English word, another meaning),
 `trn(one, many, n)`, `N_("...")` for static tables (then `tr()` where it is shown). The English text is the key; what a
-file does not hold stays English. `data/lang/<code>.lang` (format in `lang.h`, `@name = Eesti` is the name shown in the
-settings), found in `$MELLAGUI_LANG_DIR`, `~/.config/mellagui/lang`, next to the build or in `share/mellagui/lang`.
+language does not hold stays English. A language is the folder `data/lang/<code>/` (format in `lang.h`), found in
+`$MELLAGUI_LANG_DIR`, `~/.config/mellagui/lang`, next to the build or in `share/mellagui/lang` (the first place that has
+it wins). `common.lang` holds `@name = Eesti` (the name shown in the settings) and the texts several programs share;
+the other `.lang` files of the folder are one program's each (`files.lang`, `compositor.lang` ...). Every program reads
+them all, so where a line stands does not change what it does; a key that stands twice is an error of the check.
 
-**Which language**: `[language] name = et` in `mellagui.conf`, set by Settings > Clock > Language (the bottom of the page;
+**A new language**: `tools/i18n.py --new fi Suomi` writes `data/lang/fi/` (the files of `et`, the translations empty; an
+empty one stays English and the check counts it as missing). No code changes: Settings > Language lists it, `make
+install` copies it. Plurals have two forms only, and right-to-left writing is not supported.
+
+**Which language**: `[language] name = et` in `mellagui.conf`, set by Settings > Language (a page of its own;
 settings keys `language`, `languages`). The compositor reads the file again and the running programs hear `look`, as for a
 theme. `$MELLAGUI_LANG` wins over the file (the test harness clears it); `xx` puts every translated text in [brackets].
 
-**Rule**: a new text for the screen in a translated source is marked and gets a line in every `.lang` file.
+**Rule**: a new text for the screen in a translated source is marked and gets a line in every language: in the program's file, or `common.lang` if several use it.
 `tools/i18n.py` checks it (`TestLang`), `--candidates` lists unmarked literals that look like text, `--keys` the marked ones.
 A literal that looks so and is not for the screen goes to `tools/i18n-notext.txt`. The check is a heuristic: a single
 lower-case or all-capitals word that is not passed straight to a drawing function is not seen, so read the screen too.

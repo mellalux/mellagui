@@ -5,6 +5,7 @@
 #include "deflate.h"
 #include "../src/img.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -150,7 +151,7 @@ static int zip_open_aio(struct aio *a, char *err, size_t errn)
     uint8_t *t = malloc(tail);
     if (!t || !cli_pread_all(a->fd, t, tail, fsize - tail)) {
         free(t);
-        seterr(err, errn, "A ZIP file that cannot be read.");
+        seterr(err, errn, tr("A ZIP file that cannot be read."));
         return -2;
     }
     long eo = -1;
@@ -161,7 +162,7 @@ static int zip_open_aio(struct aio *a, char *err, size_t errn)
         }
     if (eo < 0) {
         free(t);
-        seterr(err, errn, "No ZIP end record: the file is cut off or damaged.");
+        seterr(err, errn, tr("No ZIP end record: the file is cut off or damaged."));
         return -2;
     }
     uint64_t total = u16(t + eo + 10), cdsize = u32(t + eo + 12), cdoff = u32(t + eo + 16);
@@ -178,13 +179,13 @@ static int zip_open_aio(struct aio *a, char *err, size_t errn)
     }
     free(t);
     if (cdsize > (256u << 20) || cdoff > fsize || cdsize > fsize - cdoff) {
-        seterr(err, errn, "A ZIP directory that is damaged.");
+        seterr(err, errn, tr("A ZIP directory that is damaged."));
         return -2;
     }
     uint8_t *cd = malloc((size_t)cdsize + 1);
     if (!cd || !cli_pread_all(a->fd, cd, (size_t)cdsize, cdoff)) {
         free(cd);
-        seterr(err, errn, "A ZIP directory that cannot be read.");
+        seterr(err, errn, tr("A ZIP directory that cannot be read."));
         return -2;
     }
     snprintf(a->kind, sizeof(a->kind), "ZIP");
@@ -342,9 +343,9 @@ static int tar_parse(struct aio *a, char *err, size_t errn)
         if (!tar_header_ok(h)) {
             if (a->n == 0) {
                 rc = -1;
-                seterr(err, errn, "Not a TAR archive.");
+                seterr(err, errn, tr("Not a TAR archive."));
             } else
-                snprintf(a->note, sizeof(a->note), "The archive is damaged after %d entries.", a->n);
+                snprintf(a->note, sizeof(a->note), tr("The archive is damaged after %d entries."), a->n);
             break;
         }
         uint64_t sz = tar_num(h + 124, 12);
@@ -354,7 +355,7 @@ static int tar_parse(struct aio *a, char *err, size_t errn)
             sz = (uint64_t)paxsize;
         if (type == 'L' || type == 'K' || type == 'x') {
             if (sz > (1u << 20) || body + sz > size) {
-                snprintf(a->note, sizeof(a->note), "The archive is damaged after %d entries.", a->n);
+                snprintf(a->note, sizeof(a->note), tr("The archive is damaged after %d entries."), a->n);
                 break;
             }
             uint8_t *d = malloc((size_t)sz + 1);
@@ -460,7 +461,7 @@ static int tar_parse(struct aio *a, char *err, size_t errn)
         if (e->type == AIO_DIR || e->type == AIO_OTHER)
             sz = e->type == AIO_DIR ? 0 : sz;
         if (body + sz > size && e->type == AIO_FILE) {
-            snprintf(a->note, sizeof(a->note), "The archive is cut off in the middle of %.60s.", e->path ? e->path : "");
+            snprintf(a->note, sizeof(a->note), tr("The archive is cut off in the middle of %.60s."), e->path ? e->path : "");
             e->size = (int64_t)(size > body ? size - body : 0);
             break;
         }
@@ -478,7 +479,7 @@ static int cpio_parse(struct aio *a)
     int cap = 0;
     for (int guard = 0; guard < 5000000 && p + 110 <= n; guard++) {
         if (memcmp(d + p, "070701", 6) && memcmp(d + p, "070702", 6)) {
-            snprintf(a->note, sizeof(a->note), "The cpio archive is in a form that is not read.");
+            snprintf(a->note, sizeof(a->note), tr("The cpio archive is in a form that is not read."));
             break;
         }
         uint32_t f[13];
@@ -501,7 +502,7 @@ static int cpio_parse(struct aio *a)
         if (nsz == 11 && !memcmp(nm, "TRAILER!!!", 10))
             break;
         if (body + fsz > n) {
-            snprintf(a->note, sizeof(a->note), "The cpio archive is cut off.");
+            snprintf(a->note, sizeof(a->note), tr("The cpio archive is cut off."));
             break;
         }
         struct aio_entry *e = add_entry(a, &cap);
@@ -630,7 +631,7 @@ static uint8_t *unpack_whole(const uint8_t *in, size_t n, size_t *outn, char *er
         const char *why = NULL;
         uint8_t *out = arc_unpack(in, n, cap, &got, &complete, &why);
         if (!out) {
-            seterr(err, errn, why ? why : "The compressed data cannot be unpacked.");
+            seterr(err, errn, why ? why : tr("The compressed data cannot be unpacked."));
             return NULL;
         }
         if (complete || (size_t)got < cap) {
@@ -639,7 +640,7 @@ static uint8_t *unpack_whole(const uint8_t *in, size_t n, size_t *outn, char *er
         }
         free(out);
         if (cap >= AIO_MAX_UNPACKED) {
-            seterr(err, errn, "The archive unpacks to more than 1 GB: too big to open here.");
+            seterr(err, errn, tr("The archive unpacks to more than 1 GB: too big to open here."));
             return NULL;
         }
         cap *= 4;
@@ -1114,12 +1115,12 @@ static void bcj_sparc(uint8_t *d, size_t n)
 static uint8_t *sx_coder_out(const struct aio *a, const struct sz7 *z, const struct szfolder *f, int ci, int depth, const char **why)
 {
     if (depth > 8) {
-        *why = "a chain of coders that is too long";
+        *why = tr("a chain of coders that is too long");
         return NULL;
     }
     const struct szcoder *c = &f->c[ci];
     if (c->nin != 1) {                                                      /* BCJ2 and the like */
-        *why = "a filter (BCJ2) that is not supported";
+        *why = tr("a filter (BCJ2) that is not supported");
         return NULL;
     }
     int in_base = 0;
@@ -1134,7 +1135,7 @@ static uint8_t *sx_coder_out(const struct aio *a, const struct sz7 *z, const str
     if (bi >= 0) {
         int src = (int)f->bind_out[bi];                                      /* each coder has one output: its index */
         if (src < 0 || src >= f->nc) {
-            *why = "a damaged coder graph";
+            *why = tr("a damaged coder graph");
             return NULL;
         }
         in = sx_coder_out(a, z, f, src, depth + 1, why);
@@ -1145,31 +1146,31 @@ static uint8_t *sx_coder_out(const struct aio *a, const struct sz7 *z, const str
             if (f->packed_idx[k] == (uint32_t)in_base)
                 j = k;
         if (j < 0 || f->first_pack + j >= z->npack) {
-            *why = "a damaged coder graph";
+            *why = tr("a damaged coder graph");
             return NULL;
         }
         uint64_t sz = z->pack_size[f->first_pack + j], off = 32 + z->pack_off[f->first_pack + j];
         if (sz > AIO_MAX_UNPACKED || off + sz > a->fsize) {
-            *why = "the packed data is cut off";
+            *why = tr("the packed data is cut off");
             return NULL;
         }
         in = malloc((size_t)sz + 1);
         inn = (size_t)sz;
         if (in && !cli_pread_all(a->fd, in, inn, off)) {
             free(in);
-            *why = "the packed data cannot be read";
+            *why = tr("the packed data cannot be read");
             return NULL;
         }
     }
     if (!in) {
         if (!*why)
-            *why = "out of memory";
+            *why = tr("out of memory");
         return NULL;
     }
     uint64_t usize = f->unpack[ci];
     if (usize > AIO_MAX_UNPACKED) {
         free(in);
-        *why = "the block unpacks to more than 1 GB: too big to open here";
+        *why = tr("the block unpacks to more than 1 GB: too big to open here");
         return NULL;
     }
     uint8_t *out = NULL;
@@ -1232,19 +1233,19 @@ static uint8_t *sx_coder_out(const struct aio *a, const struct sz7 *z, const str
             bcj_sparc(out, (size_t)usize);
         break;
     case 0x06f10701:
-        *why = "the archive is encrypted";
+        *why = tr("the archive is encrypted");
         break;
     case 0x030401:
-        *why = "PPMd compression is not supported";
+        *why = tr("PPMd compression is not supported");
         break;
     default:
-        *why = "a compression method that is not supported";
+        *why = tr("a compression method that is not supported");
         break;
     }
     free(in);
     if (r < 0 || (uint64_t)r != usize || !out) {
         if (!*why)
-            *why = "the packed data is damaged";
+            *why = tr("the packed data is damaged");
         free(out);
         return NULL;
     }
@@ -1286,7 +1287,7 @@ static const char *sz7_slice(struct aio *a, const struct aio_entry *e, struct sr
 {
     struct sz7 *z = a->sz;
     if (!z || e->method < 0 || e->method >= z->nf)
-        return "the data of the entry is missing";
+        return tr("the data of the entry is missing");
     if (z->fail_idx == e->method)
         return z->fail_why;
     if (z->cache_idx != e->method) {
@@ -1298,7 +1299,7 @@ static const char *sz7_slice(struct aio *a, const struct aio_entry *e, struct sr
         uint8_t *b = sx_folder_data(a, z, e->method, &n, &why);
         if (!b) {
             z->fail_idx = e->method;
-            snprintf(z->fail_why, sizeof(z->fail_why), "%s", why ? why : "the data does not unpack");
+            snprintf(z->fail_why, sizeof(z->fail_why), "%s", why ? why : tr("the data does not unpack"));
             return z->fail_why;
         }
         z->cache = b;
@@ -1306,7 +1307,7 @@ static const char *sz7_slice(struct aio *a, const struct aio_entry *e, struct sr
         z->cache_idx = e->method;
     }
     if (e->size < 0 || e->off + (uint64_t)e->size > z->cache_n)
-        return "the data is cut off";
+        return tr("the data is cut off");
     s->mem = z->cache + e->off;
     s->len = (uint64_t)e->size;
     return NULL;
@@ -1326,13 +1327,13 @@ static int sz_open_aio(struct aio *a, char *err, size_t errn)
     if (nsz == 0)
         return 0;                                                            /* an empty archive */
     if (noff > a->fsize || nsz > a->fsize || 32 + noff + nsz > a->fsize || nsz > (64u << 20)) {
-        seterr(err, errn, "A 7z file that is cut off or damaged.");
+        seterr(err, errn, tr("A 7z file that is cut off or damaged."));
         return -2;
     }
     uint8_t *hdr = malloc((size_t)nsz + 1);
     if (!hdr || !cli_pread_all(a->fd, hdr, (size_t)nsz, 32 + noff)) {
         free(hdr);
-        seterr(err, errn, "A 7z header that cannot be read.");
+        seterr(err, errn, tr("A 7z header that cannot be read."));
         return -2;
     }
     size_t hn = (size_t)nsz;
@@ -1349,13 +1350,13 @@ static int sz_open_aio(struct aio *a, char *err, size_t errn)
             if (nh && t->f[0].crc_def && lm_crc32(0, nh, un) != t->f[0].crc) {
                 free(nh);
                 nh = NULL;
-                why = "the header's checksum does not match";
+                why = tr("the header's checksum does not match");
             }
         }
         sz7_free(t);
         free(hdr);
         if (!nh) {
-            seterr(err, errn, why ? why : "A 7z header that cannot be unpacked.");
+            seterr(err, errn, why ? why : tr("A 7z header that cannot be unpacked."));
             return -2;
         }
         hdr = nh;
@@ -1579,7 +1580,7 @@ static int rar_open_aio(struct aio *a, const char *path, char *err, size_t errn)
     char e2[160] = "";
     int r = arc_read(path, 2000000, &al, e2, sizeof(e2));
     if (r < 0) {
-        seterr(err, errn, r == -1 ? "Not an archive." : e2);
+        seterr(err, errn, r == -1 ? tr("Not an archive.") : e2);
         return r;
     }
     snprintf(a->kind, sizeof(a->kind), "%s", al.kind);
@@ -1595,7 +1596,7 @@ static int rar_open_aio(struct aio *a, const char *path, char *err, size_t errn)
         e->packed = al.packed[i];
     }
     a->extractable = 0;
-    snprintf(a->why_not, sizeof(a->why_not), "Extracting RAR archives is not supported: they can only be looked at.");
+    snprintf(a->why_not, sizeof(a->why_not), tr("Extracting RAR archives is not supported: they can only be looked at."));
     arc_free(&al);
     return 0;
 }
@@ -1605,20 +1606,20 @@ int aio_open(const char *path, struct aio **out, char *err, size_t errn)
     *out = NULL;
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        snprintf(err, errn, "Cannot open %s: %s", path, strerror(errno));
+        snprintf(err, errn, tr("Cannot open %s: %s"), path, strerror(errno));
         return -2;
     }
     struct stat st;
     uint8_t h[512];
     if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 4) {
         close(fd);
-        seterr(err, errn, "Not an archive.");
+        seterr(err, errn, tr("Not an archive."));
         return -1;
     }
     size_t hn = st.st_size < 512 ? (size_t)st.st_size : 512;
     if (!cli_pread_all(fd, h, hn, 0)) {
         close(fd);
-        seterr(err, errn, "The file cannot be read.");
+        seterr(err, errn, tr("The file cannot be read."));
         return -2;
     }
     struct aio *a = calloc(1, sizeof(*a));
@@ -1643,12 +1644,12 @@ int aio_open(const char *path, struct aio **out, char *err, size_t errn)
         rc = tar_parse(a, err, errn);
     } else if (comp_magic(h, hn) || (hn >= 8 && !memcmp(h, "!<arch>\n", 8)) || (hn >= 4 && !memcmp(h, "\xed\xab\xee\xdb", 4))) {
         if (a->fsize > AIO_MAX_UNPACKED) {
-            seterr(err, errn, "The file is too big to open here.");
+            seterr(err, errn, tr("The file is too big to open here."));
             rc = -2;
         } else {
             whole = malloc((size_t)a->fsize + 1);
             if (!whole || !cli_pread_all(fd, whole, (size_t)a->fsize, 0)) {
-                seterr(err, errn, "The file cannot be read.");
+                seterr(err, errn, tr("The file cannot be read."));
                 rc = -2;
             } else if (!memcmp(h, "!<arch>\n", 8)) {
                 const uint8_t *data = NULL;
@@ -1676,7 +1677,7 @@ int aio_open(const char *path, struct aio **out, char *err, size_t errn)
                         a->fd = -1;
                         rc = tar_parse(a, err, errn);
                         if (rc == 0 && !a->note[0])
-                            snprintf(a->note, sizeof(a->note), "The files of the package (data archive).");
+                            snprintf(a->note, sizeof(a->note), tr("The files of the package (data archive)."));
                     }
                 } else {                                                         /* a plain ar archive */
                     a->mem = whole;
@@ -1701,7 +1702,7 @@ int aio_open(const char *path, struct aio **out, char *err, size_t errn)
                         off = (off + 7) & ~(uint64_t)7;
                 }
                 if (bad || off >= a->fsize) {
-                    seterr(err, errn, "A damaged RPM header.");
+                    seterr(err, errn, tr("A damaged RPM header."));
                     rc = -2;
                 } else {
                     uint8_t *pay;
@@ -1880,7 +1881,7 @@ static const char *src_open(const struct aio *a, const struct aio_entry *e, stru
     if (a->mode == 1) {
         if (e->size < 0 || e->off > a->memn || (uint64_t)e->size > (a->mem ? a->memn - e->off : (a->fsize > e->off ? a->fsize - e->off : 0))) {
             if (a->mem)
-                return "the data is cut off";
+                return tr("the data is cut off");
         }
         if (a->mem) {
             s->mem = a->mem + e->off;
@@ -1896,13 +1897,13 @@ static const char *src_open(const struct aio *a, const struct aio_entry *e, stru
         return sz7_slice((struct aio *)a, e, s);
     /* ZIP */
     if (e->method < 0)
-        return "the entry is encrypted";
+        return tr("the entry is encrypted");
     uint8_t lh[30];
     if (!cli_pread_all(a->fd, lh, 30, e->off) || memcmp(lh, "PK\3\4", 4))
-        return "the local header is damaged";
+        return tr("the local header is damaged");
     uint64_t data = e->off + 30 + u16(lh + 26) + u16(lh + 28);
     if (data + e->csize > a->fsize)
-        return "the data is cut off";
+        return tr("the data is cut off");
     if (e->method == 0) {
         s->fd = a->fd;
         s->foff = data;
@@ -1910,20 +1911,20 @@ static const char *src_open(const struct aio *a, const struct aio_entry *e, stru
         return NULL;
     }
     if (e->method != 8)
-        return "an unknown compression method";
+        return tr("an unknown compression method");
     if ((uint64_t)e->size > AIO_MAX_ENTRY)
-        return "the file is too big to unpack here (over 1 GB)";
+        return tr("the file is too big to unpack here (over 1 GB)");
     uint8_t *in = malloc((size_t)e->csize + 1), *out = malloc((size_t)e->size + 1);
     if (!in || !out || !cli_pread_all(a->fd, in, (size_t)e->csize, data)) {
         free(in);
         free(out);
-        return "out of memory or the data cannot be read";
+        return tr("out of memory or the data cannot be read");
     }
     int r = lm_inflate_raw(in, (size_t)e->csize, out, (size_t)e->size);
     free(in);
     if (r != 0) {
         free(out);
-        return "the data does not unpack";
+        return tr("the data does not unpack");
     }
     s->own = out;
     s->mem = out;
@@ -1945,7 +1946,7 @@ static int src_copy(struct xctx *x, struct src *s, int outfd, uint32_t *crc, con
             buf = s->mem + done;
         else {
             if (!cli_pread_all(s->fd, x->chunk, n, s->foff + done)) {
-                *why = "the data cannot be read";
+                *why = tr("the data cannot be read");
                 return -1;
             }
             buf = x->chunk;
@@ -1994,7 +1995,7 @@ static int extract_one(struct aio *a, const struct aio_entry *e, struct xctx *x)
     char *rel = safe_rel(e->raw_path ? e->raw_path : (const uint8_t *)"", e->raw_len);
     const char *shown = e->path ? e->path : "";
     if (!rel) {
-        report_err(rep, "%s: %s", shown, "refused: the name leads out of the destination folder");
+        report_err(rep, "%s: %s", shown, tr("refused: the name leads out of the destination folder"));
         return 0;
     }
     if (!rel[0]) {
@@ -2015,7 +2016,7 @@ static int extract_one(struct aio *a, const struct aio_entry *e, struct xctx *x)
             else if (r < 0)
                 report_err(rep, "%s: %s", shown, why);
             else if (e->has_crc && crc != e->crc)
-                report_err(rep, "%s: %s", shown, "the checksum does not match: the data is damaged");
+                report_err(rep, "%s: %s", shown, tr("the checksum does not match: the data is damaged"));
             else {
                 rep->extracted++;
                 rep->bytes += s.len;
@@ -2028,7 +2029,7 @@ static int extract_one(struct aio *a, const struct aio_entry *e, struct xctx *x)
     const char *leaf = NULL;
     int pfd = open_parent(x->rootfd, rel, &copy, &leaf);
     if (pfd < 0) {
-        report_err(rep, "%s: %s", shown, errno == ELOOP || errno == ENOTDIR ? "refused: a folder on the way is a link or a file" : strerror(errno));
+        report_err(rep, "%s: %s", shown, errno == ELOOP || errno == ENOTDIR ? tr("refused: a folder on the way is a link or a file") : strerror(errno));
         free(rel);
         return 0;
     }
@@ -2081,7 +2082,7 @@ static int extract_one(struct aio *a, const struct aio_entry *e, struct xctx *x)
             target = zt;
         }
         if (!target || !target[0] || symlinkat(target, pfd, leaf) < 0)
-            report_err(rep, "%s: %s", shown, target ? strerror(errno) : "a link without a target");
+            report_err(rep, "%s: %s", shown, target ? strerror(errno) : tr("a link without a target"));
         else {
             rep->links++;
             if (e->mtime) {
@@ -2095,7 +2096,7 @@ static int extract_one(struct aio *a, const struct aio_entry *e, struct xctx *x)
     if (e->type == AIO_HARDLINK) {
         char *trel = e->link ? safe_rel((const uint8_t *)e->link, strlen(e->link)) : NULL;
         if (!trel || !trel[0] || linkat(x->rootfd, trel, pfd, leaf, 0) < 0)
-            report_err(rep, "%s: %s", shown, trel && trel[0] ? strerror(errno) : "a link to a file outside the destination");
+            report_err(rep, "%s: %s", shown, trel && trel[0] ? strerror(errno) : tr("a link to a file outside the destination"));
         else
             rep->links++;
         free(trel);
@@ -2123,7 +2124,7 @@ static int extract_one(struct aio *a, const struct aio_entry *e, struct xctx *x)
         int r = src_copy(x, &s, fd, &crc, &why);
         if (r == 0 && e->has_crc && crc != e->crc) {
             r = -1;
-            why = "the checksum does not match: the data is damaged";
+            why = tr("the checksum does not match: the data is damaged");
         }
         if (r == 0 && e->mtime) {
             struct timespec ts[2] = { { .tv_nsec = UTIME_OMIT }, { .tv_sec = (time_t)e->mtime } };
@@ -2156,7 +2157,7 @@ int aio_extract(struct aio *a, const int *sel, int nsel, const char *dest, const
         rep = &local;
     memset(rep, 0, sizeof(*rep));
     if (!a->extractable) {
-        seterr(err, errn, a->why_not[0] ? a->why_not : "This archive cannot be extracted.");
+        seterr(err, errn, a->why_not[0] ? a->why_not : tr("This archive cannot be extracted."));
         return -1;
     }
     struct xctx x = { .o = o, .p = p, .rep = rep, .rootfd = -1 };
@@ -2173,14 +2174,14 @@ int aio_extract(struct aio *a, const int *sel, int nsel, const char *dest, const
         mk = mkdir(dest, 0777);
         if (mk < 0 && errno != EEXIST) {
             char t[300];
-            snprintf(t, sizeof(t), "Cannot make %s: %s", dest, strerror(errno));
+            snprintf(t, sizeof(t), tr("Cannot make %s: %s"), dest, strerror(errno));
             seterr(err, errn, t);
             return -1;
         }
         x.rootfd = open(dest, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (x.rootfd < 0) {
             char t[300];
-            snprintf(t, sizeof(t), "Cannot open %s: %s", dest, strerror(errno));
+            snprintf(t, sizeof(t), tr("Cannot open %s: %s"), dest, strerror(errno));
             seterr(err, errn, t);
             return -1;
         }
@@ -2189,7 +2190,7 @@ int aio_extract(struct aio *a, const int *sel, int nsel, const char *dest, const
     if (!x.chunk) {
         if (x.rootfd >= 0)
             close(x.rootfd);
-        seterr(err, errn, "out of memory");
+        seterr(err, errn, tr("out of memory"));
         return -1;
     }
     int count = sel ? nsel : a->n;
@@ -2264,14 +2265,14 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
     if (l->have_out && st.st_dev == l->out_dev && st.st_ino == l->out_ino)
         return 0;                                                            /* the archive being made */
     if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
-        report_err(rep, "%s: %s", abs, "skipped: not a file, folder or link");
+        report_err(rep, "%s: %s", abs, tr("skipped: not a file, folder or link"));
         return 0;
     }
     if (l->n == l->cap) {
         int cap = l->cap ? l->cap * 2 : 256;
         struct cent *t = realloc(l->v, (size_t)cap * sizeof(*t));
         if (!t) {
-            report_err(rep, "%s: %s", abs, "out of memory");
+            report_err(rep, "%s: %s", abs, tr("out of memory"));
             return -1;
         }
         l->v = t;
@@ -2306,14 +2307,14 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
                 int cap = nc ? nc * 2 : 32;
                 char **g = realloc(names, (size_t)cap * sizeof(char *));
                 if (!g) {
-                    report_err(rep, "%s: %s", abs, "out of memory");
+                    report_err(rep, "%s: %s", abs, tr("out of memory"));
                     break;
                 }
                 names = g;
                 nc = cap;
             }
             if (!(names[nn] = strdup(de->d_name))) {
-                report_err(rep, "%s: %s", abs, "out of memory");
+                report_err(rep, "%s: %s", abs, tr("out of memory"));
                 break;
             }
             nn++;
@@ -2328,7 +2329,7 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
                 sprintf(cr, "%s/%s", rel, names[i]);
                 collect(l, ca, cr, depth + 1, rep);
             } else
-                report_err(rep, "%s: %s", abs, "out of memory");
+                report_err(rep, "%s: %s", abs, tr("out of memory"));
             free(ca);
             free(cr);
             free(names[i]);
@@ -2355,7 +2356,7 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
         l->total += (uint64_t)st.st_size;
     return 0;
 nomem:
-    report_err(rep, "%s: %s", abs, "out of memory");
+    report_err(rep, "%s: %s", abs, tr("out of memory"));
     free(c->rel);
     free(c->abs);
     l->n--;
@@ -2550,12 +2551,12 @@ static int create_zip(struct wout *w, struct clist *l, int level, struct aio_pro
         if (rc == -2)
             break;
         if (w->err) {
-            snprintf(err, errn, "Writing the archive failed: %s", strerror(w->saved_errno));
+            snprintf(err, errn, tr("Writing the archive failed: %s"), strerror(w->saved_errno));
             rc = -1;
             break;
         }
         if (usize >= 0xffffffffu && !z64) {
-            seterr(err, errn, "A file grew beyond 4 GB while it was being added.");
+            seterr(err, errn, tr("A file grew beyond 4 GB while it was being added."));
             rc = -1;
             break;
         }
@@ -2564,7 +2565,7 @@ static int create_zip(struct wout *w, struct clist *l, int level, struct aio_pro
         put16(lh + 8, (uint32_t)method);
         put32(patch, crc);
         if (pwrite(w->fd, lh + 8, 2, (off_t)(local_off + 8)) != 2 || pwrite(w->fd, patch, 4, (off_t)(local_off + 14)) != 4) {
-            seterr(err, errn, "Writing the archive failed.");
+            seterr(err, errn, tr("Writing the archive failed."));
             rc = -1;
             break;
         }
@@ -2652,7 +2653,7 @@ static int create_zip(struct wout *w, struct clist *l, int level, struct aio_pro
         put32(e + 16, cd_off >= 0xffffffffu ? 0xffffffffu : (uint32_t)cd_off);
         w_raw(w, e, 22);
         if (w->err) {
-            snprintf(err, errn, "Writing the archive failed: %s", strerror(w->saved_errno));
+            snprintf(err, errn, tr("Writing the archive failed: %s"), strerror(w->saved_errno));
             rc = -1;
         }
     }
@@ -2796,7 +2797,7 @@ static int create_tar(struct tout *t, struct clist *l, struct aio_progress *p, s
             if (dir) rep->dirs++; else if (link) rep->links++; else rep->extracted++;
         }
         if (t->w->err) {
-            snprintf(err, errn, "Writing the archive failed: %s", strerror(t->w->saved_errno));
+            snprintf(err, errn, tr("Writing the archive failed: %s"), strerror(t->w->saved_errno));
             rc = -1;
         }
     }
@@ -2829,19 +2830,19 @@ int aio_create(const char *out, int format, const char *const *inputs, int n, in
         rep = &local;
     memset(rep, 0, sizeof(*rep));
     if (n < 1) {
-        seterr(err, errn, "Nothing to add.");
+        seterr(err, errn, tr("Nothing to add."));
         return -1;
     }
     struct stat ost;
     if (stat(out, &ost) == 0 && !overwrite) {
-        snprintf(err, errn, "%s exists already.", out);
+        snprintf(err, errn, tr("%s exists already."), out);
         return -1;
     }
     char tmp[4200];
     snprintf(tmp, sizeof(tmp), "%s.tmp-%d", out, (int)getpid());
     int fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
     if (fd < 0) {
-        snprintf(err, errn, "Cannot make %s: %s", out, strerror(errno));
+        snprintf(err, errn, tr("Cannot make %s: %s"), out, strerror(errno));
         return -1;
     }
     struct stat tst;
@@ -2854,7 +2855,7 @@ int aio_create(const char *out, int format, const char *const *inputs, int n, in
     for (int i = 0; i < n; i++) {
         char *dup = strdup(inputs[i]);
         if (!dup) {
-            report_err(rep, "%s: %s", inputs[i], "out of memory");
+            report_err(rep, "%s: %s", inputs[i], tr("out of memory"));
             continue;
         }
         size_t dl = strlen(dup);
@@ -2878,7 +2879,7 @@ int aio_create(const char *out, int format, const char *const *inputs, int n, in
         clist_free(&l);
         close(fd);
         unlink(tmp);
-        seterr(err, errn, "Nothing could be added.");
+        seterr(err, errn, tr("Nothing could be added."));
         return -1;
     }
     if (p) {
@@ -2898,7 +2899,7 @@ int aio_create(const char *out, int format, const char *const *inputs, int n, in
             t.df = lm_deflate_new(level, def_sink, &w);
             if (!t.df) {
                 rc = -1;
-                seterr(err, errn, "out of memory");
+                seterr(err, errn, tr("out of memory"));
                 goto finish;
             }
         }
@@ -2906,7 +2907,7 @@ int aio_create(const char *out, int format, const char *const *inputs, int n, in
         if (t.df) {
             if (lm_deflate_finish(t.df) && rc == 0) {
                 rc = -1;
-                snprintf(err, errn, "Writing the archive failed: %s", strerror(w.saved_errno));
+                snprintf(err, errn, tr("Writing the archive failed: %s"), strerror(w.saved_errno));
             }
             uint8_t tr[8];
             put32(tr, t.crc);
@@ -2916,16 +2917,16 @@ int aio_create(const char *out, int format, const char *const *inputs, int n, in
     }
 finish:
     if (rc == 0 && w.err) {
-        snprintf(err, errn, "Writing the archive failed: %s", strerror(w.saved_errno));
+        snprintf(err, errn, tr("Writing the archive failed: %s"), strerror(w.saved_errno));
         rc = -1;
     }
     if (rc == 0 && fsync(fd) < 0 && errno != EINVAL) {
-        snprintf(err, errn, "Writing the archive failed: %s", strerror(errno));
+        snprintf(err, errn, tr("Writing the archive failed: %s"), strerror(errno));
         rc = -1;
     }
     close(fd);
     if (rc == 0 && rename(tmp, out) < 0) {
-        snprintf(err, errn, "Cannot make %s: %s", out, strerror(errno));
+        snprintf(err, errn, tr("Cannot make %s: %s"), out, strerror(errno));
         rc = -1;
     }
     if (rc != 0)

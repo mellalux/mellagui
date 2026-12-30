@@ -52,6 +52,7 @@
 #include "damage.h"
 #include "wltabs.h"
 #include "termcore.h"
+#include "../src/lang.h"
 
 #define PAD 3
 #define DEFAULT_COLS 80
@@ -253,10 +254,10 @@ enum { BTN_PASTE_ID, BTN_SMALLER_ID, BTN_ZOOM_ID, BTN_BIGGER_ID, BTN_RESET_ID, N
 static const char *btn_text(int i, char *buf, size_t n)
 {
     switch (i) {
-    case BTN_PASTE_ID: return "Paste";
+    case BTN_PASTE_ID: return tr("Paste");
     case BTN_SMALLER_ID: return "A-";
     case BTN_BIGGER_ID: return "A+";
-    case BTN_RESET_ID: return "Reset";
+    case BTN_RESET_ID: return tr("Reset");
     default: snprintf(buf, n, "%d%%", A.zoom); return buf;
     }
 }
@@ -367,14 +368,14 @@ static void scheme_icon(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t 
 static void term_rail(struct wlrail *L, struct wlrail *R)
 {
     static char zbuf[8];
-    static const char *const ltips[RB_LEFT_N] = { "New tab  Ctrl+Shift+T", "Copy the selection", "Paste", "Clear the screen and the scrollback", "Back to the newest line",
-                                                  "Files in this folder", "Colours of the terminal" };
+    static const char *const ltips[RB_LEFT_N] = { N_("New tab  Ctrl+Shift+T"), N_("Copy the selection"), N_("Paste"), N_("Clear the screen and the scrollback"), N_("Back to the newest line"),
+                                                  N_("Files in this folder"), N_("Colours of the terminal") };
     static void (*const licons[RB_LEFT_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_term, wlrail_ic_copy, wlrail_ic_paste, NULL, wlrail_ic_down,
                                                                                               wlrail_ic_open, scheme_icon };
     const uint32_t lbase[RB_LEFT_N] = { lm_theme.btn_teal, lm_theme.btn_sky, lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_blue, lm_theme.btn_purple };
     const uint32_t llite[RB_LEFT_N] = { lm_theme.btn_teal_lit, lm_theme.btn_sky_lit, lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_blue_lit,
                                         lm_theme.btn_purple_lit };
-    static const char *const rtips[4] = { "Bigger text  Ctrl++", "Text size: a list of sizes", "Smaller text  Ctrl+-", "Normal size  Ctrl+0" };
+    static const char *const rtips[4] = { N_("Bigger text  Ctrl++"), N_("Text size: a list of sizes"), N_("Smaller text  Ctrl+-"), N_("Normal size  Ctrl+0") };
     const uint32_t rbase[4] = { lm_theme.btn_teal, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_amber };
     const uint32_t rlite[4] = { lm_theme.btn_teal_lit, lm_theme.btn_purple_lit, lm_theme.btn_blue_lit, lm_theme.btn_amber_lit };
     memset(L, 0, sizeof(*L));
@@ -385,13 +386,13 @@ static void term_rail(struct wlrail *L, struct wlrail *R)
     L->y1 = R->y1 = A.bh > 0 ? grid_bottom() : 400;
     L->n = RB_LEFT_N;
     for (int i = 0; i < RB_LEFT_N; i++)
-        L->it[i] = (struct wlrail_item){ .tip = ltips[i], .text = i == 3 ? "Cl" : NULL, .icon = licons[i], .base = lbase[i], .lite = llite[i], .show = true,
+        L->it[i] = (struct wlrail_item){ .tip = tr(ltips[i]), .text = i == 3 ? tr("Cl") : NULL, .icon = licons[i], .base = lbase[i], .lite = llite[i], .show = true,
                                          .idle = i == 1 && !CUR->t.sel_active, .gap = i == 1 || i == 3 || i == 5, .bottom = i == 6, .lit = i == 6 && A.menu_kind == 1 };
     snprintf(zbuf, sizeof(zbuf), "%d", A.zoom);
     const char *rtext[4] = { "A+", zbuf, "A-", "1:1" };
     R->n = 4;
     for (int i = 0; i < 4; i++)
-        R->it[i] = (struct wlrail_item){ .tip = rtips[i], .text = rtext[i], .base = rbase[i], .lite = rlite[i], .show = true, .lit = i == 1 && A.menu_open,
+        R->it[i] = (struct wlrail_item){ .tip = tr(rtips[i]), .text = rtext[i], .base = rbase[i], .lite = rlite[i], .show = true, .lit = i == 1 && A.menu_open,
                                          .bottom = i == 3 };
 }
 
@@ -616,7 +617,7 @@ static void draw_tabbar(uint32_t *px)
         int x = LM_CLAMP((int)(A.tdrag.x - A.tdrag.grab), x0, LM_MAX(x0 + w - tw, x0));
         draw_one_tab(px, A.tdrag.idx, x, y, tw, true);
     } else if (drag) {                                          /* away from the bar: it will be a window */
-        const char *hint = "Let go: open in a new window";
+        const char *hint = tr("Let go: open in a new window");
         int hw = (int)strlen(hint) * LM_FONT_W + 16, hx = LM_CLAMP((int)A.tdrag.x - hw / 2, 2, LM_MAX(A.bw - hw - 2, 2)), hy = LM_CLAMP((int)A.tdrag.y + 14, 2, LM_MAX(A.bh - 26, 2));
         round_box(px, hx - 1, hy - 1, hw + 2, 24, 12, MENU_BORDER);
         round_box(px, hx, hy, hw, 22, 11, lm_theme.accent);
@@ -655,31 +656,31 @@ static void draw_status(uint32_t *px)
     char b[PATH_MAX + 8];
     int rx = A.bw;
     if (A.ntabs > 1) {
-        snprintf(b, sizeof(b), "Tab %d/%d", A.cur + 1, A.ntabs);
+        snprintf(b, sizeof(b), tr("Tab %d/%d"), A.cur + 1, A.ntabs);
         status_segment(px, &rx, ty, b, lm_theme.muted, 0, false);
     }
-    snprintf(b, sizeof(b), "Zoom %d%%", A.zoom);
+    snprintf(b, sizeof(b), tr("Zoom %d%%"), A.zoom);
     status_segment(px, &rx, ty, b, lm_theme.muted, 0, false);
     if (CUR->pid > 0) {
         snprintf(b, sizeof(b), "PID %d", (int)CUR->pid);
         status_segment(px, &rx, ty, b, lm_theme.muted, 0, false);
     }
     int x = 0;
-    snprintf(b, sizeof(b), "%d cols x %d rows", t->cols, t->rows);
+    snprintf(b, sizeof(b), tr("%d cols x %d rows"), t->cols, t->rows);
     status_segment(px, &x, ty, b, BAR_FG, rx, true);
-    snprintf(b, sizeof(b), "Cursor %d,%d", t->cy + 1, t->cx + 1);
+    snprintf(b, sizeof(b), tr("Cursor %d,%d"), t->cy + 1, t->cx + 1);
     status_segment(px, &x, ty, b, lm_theme.bar_text, rx, true);
     if (t->alt_active)
-        snprintf(b, sizeof(b), "Full screen program");
+        snprintf(b, sizeof(b), tr("Full screen program"));
     else if (t->view_off > 0)
-        snprintf(b, sizeof(b), "Scrolled back %d of %d", t->view_off, t->sb_count);
+        snprintf(b, sizeof(b), tr("Scrolled back %d of %d"), t->view_off, t->sb_count);
     else
-        snprintf(b, sizeof(b), "Scrollback %d", t->sb_count);
+        snprintf(b, sizeof(b), tr("Scrollback %d"), t->sb_count);
     status_segment(px, &x, ty, b, t->view_off > 0 ? lm_theme.warn : lm_theme.bar_text, rx, true);
     if (t->sel_active) {
         char *sel = selection_text();
         if (sel) {
-            snprintf(b, sizeof(b), "%d characters selected", u8_count(sel));
+            snprintf(b, sizeof(b), tr("%d characters selected"), u8_count(sel));
             status_segment(px, &x, ty, b, lm_theme.accent, rx, true);
             free(sel);
         }
@@ -947,7 +948,7 @@ static void scheme_menu(void)
     if (!A.menu)
         return;
     char text[32 * 48 + 64];
-    size_t n = (size_t)snprintf(text, sizeof(text), "%sFollow the desktop", strcmp(A.scheme, "desktop") ? "" : "* ");
+    size_t n = (size_t)snprintf(text, sizeof(text), tr("%sFollow the desktop"), strcmp(A.scheme, "desktop") ? "" : "* ");
     for (int i = 0; i < term_scheme_count && n < sizeof(text); i++)
         n += (size_t)snprintf(text + n, sizeof(text) - n, "\n%s%s", strcmp(A.scheme, term_schemes[i].id) ? "" : "* ", term_schemes[i].name);
     WLC_SEND(A.c, A.menu, LM_MELLAGUI_MENU_V1_REQ_POPUP, { .s = text });
@@ -1868,7 +1869,7 @@ static void pointer_event(struct wlc *c, uint32_t id, uint32_t op, const union l
             break;
         if (args[2].u == 273 && args[3].u == 1 && !A.menu_open && A.py >= top_h() && A.py < grid_bottom() && A.px >= RAILX && A.px < A.bw - RAILR && A.menu) {       /* BTN_RIGHT: Copy / Paste, drawn by the compositor */
             A.menu_kind = 0;
-            WLC_SEND(A.c, A.menu, LM_MELLAGUI_MENU_V1_REQ_POPUP, { .s = t->sel_active ? "Copy\nPaste\nColours..." : "~Copy\nPaste\nColours..." });
+            WLC_SEND(A.c, A.menu, LM_MELLAGUI_MENU_V1_REQ_POPUP, { .s = t->sel_active ? tr("Copy\nPaste\nColours...") : tr("~Copy\nPaste\nColours...") });
             break;
         }
         if (A.eat_release && args[3].u == 0) {          /* the release of the click that closed the zoom list */

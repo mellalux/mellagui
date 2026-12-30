@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "fplaces.h"
+#include "../src/lang.h"
 
 static bool is_folder(const char *path)
 {
@@ -111,11 +112,11 @@ static void app_dir(struct fplace *out, int *n, int max, int kind, const char *l
 int fplaces_app_dirs(const char *home, struct fplace *out, int max)
 {
     int n = 0;
-    app_dir(out, &n, max, FP_CAMERA, "Camera", "MELLAGUI_CAM_DIR", home, "Camera", home, NULL);
-    app_dir(out, &n, max, FP_CAMERA, "Clips", "MELLAGUI_CAM_VIDEO_DIR", home, NULL, home, NULL);
+    app_dir(out, &n, max, FP_CAMERA, tr("Camera"), "MELLAGUI_CAM_DIR", home, tr("Camera"), home, NULL);
+    app_dir(out, &n, max, FP_CAMERA, tr("Clips"), "MELLAGUI_CAM_VIDEO_DIR", home, NULL, home, NULL);
     app_dir(out, &n, max, FP_CCTV, "CCTV", "MELLAGUI_CCTV_DIR", home, "CCTV", home, NULL);
-    app_dir(out, &n, max, FP_DIR, "Screenshots", "MELLAGUI_SHOT_DIR", home, NULL, home, "Pictures");
-    app_dir(out, &n, max, FP_DIR, "Recordings", "MELLAGUI_RECORD_DIR", home, NULL, home, "Videos");
+    app_dir(out, &n, max, FP_DIR, tr("Screenshots"), "MELLAGUI_SHOT_DIR", home, NULL, home, tr("Pictures"));
+    app_dir(out, &n, max, FP_DIR, tr("Recordings"), "MELLAGUI_RECORD_DIR", home, NULL, home, tr("Videos"));
     return n;
 }
 
@@ -174,7 +175,7 @@ int fplaces_disks(const char *mounts_file, struct fplace *out, int max)
         memset(p, 0, sizeof(*p));
         p->kind = FP_DISK;
         const char *base = strrchr(mnt, '/');
-        snprintf(p->label, sizeof(p->label), "%.63s", !strcmp(mnt, "/") ? "System" : base && base[1] ? base + 1 : mnt);
+        snprintf(p->label, sizeof(p->label), "%.63s", !strcmp(mnt, "/") ? tr("System") : base && base[1] ? base + 1 : mnt);
         snprintf(p->path, sizeof(p->path), "%.*s", (int)sizeof(p->path) - 1, mnt);
         p->total = (long long)sv.f_blocks * (long long)sv.f_frsize;
         p->avail = (long long)sv.f_bavail * (long long)sv.f_frsize;

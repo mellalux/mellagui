@@ -564,8 +564,7 @@ install-files:
 	sed 's|^Exec=.*|Exec=$(BINDIR)/mellagui|' contrib/mellagui.desktop > $(DESTDIR)$(DATADIR)/wayland-sessions/mellagui.desktop
 	chmod 644 $(DESTDIR)$(DATADIR)/wayland-sessions/mellagui.desktop
 	$(INSTALL) -m 644 $(INSTALL_DOCS) $(DESTDIR)$(DOCDIR)/
-	$(INSTALL) -d $(DESTDIR)$(DATADIR)/mellagui/lang
-	$(INSTALL) -m 644 data/lang/*.lang $(DESTDIR)$(DATADIR)/mellagui/lang/
+	for d in data/lang/*/; do n=$$(basename $$d); $(INSTALL) -d $(DESTDIR)$(DATADIR)/mellagui/lang/$$n && $(INSTALL) -m 644 $$d*.lang $(DESTDIR)$(DATADIR)/mellagui/lang/$$n/ || exit 1; done
 	$(INSTALL) -d $(DESTDIR)$(DATADIR)/mellagui/cellar
 	$(INSTALL) -m 644 data/cellar/level-0.lvl $(DESTDIR)$(DATADIR)/mellagui/cellar/
 	@style="$(PAM_STYLE)"; \
@@ -610,7 +609,7 @@ uninstall:
 	rm -f $(DESTDIR)$(UNITDIR)/mellagui-greetd.service $(DESTDIR)$(SYSCONFDIR)/sysusers.d/mellagui-greeter.conf \
 	    $(DESTDIR)$(SYSCONFDIR)/tmpfiles.d/mellagui-greeter.conf $(DESTDIR)$(DATADIR)/wayland-sessions/mellagui.desktop
 	rm -rf $(DESTDIR)$(DOCDIR)
-	rm -f $(DESTDIR)$(DATADIR)/mellagui/lang/*.lang
+	rm -f $(DESTDIR)$(DATADIR)/mellagui/lang/*.lang $(DESTDIR)$(DATADIR)/mellagui/lang/*/*.lang
 	rm -f $(DESTDIR)$(DATADIR)/mellagui/cellar/level-0.lvl
 ifeq ($(DESTDIR),)
 	@if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload; fi

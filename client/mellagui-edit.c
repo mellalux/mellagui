@@ -54,6 +54,7 @@
 #include "wlclip.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_FILE (8u << 20)
 #define TAB_W 4
@@ -539,7 +540,7 @@ static int load_file(struct app *a, const char *path, char *err, size_t errsz)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
-        snprintf(err, errsz, "cannot open %s: %s", path, strerror(errno));
+        snprintf(err, errsz, tr("cannot open %s: %s"), path, strerror(errno));
         return -1;
     }
     fseek(f, 0, SEEK_END);
@@ -547,25 +548,25 @@ static int load_file(struct app *a, const char *path, char *err, size_t errsz)
     rewind(f);
     if (size < 0 || (unsigned long)size > MAX_FILE) {
         fclose(f);
-        snprintf(err, errsz, "%s is too big (8 MB at most)", path);
+        snprintf(err, errsz, tr("%s is too big (8 MB at most)"), path);
         return -1;
     }
     unsigned char *buf = malloc((size_t)size + 1);
     if (!buf || fread(buf, 1, (size_t)size, f) != (size_t)size) {
         fclose(f);
         free(buf);
-        snprintf(err, errsz, "cannot read %s", path);
+        snprintf(err, errsz, tr("cannot read %s"), path);
         return -1;
     }
     fclose(f);
     if (memchr(buf, 0, (size_t)size)) {
         free(buf);
-        snprintf(err, errsz, "%s looks like a binary file", path);
+        snprintf(err, errsz, tr("%s looks like a binary file"), path);
         return -1;
     }
     if (!valid_utf8(buf, (size_t)size)) {
         free(buf);
-        snprintf(err, errsz, "%s is not valid UTF-8 text", path);
+        snprintf(err, errsz, tr("%s is not valid UTF-8 text"), path);
         return -1;
     }
     bool crlf = false;
@@ -594,7 +595,7 @@ static int save_file(struct app *a, const char *path, char *err, size_t errsz)
     mode_t mode = stat(path, &st) == 0 ? st.st_mode & 0777 : 0644;
     FILE *f = fopen(tmp, "wb");
     if (!f) {
-        snprintf(err, errsz, "cannot write %s: %s", path, strerror(errno));
+        snprintf(err, errsz, tr("cannot write %s: %s"), path, strerror(errno));
         return -1;
     }
     bool ok = true;
@@ -605,7 +606,7 @@ static int save_file(struct app *a, const char *path, char *err, size_t errsz)
     }
     ok = (fclose(f) == 0) && ok;
     if (!ok || chmod(tmp, mode) < 0 || rename(tmp, path) < 0) {
-        snprintf(err, errsz, "cannot save %s: %s", path, strerror(errno));
+        snprintf(err, errsz, tr("cannot save %s: %s"), path, strerror(errno));
         unlink(tmp);
         return -1;
     }
@@ -628,11 +629,11 @@ static void set_title(struct app *a)
                 first[k++] = a->l[i].s[j];
             first[k] = 0;
         }
-        snprintf(t, sizeof(t), "%s - Note", first[0] ? first : "New note");
+        snprintf(t, sizeof(t), tr("%s - Note"), first[0] ? first : tr("New note"));
         WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
         return;
     }
-    snprintf(t, sizeof(t), "%s%s - %s", a->modified ? "* " : "", a->path[0] ? base : "untitled", a->preview ? "Preview" : "Editor");
+    snprintf(t, sizeof(t), "%s%s - %s", a->modified ? "* " : "", a->path[0] ? base : tr("untitled"), a->preview ? tr("Preview") : tr("Editor"));
     WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
 }
 
@@ -647,7 +648,7 @@ static bool do_save(struct app *a, const char *path)
         snprintf(a->path, sizeof(a->path), "%.*s", (int)sizeof(a->path) - 1, path);
     a->modified = false;
     a->quit_armed = false;
-    msg(a, "Saved %s", a->path);
+    msg(a, tr("Saved %s"), a->path);
     return true;
 }
 
@@ -657,7 +658,7 @@ static void do_open(struct app *a, const char *path)
     bool fresh = false;                                                 /* a tab made for this file (it goes again if the file cannot be opened) */
     if (!g_note) {
         if (tab_find_path(a, path)) {                                   /* already open: that tab comes to the front */
-            msg(a, "%s is open in this tab", path);
+            msg(a, tr("%s is open in this tab"), path);
             return;
         }
         if (!doc_pristine(a) && !(fresh = tab_new(a)))
@@ -670,7 +671,7 @@ static void do_open(struct app *a, const char *path)
             a->crlf = false;
             snprintf(a->path, sizeof(a->path), "%s", path);
             a->modified = false;
-            msg(a, "New file %s", path);
+            msg(a, tr("New file %s"), path);
         } else {
             if (fresh)
                 tab_discard(a);
@@ -680,7 +681,7 @@ static void do_open(struct app *a, const char *path)
     } else {
         snprintf(a->path, sizeof(a->path), "%s", path);
         a->modified = false;
-        msg(a, "Opened %s", path);
+        msg(a, tr("Opened %s"), path);
     }
     for (int i = 0; i < a->nundo; i++)
         snap_free(&a->undo[i]);
@@ -751,7 +752,7 @@ static void find_next(struct app *a)
         set_want(a);
         a->win.redraw = true;
     } else {
-        msg(a, "Not found: %s", a->find);
+        msg(a, tr("Not found: %s"), a->find);
     }
 }
 
@@ -900,7 +901,7 @@ static void cmd_paste(struct app *a)
     if (n && valid_utf8((const unsigned char *)text, n))
         type_text(a, text, n, false);
     else if (n)
-        msg(a, "The clipboard is not valid UTF-8 text");
+        msg(a, tr("The clipboard is not valid UTF-8 text"));
     free(text);
 }
 
@@ -938,7 +939,7 @@ static void cmd_open(struct app *a)
     dir_slash(base, init, sizeof(init));
     prompt_open(a, P_OPEN, init, 1);
     if (!g_rail)
-        msg(a, "Type a name (Tab completes), or a folder to look inside; Enter opens, Esc cancels");
+        msg(a, tr("Type a name (Tab completes), or a folder to look inside; Enter opens, Esc cancels"));
 }
 
 static void cmd_save(struct app *a, bool as)
@@ -953,7 +954,7 @@ static void cmd_save(struct app *a, bool as)
             prompt_open(a, P_SAVEAS, init, 1);
         }
         if (!g_rail)
-            msg(a, "Type a file name (Tab completes); Enter saves, Esc cancels");
+            msg(a, tr("Type a file name (Tab completes); Enter saves, Esc cancels"));
     } else {
         do_save(a, a->path);
     }
@@ -966,7 +967,7 @@ static void cmd_new(struct app *a)
         return;
     if (a->modified && !a->quit_armed) {
         a->quit_armed = true;
-        msg(a, "Unsaved changes: save first (Ctrl+S), or start a new document again to discard them");
+        msg(a, tr("Unsaved changes: save first (Ctrl+S), or start a new document again to discard them"));
         return;
     }
     doc_clear(a);
@@ -1068,7 +1069,7 @@ static bool tab_new(struct app *a)
 {
     if (g_note || a->ntabs >= MAX_TABS) {
         if (!g_note)
-            msg(a, "That is as many tabs as there can be (%d)", MAX_TABS);
+            msg(a, tr("That is as many tabs as there can be (%d)"), MAX_TABS);
         return false;
     }
     *a->tabs[a->cur] = a->d;
@@ -1125,7 +1126,7 @@ static void tab_close(struct app *a, int i)
         if (i != a->cur)
             tab_switch(a, i);
         a->close_armed = i + 1;
-        msg(a, "Unsaved changes: save first (Ctrl+S), or close the tab again to discard them");
+        msg(a, tr("Unsaved changes: save first (Ctrl+S), or close the tab again to discard them"));
         return;
     }
     if (a->ntabs == 1) {
@@ -1249,7 +1250,7 @@ static void tab_detach(struct app *a, int i)
         char *argv[] = { self, "--adopt", NULL };
         spawn_handover(argv, fd);
     } else {
-        msg(a, "Could not hand the tab over to a window of its own");
+        msg(a, tr("Could not hand the tab over to a window of its own"));
     }
     if (fd >= 0)
         close(fd);
@@ -1386,7 +1387,7 @@ static void pv_layout(struct app *a)
 static void preview_set(struct app *a, bool on)
 {
     if (on && (g_note || !is_md_path(a->path))) {
-        msg(a, "The preview is for Markdown files (.md)");
+        msg(a, tr("The preview is for Markdown files (.md)"));
         return;
     }
     if (on == a->preview)
@@ -1453,7 +1454,7 @@ static void open_link(struct app *a, const char *url)
         const char *prog = getenv("MELLAGUI_XDG_OPEN");
         char *argv[] = { (char *)(prog && *prog ? prog : "xdg-open"), (char *)url, NULL };
         spawn_detached(argv);
-        msg(a, "Opened %s", url);
+        msg(a, tr("Opened %s"), url);
         return;
     }
     if (url[0] == '#' || strstr(url, "://") || !url[0])
@@ -1465,7 +1466,7 @@ static void open_link(struct app *a, const char *url)
     if (hash)
         *hash = 0;
     if (access(path, R_OK) != 0) {
-        msg(a, "No such file: %s", path);
+        msg(a, tr("No such file: %s"), path);
         return;
     }
     char self[PATH_MAX];
@@ -1567,14 +1568,14 @@ enum { B_NEW, B_OPEN, B_SAVE, B_SAVEAS, B_CUT, B_COPY, B_PASTE, B_FIND, B_SMALLE
 
 static const char *btn_label(const struct app *a, int i, char *buf, size_t n)
 {
-    static const char *const l[N_BTNS] = { "New", "Open", "Save", "Save as", "Cut", "Copy", "Paste", "Find", "A-", "", "A+", "Help", "", "" };
+    static const char *const l[N_BTNS] = { N_("New"), N_("Open"), N_("Save"), N_("Save as"), N_("Cut"), N_("Copy"), N_("Paste"), N_("Find"), "A-", "", "A+", N_("Help"), "", "" };
     if (i == B_ZOOM) {
         snprintf(buf, n, "%d%%", a->zoom);
         return buf;
     }
     if (i == B_VIEW)
-        return a->preview ? "Edit" : "Preview";
-    return l[i];
+        return a->preview ? tr("Edit") : tr("Preview");
+    return tr(l[i]);
 }
 
 /* Where button i is (x, width). A button that does not fit in the window width is left out (from the right), so a narrow
@@ -1630,8 +1631,8 @@ static const int rail_right_ids[6] = { B_VIEW, B_BIGGER, B_ZOOM, B_SMALLER, B_HE
 
 static void edit_rails(const struct app *a, struct wlrail *L, struct wlrail *R)
 {
-    static const char *const tips[N_BTNS] = { "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Cut  Ctrl+X", "Copy  Ctrl+C", "Paste  Ctrl+V",
-                                              "Find  Ctrl+F", "Smaller text  Ctrl+-", "Text size: a list of sizes", "Bigger text  Ctrl++", "Keys  F1", "", "Normal size  Ctrl+0" };
+    static const char *const tips[N_BTNS] = { N_("New  Ctrl+N"), N_("Open  Ctrl+O"), N_("Save  Ctrl+S"), N_("Save as  Ctrl+Shift+S"), N_("Cut  Ctrl+X"), N_("Copy  Ctrl+C"), N_("Paste  Ctrl+V"),
+                                              N_("Find  Ctrl+F"), N_("Smaller text  Ctrl+-"), N_("Text size: a list of sizes"), N_("Bigger text  Ctrl++"), N_("Keys  F1"), "", N_("Normal size  Ctrl+0") };
     static void (*const icons[8])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas, wlrail_ic_cut,
                                                                                      wlrail_ic_copy, wlrail_ic_paste, wlrail_ic_find };
     const uint32_t base[N_BTNS] = { lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_amber, lm_theme.btn_teal, lm_theme.btn_rust, lm_theme.btn_sky, lm_theme.btn_lime, lm_theme.btn_purple, lm_theme.btn_slate, lm_theme.btn_grey, lm_theme.btn_slate, lm_theme.btn_rose, lm_theme.btn_orange, lm_theme.btn_amber };
@@ -1646,14 +1647,14 @@ static void edit_rails(const struct app *a, struct wlrail *L, struct wlrail *R)
     L->y1 = R->y1 = bottom;
     L->n = 8;
     for (int i = 0; i < 8; i++)
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .base = base[i], .lite = lite[i], .show = true,
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i], .base = base[i], .lite = lite[i], .show = true,
                                          .idle = (i == B_CUT || i == B_COPY) && !has_sel(a), .lit = i == B_SAVE && a->modified, .gap = i == B_CUT };
     R->n = 6;
     snprintf(zbuf, sizeof(zbuf), "%d", a->zoom);
     for (int j = 0; j < 6; j++) {
         int id = rail_right_ids[j];
-        const char *text = id == B_VIEW ? (a->preview ? "Ed" : "Md") : id == B_BIGGER ? "A+" : id == B_ZOOM ? zbuf : id == B_SMALLER ? "A-" : id == B_RESET ? "1:1" : "?";
-        const char *tip = id == B_VIEW ? (a->preview ? "Edit the text  Ctrl+M" : "Show the page  Ctrl+M") : tips[id];
+        const char *text = id == B_VIEW ? (a->preview ? tr("Ed") : tr("Md")) : id == B_BIGGER ? "A+" : id == B_ZOOM ? zbuf : id == B_SMALLER ? "A-" : id == B_RESET ? "1:1" : "?";
+        const char *tip = id == B_VIEW ? (a->preview ? tr("Edit the text  Ctrl+M") : tr("Show the page  Ctrl+M")) : tr(tips[id]);
         R->it[j] = (struct wlrail_item){ .tip = tip, .text = text, .base = base[id], .lite = lite[id], .show = id != B_VIEW || (!g_note && is_md_path(a->path)),
                                          .bottom = id == B_HELP || id == B_RESET, .lit = id == B_ZOOM && a->zmenu_open };
     }
@@ -1787,7 +1788,7 @@ static void prompt_enter_dir(struct app *a, const char *base)
     if (n > 0)
         msg(a, "%d here: %s", n, list);
     else
-        msg(a, "An empty folder");
+        msg(a, tr("An empty folder"));
     a->pfresh = 0;
 }
 
@@ -1820,7 +1821,7 @@ static void prompt_accept(struct app *a)
         a->prompt = P_NONE;
         if (g_note && a->modified && !a->quit_armed) {                  /* (a file opens in a tab of its own: nothing is lost, except in a note) */
             a->quit_armed = true;
-            msg(a, "Unsaved changes: press Enter again to open %s anyway, Esc to stay", text);
+            msg(a, tr("Unsaved changes: press Enter again to open %s anyway, Esc to stay"), text);
             a->prompt = P_OPEN;
             return;
         }
@@ -1833,7 +1834,7 @@ static void prompt_accept(struct app *a)
                      !(a->path[0] && stat(a->path, &cur) == 0 && cur.st_dev == st.st_dev && cur.st_ino == st.st_ino);
         if (other && !a->ow_armed) {                                    /* do not overwrite another file by accident */
             a->ow_armed = true;
-            msg(a, "%s exists: Enter again to replace it, Esc to cancel", text);
+            msg(a, tr("%s exists: Enter again to replace it, Esc to cancel"), text);
             return;
         }
         a->prompt = P_NONE;
@@ -1901,7 +1902,7 @@ static void edit_prompt(struct app *a, uint32_t ks, bool plain)
             base_dir(a, base, sizeof(base));
             int n = lm_complete_path(base, a->pbuf, sizeof(a->pbuf), true, list, sizeof(list));
             if (n == 0)
-                msg(a, "Nothing here starts like that");
+                msg(a, tr("Nothing here starts like that"));
             else if (n > 1)
                 msg(a, "%d matches: %s", n, list);
             a->pfresh = 0;
@@ -1959,15 +1960,15 @@ static void card_layout(const struct app *a, struct wlcard *c, int *fx, int *fy,
 
 static const char *card_title(const struct app *a)
 {
-    static const char *const t[] = { "", "Open a file", "Save as", "Find", "Go to line" };
-    return t[a->prompt];
+    static const char *const t[] = { "", N_("Open a file"), N_("Save as"), N_("Find"), N_("Go to line") };
+    return tr(t[a->prompt]);
 }
 
 static void card_button_labels(const struct app *a, const char **labels, uint32_t *cols)
 {
-    static const char *const act[] = { "", "Open", "Save", "Find", "Go" };
-    labels[0] = "Cancel";
-    labels[1] = act[a->prompt];
+    static const char *const act[] = { "", N_("Open"), N_("Save"), N_("Find"), N_("Go") };
+    labels[0] = tr("Cancel");
+    labels[1] = tr(act[a->prompt]);
     cols[0] = lm_theme.btn_slate;
     cols[1] = a->prompt == P_SAVEAS ? lm_theme.btn_amber : a->prompt == P_OPEN ? lm_theme.btn_blue : lm_theme.btn_green;
 }
@@ -1979,10 +1980,10 @@ static void paint_card(struct app *a)
     int fx, fy, fw, ly, rows;
     card_layout(a, &c, &fx, &fy, &fw, &ly, &rows);
     wlcard_frame(w, &c, c.w, c.h, card_title(a), COL_ACCENT, COL_BAR, COL_ACCENT);
-    static const char *const hints[] = { "", "Tab completes", "Tab completes", "Enter = next", "" };
-    int hw = (int)strlen(hints[a->prompt]) * LM_FONT_W;
+    static const char *const hints[] = { "", N_("Tab completes"), N_("Tab completes"), N_("Enter = next"), "" };
+    int hw = hints[a->prompt][0] ? lm_font_text_width(tr(hints[a->prompt])) : 0;
     if (hw)
-        wlwin_text(w, c.x + c.w - WLCARD_PAD - hw, c.y + WLCARD_PAD - 2, hints[a->prompt], 1, COL_DIM, 0);
+        wlwin_text(w, c.x + c.w - WLCARD_PAD - hw, c.y + WLCARD_PAD - 2, tr(hints[a->prompt]), 1, COL_DIM, 0);
     fill_round(w, fx, fy, fw, 28, 14, COL_BG);                            /* the field */
     if (a->pfresh == 1)
         wlwin_fill(w, fx + 12, fy + 6, LM_MIN((int)strlen(a->pbuf) * LM_FONT_W, fw - 24), LM_FONT_H, COL_SEL);
@@ -2227,7 +2228,7 @@ static bool note_key(struct app *a, char letter)
         } else {
             a->delete_armed = true;
             a->delete_ms = lm_mono_ms();
-            msg(a, "Ctrl+D again deletes this note");
+            msg(a, tr("Ctrl+D again deletes this note"));
         }
         return true;
     case 'q':
@@ -2299,8 +2300,8 @@ static void handle_key(struct app *a, uint32_t code, uint32_t ks)
         case 'q':
             if (tabs_modified(a) && !a->quit_armed) {
                 a->quit_armed = true;
-                msg(a, tabs_modified(a) > 1 ? "%d tabs have unsaved changes: save them (Ctrl+S), or press Ctrl+Q again to discard them and quit" :
-                       "Unsaved changes: save first (Ctrl+S), or press Ctrl+Q again to discard them and quit", tabs_modified(a));
+                msg(a, tabs_modified(a) > 1 ? tr("%d tabs have unsaved changes: save them (Ctrl+S), or press Ctrl+Q again to discard them and quit") :
+                       tr("Unsaved changes: save first (Ctrl+S), or press Ctrl+Q again to discard them and quit"), tabs_modified(a));
             } else {
                 a->win.running = false;
             }
@@ -2316,7 +2317,7 @@ static void handle_key(struct app *a, uint32_t code, uint32_t ks)
         case 'g': prompt_open(a, P_GOTO, "", 0); return;
         case 'l':                                                       /* the syntax colours on / off */
             g_syntax = !g_syntax;
-            msg(a, g_syntax ? "Syntax colours on" : "Syntax colours off");
+            msg(a, g_syntax ? tr("Syntax colours on") : tr("Syntax colours off"));
             return;
         case 'a':
             a->ay = 0;
@@ -2328,12 +2329,12 @@ static void handle_key(struct app *a, uint32_t code, uint32_t ks)
         case 'v': cmd_paste(a); set_title(a); return;
         case 'z':
             if (!undo(a, shift))
-                msg(a, "Nothing to %s", shift ? "redo" : "undo");
+                msg(a, "%s", shift ? tr("Nothing to redo") : tr("Nothing to undo"));
             set_title(a);
             return;
         case 'y':
             if (!undo(a, true))
-                msg(a, "Nothing to redo");
+                msg(a, tr("Nothing to redo"));
             set_title(a);
             return;
         default: break;
@@ -2486,26 +2487,26 @@ static void fill_round(struct wlwin *w, int x, int y, int width, int height, int
 static void paint_help(struct wlwin *w)
 {
     static const char *const lines[] = {
-        "Editor keys",
+        N_("Editor keys"),
         "",
-        "Ctrl+N          new document",
-        "Ctrl+O          open a file (Tab completes names)",
-        "Ctrl+S          save (asks for a name when untitled)",
-        "Ctrl+Shift+S    save under another name",
-        "Ctrl+Q          quit (asks when there are unsaved changes)",
+        N_("Ctrl+N          new document"),
+        N_("Ctrl+O          open a file (Tab completes names)"),
+        N_("Ctrl+S          save (asks for a name when untitled)"),
+        N_("Ctrl+Shift+S    save under another name"),
+        N_("Ctrl+Q          quit (asks when there are unsaved changes)"),
         "",
-        "Ctrl+F          find, then Enter or F3 for the next match",
-        "Ctrl+G          go to a line number",
-        "Ctrl+M          a Markdown file: the page / the text (E also goes back to the text)",
-        "Ctrl+Z / Ctrl+Y undo / redo",
-        "Ctrl+A C X V    select all, copy, cut, paste (also Ctrl+Insert, Shift+Delete, Shift+Insert)",
+        N_("Ctrl+F          find, then Enter or F3 for the next match"),
+        N_("Ctrl+G          go to a line number"),
+        N_("Ctrl+M          a Markdown file: the page / the text (E also goes back to the text)"),
+        N_("Ctrl+Z / Ctrl+Y undo / redo"),
+        N_("Ctrl+A C X V    select all, copy, cut, paste (also Ctrl+Insert, Shift+Delete, Shift+Insert)"),
         "",
-        "Shift+arrows    select; Ctrl+Left / Right moves by word",
-        "Home / End      line start / end (Ctrl: document)",
-        "Mouse           click, drag to select, double click = word",
-        "Ctrl+= / Ctrl+-  bigger / smaller text (or Ctrl+wheel); Ctrl+0 resets",
+        N_("Shift+arrows    select; Ctrl+Left / Right moves by word"),
+        N_("Home / End      line start / end (Ctrl: document)"),
+        N_("Mouse           click, drag to select, double click = word"),
+        N_("Ctrl+= / Ctrl+-  bigger / smaller text (or Ctrl+wheel); Ctrl+0 resets"),
         "",
-        "Any key or click closes this list",
+        N_("Any key or click closes this list"),
     };
     int n = (int)(sizeof(lines) / sizeof(lines[0])), cw = 0;
     for (int i = 0; i < n; i++)
@@ -2619,7 +2620,7 @@ static void tab_label(const struct app *a, int i, char *out, size_t n, int maxch
     const char *p = i == a->cur ? a->path : a->tabs[i]->path;
     const char *base = strrchr(p, '/') ? strrchr(p, '/') + 1 : p;
     char full[PATH_MAX + 8];
-    snprintf(full, sizeof(full), "%s%s", tab_modified(a, i) ? "* " : "", p[0] ? base : "untitled");
+    snprintf(full, sizeof(full), "%s%s", tab_modified(a, i) ? "* " : "", p[0] ? base : tr("untitled"));
     size_t chars = 0, bytes = 0;
     for (const char *q = full; *q; q++)
         if (((unsigned char)*q & 0xc0) != 0x80)
@@ -2674,7 +2675,7 @@ static void paint_tabs(struct wlwin *w, const struct app *a)
         int x = LM_CLAMP((int)(a->tdrag.x - a->tdrag.grab), x0, LM_MAX(x0 + bw - tw, x0));
         draw_one_tab(w, a, a->tdrag.idx, x, y, tw, true);
     } else if (drag) {                                                  /* away from the bar: it will be a window of its own */
-        const char *hint = "Let go: open in a new window";
+        const char *hint = tr("Let go: open in a new window");
         int hw = (int)strlen(hint) * LM_FONT_W + 16, hx = LM_CLAMP((int)a->tdrag.x - hw / 2, 2, LM_MAX(w->bw - hw - 2, 2)), hy = LM_CLAMP((int)a->tdrag.y + 14, 2, LM_MAX(w->bh - 26, 2));
         fill_round(w, hx - 1, hy - 1, hw + 2, 24, 12, lm_theme.menu_border);
         fill_round(w, hx, hy, hw, 22, 11, lm_theme.accent);
@@ -2794,12 +2795,12 @@ status:;
     }
     wlwin_fill(w, 0, sy, w->bw, STATUS_H, COL_BAR);
     char left[PATH_MAX + 64], right[64];
-    const char *name = a->path[0] ? a->path : "untitled";
+    const char *name = a->path[0] ? a->path : tr("untitled");
     snprintf(left, sizeof(left), "%s%s", a->modified ? "* " : "", name);
-    snprintf(right, sizeof(right), "%s%sLn %d, Col %d   %d lines", a->lang ? syn_name(a->lang) : "", a->lang ? "   " : "", a->cy + 1, col_of(&a->l[a->cy], a->cx) + 1, a->n);
+    snprintf(right, sizeof(right), tr("%s%sLn %d, Col %d   %d lines"), a->lang ? syn_name(a->lang) : "", a->lang ? "   " : "", a->cy + 1, col_of(&a->l[a->cy], a->cx) + 1, a->n);
     if (a->preview) {
         int range = LM_MAX(md_height(a->md) - pv_view_h(a), 0);
-        snprintf(right, sizeof(right), "Ctrl+M edits   %d%%", range ? a->md_scroll * 100 / range : 100);
+        snprintf(right, sizeof(right), tr("Ctrl+M edits   %d%%"), range ? a->md_scroll * 100 / range : 100);
         if (a->md_hover)
             snprintf(left, sizeof(left), "%s", a->md_hover);
     }
@@ -2807,19 +2808,19 @@ status:;
     wlwin_text(w, 6, sy + 2, showing ? a->msg : left, 1, showing ? COL_WARN : COL_FG, w->bw - 12 - (int)strlen(right) * LM_FONT_W);
     wlwin_text(w, w->bw - 6 - (int)strlen(right) * LM_FONT_W, sy + 2, right, 1, COL_DIM, 0);
     if (a->prompt != P_NONE && !card_on(a)) {
-        static const char *const labels[] = { "", "Open: ", "Save as: ", "Find: ", "Go to line: " };
-        static const char *const hints[] = { "", "Tab completes", "Tab completes", "Enter = next", "" };
+        static const char *const labels[] = { "", N_("Open: "), N_("Save as: "), N_("Find: "), N_("Go to line: ") };
+        static const char *const hints[] = { "", N_("Tab completes"), N_("Tab completes"), N_("Enter = next"), "" };
         int py = sy - STATUS_H;
         wlwin_fill(w, 0, py, w->bw, STATUS_H, COL_BAR);
         wlwin_fill(w, 0, py, w->bw, 1, COL_ACCENT);
-        int hw = (int)strlen(hints[a->prompt]) * LM_FONT_W;
-        int lw = (int)strlen(labels[a->prompt]) * LM_FONT_W;
+        const char *label = labels[a->prompt][0] ? tr(labels[a->prompt]) : "", *hint = hints[a->prompt][0] ? tr(hints[a->prompt]) : "";
+        int hw = lm_font_text_width(hint), lw = lm_font_text_width(label);
         if (a->pfresh == 1)                                              /* a suggested folder: shown selected (the file name's is a real selection) */
             wlwin_fill(w, 6 + lw, py + 1, LM_MIN((int)strlen(a->pbuf) * LM_FONT_W, w->bw - 12 - lw), LM_FONT_H, COL_SEL);
-        wlwin_text(w, 6, py + 2, labels[a->prompt], 1, COL_FG, 0);
+        wlwin_text(w, 6, py + 2, label, 1, COL_FG, 0);
         wltext_paint(w, 6 + lw, py + 2, w->bw - 18 - hw - lw, a->pbuf, true, COL_FG, COL_SEL, COL_FG);
         if (hw)
-            wlwin_text(w, w->bw - 6 - hw, py + 2, hints[a->prompt], 1, COL_DIM, 0);
+            wlwin_text(w, w->bw - 6 - hw, py + 2, hint, 1, COL_DIM, 0);
     }
     if (a->help)
         paint_help(w);
@@ -3009,14 +3010,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                     a->menu_kind = 0;
             } else if (!a->help && a->preview && a->md && a->px >= RAIL_W && a->py >= TOP_H && a->py < TOP_H + pv_view_h(a) && a->px < w->bw - RIGHT_W - lm_metrics.scrollbar_width) {
                 a->menu_kind = 3;
-                if (!wlwin_menu(w, md_sel_active(a->md) ? "Copy\nSelect all" : "~Copy\nSelect all"))
+                if (!wlwin_menu(w, md_sel_active(a->md) ? tr("Copy\nSelect all") : tr("~Copy\nSelect all")))
                     a->menu_kind = 0;
                 w->redraw = true;
             } else if (!a->help && !a->preview && a->px >= RAIL_W && a->py >= TOP_H && a->py < TOP_H + a->rows_visible * a->zt.ch && a->px < w->bw - RIGHT_W - lm_metrics.scrollbar_width) {
                 if (!has_sel(a))
                     place_from_pointer(a, false);
                 a->menu_kind = 2;
-                if (!wlwin_menu(w, has_sel(a) ? "Cut\nCopy\nPaste\nSelect all" : "~Cut\n~Copy\nPaste\nSelect all"))
+                if (!wlwin_menu(w, has_sel(a) ? tr("Cut\nCopy\nPaste\nSelect all") : tr("~Cut\n~Copy\nPaste\nSelect all")))
                     a->menu_kind = 0;
                 w->redraw = true;
             }
@@ -3204,8 +3205,8 @@ static bool close_event(struct wlwin *w)
         return true;
     if (tabs_modified(a) && !a->quit_armed) {
         a->quit_armed = true;
-        msg(a, tabs_modified(a) > 1 ? "%d tabs have unsaved changes: save them (Ctrl+S), or close again to discard them" :
-               "Unsaved changes: save first (Ctrl+S), or close again to discard them", tabs_modified(a));
+        msg(a, tabs_modified(a) > 1 ? tr("%d tabs have unsaved changes: save them (Ctrl+S), or close again to discard them") :
+               tr("Unsaved changes: save first (Ctrl+S), or close again to discard them"), tabs_modified(a));
         return false;
     }
     return true;
@@ -3452,6 +3453,12 @@ static int selftest(void)
 
 /* ---- main ------------------------------------------------------------------------------------------------------------------- */
 
+/* The language or the theme changed: the title is made again. */
+static void look_event(struct wlwin *w)
+{
+    set_title(w->data);
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();                      /* draws through the wlwin_* calls only: sharp on a scaled screen */
@@ -3511,10 +3518,10 @@ int main(int argc, char **argv)
     a.rep_rate = 25;
     a.rep_delay = 400;
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event,
-                                          .keyboard = keyboard_event, .close = close_event, .menu = menu_event };
+                                          .keyboard = keyboard_event, .close = close_event, .menu = menu_event, .look = look_event };
     if (wlwin_connect(&a.win, "mellagui-edit", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, g_note ? "Note" : "Editor", g_note ? "mellagui.note" : "mellagui.edit", (g_note ? 300 : 760) * a.zoom / 100,
+    if (wlwin_open(&a.win, g_note ? N_("Note") : N_("Editor"), g_note ? "mellagui.note" : "mellagui.edit", (g_note ? 300 : 760) * a.zoom / 100,
                    (g_note ? 320 : 520) * a.zoom / 100, g_note ? 160 : 240, g_note ? 120 : 120) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);

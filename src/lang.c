@@ -149,6 +149,8 @@ static void load_line(struct table *t, const char *line, const char *path, int n
         p++;
     if (*p++ != '=' || !quoted(&p, val, sizeof(val)) || (plural && !quoted(&p, vmany, sizeof(vmany))))
         goto bad;
+    if (!*val || (plural && !*vmany))                                      /* not translated yet (tools/i18n.py --new): English */
+        return;
     if (!same_conversions(one, val) || (plural && !same_conversions(many, vmany))) {
         lm_warn("%s:%d: the %% conversions of the translation differ from the English ones: left out", path, no);
         return;
@@ -164,7 +166,7 @@ bad:
     lm_warn("%s:%d: not a translation line", path, no);
 }
 
-/* The folders of the .lang files, the first that has one wins. */
+/* Where the folders of the languages are, the first that has the language wins. */
 static int lang_dirs(char dir[4][PATH_MAX])
 {
     int n = 0;
@@ -194,7 +196,7 @@ static FILE *open_lang(const char *code, char *path, size_t n)
     static char dir[4][PATH_MAX];
     int nd = lang_dirs(dir);
     for (int i = 0; i < nd; i++) {
-        snprintf(path, n, "%.*s/%s.lang", (int)(n > 64 ? n - 64 : 0), dir[i], code);
+        snprintf(path, n, "%.*s/%s/common.lang", (int)(n > 64 ? n - 64 : 0), dir[i], code);
         FILE *f = fopen(path, "re");
         if (f)
             return f;
@@ -206,6 +208,38 @@ static bool code_ok(const char *c)
 {
     size_t l = strlen(c);
     return l > 0 && l < LM_LANG_CODE_MAX && strspn(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-") == l;
+}
+
+static void load_file(struct table *t, FILE *f, const char *path)
+{
+    char line[4096];
+    for (int no = 1; fgets(line, sizeof(line), f); no++)
+        load_line(t, line, path, no);
+    fclose(f);
+}
+
+/* The other files of the language's folder (`main_path` is its common.lang): a file for a program. */
+static void load_parts(struct table *t, const char *main_path)
+{
+    char dir[PATH_MAX + 32];
+    const char *slash = strrchr(main_path, '/');
+    if (!slash || (size_t)(slash - main_path) >= sizeof(dir))
+        return;
+    snprintf(dir, sizeof(dir), "%.*s", (int)(slash - main_path), main_path);
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    for (struct dirent *de; (de = readdir(d));) {
+        const char *dot = strrchr(de->d_name, '.');
+        if (!dot || strcmp(dot, ".lang") || !strcmp(de->d_name, "common.lang"))
+            continue;
+        char path[PATH_MAX + 300];
+        snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        FILE *f = fopen(path, "re");
+        if (f)
+            load_file(t, f, path);
+    }
+    closedir(d);
 }
 
 static void use(const char *code)
@@ -222,7 +256,7 @@ static void use(const char *code)
     char path[PATH_MAX + 32] = "";
     FILE *f = strcmp(code, "xx") ? open_lang(code, path, sizeof(path)) : NULL;
     if (!f && strcmp(code, "xx")) {
-        lm_warn("language %s: no file %s.lang, the texts stay English", code, code);
+        lm_warn("language %s: no file %s/common.lang, the texts stay English", code, code);
         cur = NULL;
         return;
     }
@@ -234,10 +268,8 @@ static void use(const char *code)
     }
     snprintf(t->code, sizeof(t->code), "%s", code);
     if (f) {
-        char line[4096];
-        for (int no = 1; fgets(line, sizeof(line), f); no++)
-            load_line(t, line, path, no);
-        fclose(f);
+        load_file(t, f, path);
+        load_parts(t, path);
     }
     t->next = tables;
     tables = cur = t;
@@ -340,28 +372,30 @@ int lm_lang_list(struct lm_lang_entry *out, int max)
             continue;
         struct dirent *de;
         while ((de = readdir(d)) && n < max) {
-            char *dot = strrchr(de->d_name, '.');
-            if (!dot || strcmp(dot, ".lang") || dot - de->d_name >= LM_LANG_CODE_MAX)
+            if (!code_ok(de->d_name))
+                continue;
+            char path[PATH_MAX + 300], line[256];
+            snprintf(path, sizeof(path), "%.4000s/%.255s/common.lang", dir[i], de->d_name);
+            FILE *f = fopen(path, "re");
+            if (!f)
                 continue;
             struct lm_lang_entry *le = &out[n];
-            snprintf(le->code, sizeof(le->code), "%.*s", (int)(dot - de->d_name), de->d_name);
-            bool seen = !code_ok(le->code);
+            snprintf(le->code, sizeof(le->code), "%.*s", LM_LANG_CODE_MAX - 1, de->d_name);
+            bool seen = false;
             for (int k = 0; k < n; k++)
                 seen = seen || !strcmp(out[k].code, le->code);
-            if (seen)
+            if (seen) {
+                fclose(f);
                 continue;
+            }
             snprintf(le->name, sizeof(le->name), "%s", le->code);
-            char path[PATH_MAX + 300], line[256];
-            snprintf(path, sizeof(path), "%.4000s/%.255s", dir[i], de->d_name);
-            FILE *f = fopen(path, "re");
-            while (f && fgets(line, sizeof(line), f))
+            while (fgets(line, sizeof(line), f))
                 if (!strncmp(line, "@name = ", 8)) {                    /* the language's own name, for the settings */
                     line[strcspn(line, "\r\n")] = 0;
                     snprintf(le->name, sizeof(le->name), "%.47s", line + 8);
                     break;
                 }
-            if (f)
-                fclose(f);
+            fclose(f);
             n++;
         }
         closedir(d);

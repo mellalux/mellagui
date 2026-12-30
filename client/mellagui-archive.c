@@ -47,6 +47,7 @@
 #include "wlrail.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define HEAD_H 22
 #define ROW_H 18
@@ -183,7 +184,7 @@ static void stem_of(const char *path, char *out, size_t cap)
         }
     }
     if (!out[0])
-        snprintf(out, cap, "archive");
+        snprintf(out, cap, "%s", tr("archive"));
 }
 
 /* snprintf for a path: false (and an empty string) when it did not fit, so a too long name is an error and never a different, cut-off path. */
@@ -221,11 +222,11 @@ static void set_title(struct app *a)
         return;
     char t[PATH_MAX_LEN + 32];
     if (a->newmode)
-        snprintf(t, sizeof(t), "New archive - Archiver");
+        snprintf(t, sizeof(t), tr("New archive - Archiver"));
     else if (a->arc)
-        snprintf(t, sizeof(t), "%s - Archiver", base_of(a->arc_path));
+        snprintf(t, sizeof(t), tr("%s - Archiver"), base_of(a->arc_path));
     else
-        snprintf(t, sizeof(t), "Archiver");
+        snprintf(t, sizeof(t), tr("Archiver"));
     if (!strcmp(t, a->title))
         return;
     snprintf(a->title, sizeof(a->title), "%s", t);
@@ -377,7 +378,7 @@ static bool open_archive(struct app *a, const char *path)
     struct aio *n = NULL;
     int r = aio_open(full, &n, err, sizeof(err));
     if (r < 0) {
-        set_status(a, true, "%s", r == -1 ? "That is not an archive this program can read." : err);
+        set_status(a, true, "%s", r == -1 ? tr("That is not an archive this program can read.") : err);
         return false;
     }
     close_archive(a);
@@ -389,9 +390,9 @@ static bool open_archive(struct app *a, const char *path)
     build_rows(a);
     char sz[32];
     human(n->total_size, sz, sizeof(sz));
-    set_status(a, false, "%s: %d entries, %s unpacked%s%s", n->kind, n->n, sz, n->note[0] ? ". " : "", n->note);
+    set_status(a, false, trn("%s: %d entry, %s unpacked%s%s", "%s: %d entries, %s unpacked%s%s", n->n), n->kind, n->n, sz, n->note[0] ? ". " : "", n->note);
     if (!n->extractable)
-        set_status(a, false, "%s: %d entries. %s", n->kind, n->n, n->why_not);
+        set_status(a, false, trn("%s: %d entry. %s", "%s: %d entries. %s", n->n), n->kind, n->n, n->why_not);
     return true;
 }
 
@@ -401,11 +402,11 @@ static void rail_icon_text(struct wlwin *w, int cx, int cy, const char *t, uint3
     wlwin_text(w, cx - lm_font_text_width(t) / 2, cy - LM_FONT_H / 2 - 1, t, 1, ink, 0);
 }
 
-static void ic_all(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, "All", ink); }
-static void ic_ok(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, "Ok", ink); }
-static void ic_zip(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, "Zip", ink); }
-static void ic_tar(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, "Tar", ink); }
-static void ic_tgz(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, "Tgz", ink); }
+static void ic_all(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, tr("All"), ink); }
+static void ic_ok(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, tr("Ok"), ink); }
+static void ic_zip(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, tr("Zip"), ink); }
+static void ic_tar(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, tr("Tar"), ink); }
+static void ic_tgz(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, tr("Tgz"), ink); }
 static void ic_stop(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg) { (void)bg; rail_icon_text(w, cx, cy, "X", ink); }
 
 static void rail_add(struct app *a, struct wlrail *L, int id, const char *tip, void (*icon)(struct wlwin *, int, int, uint32_t, uint32_t), uint32_t base, uint32_t lite,
@@ -428,24 +429,24 @@ static void files_rail_like(struct app *a, struct wlrail *L)
     a->rail_n = 0;
     bool idle = a->job == J_NONE;
     if (a->newmode) {
-        static const char *const ftip[3] = { "Format: ZIP  F", "Format: TAR  F", "Format: TAR.GZ  F" };
-        rail_add(a, L, B_ADD, "Add a file or a folder  A", wlrail_ic_new, lm_theme.btn_green, lm_theme.btn_green_lit, idle, false);
-        rail_add(a, L, B_REMOVE, "Remove it from the list  Del", wlrail_ic_trash, lm_theme.btn_red, lm_theme.btn_red_lit, idle && a->nitems > 0, false);
-        rail_add(a, L, B_FORMAT, ftip[a->fmt], a->fmt == 0 ? ic_zip : a->fmt == 1 ? ic_tar : ic_tgz, lm_theme.btn_slate, lm_theme.btn_slate_lit, idle, false);
-        rail_add(a, L, B_CREATE, "Make the archive  Enter", wlrail_ic_save, lm_theme.btn_blue, lm_theme.btn_blue_lit, idle && a->nitems > 0, false);
-        rail_add(a, L, B_CLOSE, "Back  Esc", wlrail_ic_up, lm_theme.btn_slate, lm_theme.btn_slate_lit, idle, false);
+        static const char *const ftip[3] = { N_("Format: ZIP  F"), N_("Format: TAR  F"), N_("Format: TAR.GZ  F") };
+        rail_add(a, L, B_ADD, tr("Add a file or a folder  A"), wlrail_ic_new, lm_theme.btn_green, lm_theme.btn_green_lit, idle, false);
+        rail_add(a, L, B_REMOVE, tr("Remove it from the list  Del"), wlrail_ic_trash, lm_theme.btn_red, lm_theme.btn_red_lit, idle && a->nitems > 0, false);
+        rail_add(a, L, B_FORMAT, tr(ftip[a->fmt]), a->fmt == 0 ? ic_zip : a->fmt == 1 ? ic_tar : ic_tgz, lm_theme.btn_slate, lm_theme.btn_slate_lit, idle, false);
+        rail_add(a, L, B_CREATE, tr("Make the archive  Enter"), wlrail_ic_save, lm_theme.btn_blue, lm_theme.btn_blue_lit, idle && a->nitems > 0, false);
+        rail_add(a, L, B_CLOSE, tr("Back  Esc"), wlrail_ic_up, lm_theme.btn_slate, lm_theme.btn_slate_lit, idle, false);
     } else {
         bool have = a->arc != NULL, can = have && a->arc->extractable;
-        rail_add(a, L, B_UP, "Up one folder  Backspace", wlrail_ic_up, lm_theme.btn_slate, lm_theme.btn_slate_lit, idle && have && a->cwd[0], false);
-        rail_add(a, L, B_OPEN, "Open an archive  Ctrl+O", wlrail_ic_open, lm_theme.btn_blue, lm_theme.btn_blue_lit, idle, false);
-        rail_add(a, L, B_NEW, "A new archive  Ctrl+N", wlrail_ic_new, lm_theme.btn_teal, lm_theme.btn_teal_lit, idle, false);
+        rail_add(a, L, B_UP, tr("Up one folder  Backspace"), wlrail_ic_up, lm_theme.btn_slate, lm_theme.btn_slate_lit, idle && have && a->cwd[0], false);
+        rail_add(a, L, B_OPEN, tr("Open an archive  Ctrl+O"), wlrail_ic_open, lm_theme.btn_blue, lm_theme.btn_blue_lit, idle, false);
+        rail_add(a, L, B_NEW, tr("A new archive  Ctrl+N"), wlrail_ic_new, lm_theme.btn_teal, lm_theme.btn_teal_lit, idle, false);
         L->it[L->n - 1].gap = true;
-        rail_add(a, L, B_EXTRACT, "Extract the selection  E", wlrail_ic_down, lm_theme.btn_green, lm_theme.btn_green_lit, idle && can, false);
-        rail_add(a, L, B_EXTRACT_ALL, "Extract everything", ic_all, lm_theme.btn_green, lm_theme.btn_green_lit, idle && can, false);
-        rail_add(a, L, B_TEST, "Test the checksums  T", ic_ok, lm_theme.btn_amber, lm_theme.btn_amber_lit, idle && can, false);
+        rail_add(a, L, B_EXTRACT, tr("Extract the selection  E"), wlrail_ic_down, lm_theme.btn_green, lm_theme.btn_green_lit, idle && can, false);
+        rail_add(a, L, B_EXTRACT_ALL, tr("Extract everything"), ic_all, lm_theme.btn_green, lm_theme.btn_green_lit, idle && can, false);
+        rail_add(a, L, B_TEST, tr("Test the checksums  T"), ic_ok, lm_theme.btn_amber, lm_theme.btn_amber_lit, idle && can, false);
     }
     if (a->job != J_NONE)
-        rail_add(a, L, B_CANCEL_JOB, "Stop  Esc", ic_stop, lm_theme.btn_red, lm_theme.btn_red_lit, true, true);
+        rail_add(a, L, B_CANCEL_JOB, tr("Stop  Esc"), ic_stop, lm_theme.btn_red, lm_theme.btn_red_lit, true, true);
     a->rail_n = L->n;
 }
 
@@ -466,10 +467,10 @@ static bool inside(double px, double py, int x, int y, int w, int h)
 static const char *prompt_title(const struct app *a)
 {
     switch (a->prompt) {
-    case P_OPEN: return "Open an archive";
-    case P_EXTRACT: return "Extract to the folder";
-    case P_ADD: return "Add a file or a folder";
-    case P_CREATE: return "Make the archive as";
+    case P_OPEN: return tr("Open an archive");
+    case P_EXTRACT: return tr("Extract to the folder");
+    case P_ADD: return tr("Add a file or a folder");
+    case P_CREATE: return tr("Make the archive as");
     default: return "";
     }
 }
@@ -477,10 +478,10 @@ static const char *prompt_title(const struct app *a)
 static const char *prompt_go(const struct app *a)
 {
     switch (a->prompt) {
-    case P_OPEN: return "Open";
-    case P_EXTRACT: return "Extract";
-    case P_ADD: return "Add";
-    default: return "Create";
+    case P_OPEN: return tr("Open");
+    case P_EXTRACT: return tr("Extract");
+    case P_ADD: return tr("Add");
+    default: return tr("Create");
     }
 }
 
@@ -548,7 +549,7 @@ static void start_job(struct app *a, int kind)
     a->job_overwrite = a->overwrite;
     if (pthread_create(&a->thread, NULL, job_main, a) != 0) {
         a->job = J_NONE;
-        set_status(a, true, "Cannot start the work: %s", strerror(errno));
+        set_status(a, true, tr("Cannot start the work: %s"), strerror(errno));
         return;
     }
     a->win.redraw = true;
@@ -563,32 +564,32 @@ static void job_finish(struct app *a)
     char big[32];
     human((int64_t)r->bytes, big, sizeof(big));
     if (a->job_rc == -2) {
-        set_status(a, true, "Stopped. %d files done before that.", r->extracted);
+        set_status(a, true, tr("Stopped. %d files done before that."), r->extracted);
     } else if (a->job_rc < 0) {
-        set_status(a, true, "%s", a->job_err[0] ? a->job_err : "It did not work.");
+        set_status(a, true, "%s", a->job_err[0] ? a->job_err : tr("It did not work."));
     } else if (kind == J_CREATE) {
         char b2[PATH_MAX_LEN];
         snprintf(b2, sizeof(b2), "%s", a->job_out);
         if (r->failed)
-            set_status(a, false, "Made %s: %d files, %d folders, %d links. %d problems: %s", base_of(b2), r->extracted, r->dirs, r->links, r->failed, r->err[0]);
+            set_status(a, false, tr("Made %s: %d files, %d folders, %d links. %d problems: %s"), base_of(b2), r->extracted, r->dirs, r->links, r->failed, r->err[0]);
         else
-            set_status(a, false, "Made %s: %d files, %d folders, %d links.", base_of(b2), r->extracted, r->dirs, r->links);
+            set_status(a, false, tr("Made %s: %d files, %d folders, %d links."), base_of(b2), r->extracted, r->dirs, r->links);
         open_archive(a, b2);                                                 /* show what was made */
         if (r->failed == 0)
-            set_status(a, false, "Made %s: %d files, %d folders, %d links.", base_of(b2), r->extracted, r->dirs, r->links);
+            set_status(a, false, tr("Made %s: %d files, %d folders, %d links."), base_of(b2), r->extracted, r->dirs, r->links);
     } else if (kind == J_TEST) {
         if (r->failed)
-            set_status(a, true, "%d of the files are damaged. %s", r->failed, r->err[0]);
+            set_status(a, true, tr("%d of the files are damaged. %s"), r->failed, r->err[0]);
         else
-            set_status(a, false, "All %d files are fine (%s checked).", r->extracted, big);
+            set_status(a, false, tr("All %d files are fine (%s checked)."), r->extracted, big);
     } else {
         snprintf(a->last_dest, sizeof(a->last_dest), "%s", a->job_dest);
         if (r->failed)
-            set_status(a, true, "Extracted %d files (%s), %d problems: %s", r->extracted, big, r->failed, r->err[0]);
+            set_status(a, true, tr("Extracted %d files (%s), %d problems: %s"), r->extracted, big, r->failed, r->err[0]);
         else if (r->skipped)
-            set_status(a, false, "Extracted %d files (%s) to %s. %d existing ones were kept (turn on Replace to overwrite).", r->extracted, big, a->job_dest, r->skipped);
+            set_status(a, false, tr("Extracted %d files (%s) to %s. %d existing ones were kept (turn on Replace to overwrite)."), r->extracted, big, a->job_dest, r->skipped);
         else
-            set_status(a, false, "Extracted %d files, %d folders (%s) to %s.", r->extracted, r->dirs, big, a->job_dest);
+            set_status(a, false, tr("Extracted %d files, %d folders (%s) to %s."), r->extracted, r->dirs, big, a->job_dest);
     }
     free(a->job_sel);
     a->job_sel = NULL;
@@ -646,7 +647,7 @@ static void begin_extract(struct app *a, const char *dest_in)
     char dest[PATH_MAX_LEN];
     expand_home(dest_in, dest, sizeof(dest));
     if (!dest[0]) {
-        set_status(a, true, "Say where to extract to.");
+        set_status(a, true, tr("Say where to extract to."));
         return;
     }
     int n = 0;
@@ -695,7 +696,7 @@ static void add_item(struct app *a, const char *path)
     free(rp);
     a->item_cur = a->nitems - 1;
     a->newmode = true;
-    set_status(a, false, "%d item%s to put in the archive.", a->nitems, a->nitems == 1 ? "" : "s");
+    set_status(a, false, trn("%d item to put in the archive.", "%d items to put in the archive.", a->nitems), a->nitems);
 }
 
 static void enter_new_mode(struct app *a)
@@ -710,7 +711,7 @@ static void open_entry(struct app *a, const struct row *r)
     if (!a->arc->extractable || r->idx < 0 || r->dir)
         return;
     if (r->size > (64 << 20)) {
-        set_status(a, true, "That file is big (%lld MB): extract it instead.", (long long)(r->size >> 20));
+        set_status(a, true, tr("That file is big (%lld MB): extract it instead."), (long long)(r->size >> 20));
         return;
     }
     const char *cache = getenv("XDG_CACHE_HOME");
@@ -720,12 +721,12 @@ static void open_entry(struct app *a, const struct row *r)
         snprintf(root, sizeof(root), "%s/.cache/mellagui", getenv("HOME"));
     mkdir(root, 0700);
     if (!fmt_path(dir, sizeof(dir), "%s/archive", root)) {
-        set_status(a, true, "The cache folder's name is too long.");
+        set_status(a, true, tr("The cache folder's name is too long."));
         return;
     }
     mkdir(dir, 0700);
     if (!fmt_path(dir, sizeof(dir), "%s/archive/%d", root, (int)getpid())) {
-        set_status(a, true, "The cache folder's name is too long.");
+        set_status(a, true, tr("The cache folder's name is too long."));
         return;
     }
     struct aio_opts o = { .overwrite = true };
@@ -739,14 +740,14 @@ static void open_entry(struct app *a, const struct row *r)
     }
     char rel[PATH_MAX_LEN];
     if (!fmt_path(rel, sizeof(rel), "%s/%s", dir, norm_path(a->arc->e[r->idx].path))) {
-        set_status(a, true, "That name is too long to open.");
+        set_status(a, true, tr("That name is too long to open."));
         return;
     }
     const char *opener = getenv("MELLAGUI_XDG_OPEN");
     if (!opener || !opener[0])
         opener = "xdg-open";
     if (!strcmp(opener, "none")) {
-        set_status(a, false, "Extracted to %s", rel);
+        set_status(a, false, tr("Extracted to %s"), rel);
         return;
     }
     pid_t p = fork();
@@ -764,7 +765,7 @@ static void open_entry(struct app *a, const struct row *r)
         _exit(0);
     } else if (p > 0)
         waitpid(p, NULL, 0);
-    set_status(a, false, "Opening %s ...", base_of(rel));
+    set_status(a, false, tr("Opening %s ..."), base_of(rel));
 }
 
 static void open_in_files(const char *dir)
@@ -826,29 +827,29 @@ static void paint_rows(struct app *a)
     wlwin_fill(w, 0, 0, w->bw, HEAD_H, lm_theme.button_hover);
     char head[2 * PATH_MAX_LEN + 128];
     if (a->newmode)
-        snprintf(head, sizeof(head), "New archive: %d item%s", a->nitems, a->nitems == 1 ? "" : "s");
+        snprintf(head, sizeof(head), trn("New archive: %d item", "New archive: %d items", a->nitems), a->nitems);
     else if (a->arc)
         snprintf(head, sizeof(head), "%s  %s  /%s", base_of(a->arc_path), a->arc->kind, a->cwd);
     else
-        snprintf(head, sizeof(head), "No archive open");
+        snprintf(head, sizeof(head), tr("No archive open"));
     int name_x = (wide ? xs : mid ? right - 110 : right) - 70;
     wlwin_text(w, 8, 3, head, 1, lm_theme.text_bright, LM_MAX(name_x - 16, 40));
     if (!a->newmode && mid) {
         uint32_t on = lm_theme.text_bright;
-        paint_sort_label(w, name_x, 3, "Name", a->sort == SORT_NAME, a->sort_desc, a->sort == SORT_NAME ? on : lm_theme.text_dim);
-        paint_sort_label(w, wide ? xs : right - 110, 3, "Size", a->sort == SORT_SIZE, a->sort_desc, a->sort == SORT_SIZE ? on : lm_theme.text_dim);
+        paint_sort_label(w, name_x, 3, tr("Name"), a->sort == SORT_NAME, a->sort_desc, a->sort == SORT_NAME ? on : lm_theme.text_dim);
+        paint_sort_label(w, wide ? xs : right - 110, 3, tr("Size"), a->sort == SORT_SIZE, a->sort_desc, a->sort == SORT_SIZE ? on : lm_theme.text_dim);
         if (wide) {
-            wlwin_text(w, xp, 3, "Packed", 1, lm_theme.text_dim, 0);
-            paint_sort_label(w, xm, 3, "Modified", a->sort == SORT_TIME, a->sort_desc, a->sort == SORT_TIME ? on : lm_theme.text_dim);
+            wlwin_text(w, xp, 3, tr("Packed"), 1, lm_theme.text_dim, 0);
+            paint_sort_label(w, xm, 3, tr("Modified"), a->sort == SORT_TIME, a->sort_desc, a->sort == SORT_TIME ? on : lm_theme.text_dim);
         }
     } else if (a->newmode && mid) {
-        wlwin_text(w, right - 110, 3, "Size", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, right - 110, 3, tr("Size"), 1, lm_theme.text_dim, 0);
     }
     wlwin_fill(w, 0, y0 - 1, w->bw, 1, lm_theme.bar);
     wlwin_fill(w, 0, y0, right, vis * ROW_H, lm_theme.background);
     if (n == 0) {
-        const char *msg = a->newmode ? "Nothing added yet: press the + button (or give files on the command line)."
-                                     : a->arc ? "This folder is empty." : "Open an archive (Ctrl+O) or start a new one (Ctrl+N).";
+        const char *msg = a->newmode ? tr("Nothing added yet: press the + button (or give files on the command line).")
+                                     : a->arc ? tr("This folder is empty.") : tr("Open an archive (Ctrl+O) or start a new one (Ctrl+N).");
         wlwin_text(w, 10, y0 + 6, msg, 1, lm_theme.text_dim, right - 20);
     }
     int size_x = wide ? xs : right - 110;
@@ -895,7 +896,7 @@ static void paint_footer(struct app *a)
     if (a->job != J_NONE) {
         char cur[260];
         aio_progress_current(&a->prog, cur, sizeof(cur));
-        const char *what = a->job == J_CREATE ? "Packing" : a->job == J_TEST ? "Checking" : "Extracting";
+        const char *what = a->job == J_CREATE ? tr("Packing") : a->job == J_TEST ? tr("Checking") : tr("Extracting");
         char line[400];
         snprintf(line, sizeof(line), "%s %s", what, cur);
         wlwin_text(w, 6, y + 3, line, 1, lm_theme.caution, w->bw - 12);
@@ -912,9 +913,9 @@ static void paint_footer(struct app *a)
     wlwin_fill(w, 6, cy + 1, 14, 14, lm_theme.field);
     if (a->overwrite)
         wlwin_fill(w, 9, cy + 4, 8, 8, lm_theme.accent);
-    wlwin_text(w, 28, cy, "Replace files that exist already  R", 1, lm_theme.text_dim, 0);
+    wlwin_text(w, 28, cy, tr("Replace files that exist already  R"), 1, lm_theme.text_dim, 0);
     if (a->last_dest[0] && !a->newmode) {
-        const char *l = "Show the folder";
+        const char *l = tr("Show the folder");
         int bw = lm_font_text_width(l) + 20, bx = w->bw - 6 - bw;
         wlwin_drop(w, bx, cy - 2, bw, 20, lm_button_radius(10), a->hover_btn == B_SHOW ? lm_theme.btn_teal_lit : lm_theme.btn_teal);
         wlwin_text(w, bx + 10, cy, l, 1, lm_theme.on_colour, 0);
@@ -928,7 +929,7 @@ static void paint_card(struct app *a)
     card_layout(a, &c, &fx, &fy, &fw, &ly, &rows);
     wlcard_frame(w, &c, c.w, c.h, prompt_title(a), lm_theme.accent, lm_theme.bar, lm_theme.accent);
     if (a->prompt == P_OPEN) {
-        const char *h = "Tab completes";
+        const char *h = tr("Tab completes");
         wlwin_text(w, c.x + c.w - WLCARD_PAD - lm_font_text_width(h), c.y + WLCARD_PAD - 2, h, 1, lm_theme.text_dim, 0);
     }
     wlwin_round_fill(w, fx, fy, fw, 28, 14, lm_theme.background);           /* the field */
@@ -938,15 +939,15 @@ static void paint_card(struct app *a)
         card_base(a, base, sizeof(base));
         wlpicker_paint(w, &a->pk, base, a->field, fx, ly, fw, rows, a->px, a->py, true);
     } else {
-        const char *hint = a->prompt == P_EXTRACT ? "A folder that does not exist is made. Files that exist are kept unless Replace is on."
-                           : a->prompt == P_ADD    ? "The path of a file or a folder (~ means your home folder)."
-                                                   : "The name ends in .zip, .tar or .tar.gz (.tgz); it is not written over a file.";
+        const char *hint = a->prompt == P_EXTRACT ? tr("A folder that does not exist is made. Files that exist are kept unless Replace is on.")
+                           : a->prompt == P_ADD    ? tr("The path of a file or a folder (~ means your home folder).")
+                                                   : tr("The name ends in .zip, .tar or .tar.gz (.tgz); it is not written over a file.");
         wlwin_text_small(w, fx, ly - 2, hint, 0.85, lm_theme.text_dim, fw);
     }
     int my = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 24;
     if (a->cmsg[0])
         wlwin_text(w, fx, my, a->cmsg, 1, lm_theme.caution, fw);
-    const char *labels[2] = { "Cancel", prompt_go(a) };
+    const char *labels[2] = { tr("Cancel"), prompt_go(a) };
     uint32_t cols[2] = { lm_theme.btn_slate, a->prompt == P_CREATE ? lm_theme.btn_blue : a->prompt == P_OPEN ? lm_theme.btn_blue : lm_theme.btn_green };
     wlcard_buttons(w, &c, labels, 2, cols, a->hover_card, -1, lm_theme.on_colour);
 }
@@ -1101,7 +1102,7 @@ static void do_button(struct app *a, int id)
     case B_EXTRACT:
     case B_EXTRACT_ALL:
         if (!a->arc || !a->arc->extractable) {
-            set_status(a, true, "%s", a->arc ? a->arc->why_not : "Open an archive first.");
+            set_status(a, true, "%s", a->arc ? a->arc->why_not : tr("Open an archive first."));
             break;
         }
         a->sel_by_cursor = id == B_EXTRACT;
@@ -1245,9 +1246,9 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             card_base(a, base, sizeof(base));
             int n = lm_complete_path(base, a->field, sizeof(a->field), true, lst, sizeof(lst));
             if (n == 0)
-                snprintf(a->cmsg, sizeof(a->cmsg), "Nothing here starts like that");
+                snprintf(a->cmsg, sizeof(a->cmsg), tr("Nothing here starts like that"));
             else if (n > 1)
-                snprintf(a->cmsg, sizeof(a->cmsg), "%d matches: %s", n, lst);
+                snprintf(a->cmsg, sizeof(a->cmsg), tr("%d matches: %s"), n, lst);
             else
                 a->cmsg[0] = 0;
             wltext_end(a->field);
@@ -1331,7 +1332,7 @@ static int row_at(struct app *a, double py)
 
 static bool show_btn_at(const struct app *a, double px, double py)
 {
-    int bw = lm_font_text_width("Show the folder") + 20;
+    int bw = lm_font_text_width(tr("Show the folder")) + 20;
     return a->last_dest[0] && !a->newmode && inside(px, py, a->win.bw - 6 - bw, a->win.bh - FOOT_H + 22, bw, 20);
 }
 
@@ -1634,6 +1635,12 @@ static int selftest(void)
     return bad != 0;
 }
 
+/* The language or the theme changed: the title is made again. */
+static void look_event(struct wlwin *w)
+{
+    set_title(w->data);
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();
@@ -1680,13 +1687,13 @@ int main(int argc, char **argv)
     wlpicker_init(&a->pk, NULL);
     a->dump = getenv("MELLAGUI_ARCHIVE_DUMP");
     aio_progress_init(&a->prog);
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .look = look_event };
     if (wlwin_connect(&a->win, "mellagui-archive", &ops, a) < 0)
         return 1;
     wlrail_init(&a->ran);
     wlwin_set_inset(&a->win, WLRAIL_W);
-    snprintf(a->title, sizeof(a->title), "Archiver");
-    if (wlwin_open(&a->win, "Archiver", "mellagui.archive", 760, 480, 440, 300) < 0)
+    snprintf(a->title, sizeof(a->title), "%s", tr("Archiver"));
+    if (wlwin_open(&a->win, N_("Archiver"), "mellagui.archive", 760, 480, 440, 300) < 0)
         return 1;
     wlclip_attach(&a->clip, &a->win);
     if (argc > 2 && !strcmp(argv[1], "--new")) {

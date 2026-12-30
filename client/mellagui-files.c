@@ -113,6 +113,7 @@
 #include "wltext.h"
 #include "wltabs.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_ENTRIES 100000
 #define ROW_H 18
@@ -546,7 +547,7 @@ static int list_dir(struct pane *p, const char *dir, bool hidden, char *err, siz
         return net_list(p, dir, hidden, err, errsz);
     DIR *d = opendir(dir);
     if (!d) {
-        snprintf(err, errsz, "cannot open %s: %s", dir, strerror(errno));
+        snprintf(err, errsz, tr("cannot open %s: %s"), dir, strerror(errno));
         return -1;
     }
     struct pane tmp = { 0 };
@@ -819,7 +820,7 @@ static bool launch(const char *prog, const char *arg, const char *cwd, char *err
     close(pf[0]);
     if (k == (ssize_t)sizeof(e)) {
         waitpid(pid, NULL, 0);
-        snprintf(err, errsz, "cannot start %s: %s", prog, strerror(e));
+        snprintf(err, errsz, tr("cannot start %s: %s"), prog, strerror(e));
         return false;
     }
     return true;
@@ -854,12 +855,12 @@ static int copy_file(const char *src, const char *dst, const struct stat *st, ch
 {
     int in = open(src, O_RDONLY | O_CLOEXEC);
     if (in < 0) {
-        snprintf(err, errsz, "cannot read %s: %s", src, strerror(errno));
+        snprintf(err, errsz, tr("cannot read %s: %s"), src, strerror(errno));
         return -1;
     }
     int out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, st->st_mode & 0777);
     if (out < 0) {
-        snprintf(err, errsz, "cannot create %s: %s", dst, strerror(errno));
+        snprintf(err, errsz, tr("cannot create %s: %s"), dst, strerror(errno));
         close(in);
         return -1;
     }
@@ -867,7 +868,7 @@ static int copy_file(const char *src, const char *dst, const struct stat *st, ch
     int rc = 0;
     for (;;) {
         if (job_cancelled()) {
-            snprintf(err, errsz, "cancelled");
+            snprintf(err, errsz, "%s", tr("cancelled"));
             rc = -1;
             break;
         }
@@ -876,7 +877,7 @@ static int copy_file(const char *src, const char *dst, const struct stat *st, ch
             continue;
         if (n <= 0) {
             if (n < 0) {
-                snprintf(err, errsz, "cannot read %s: %s", src, strerror(errno));
+                snprintf(err, errsz, tr("cannot read %s: %s"), src, strerror(errno));
                 rc = -1;
             }
             break;
@@ -886,7 +887,7 @@ static int copy_file(const char *src, const char *dst, const struct stat *st, ch
             if (k < 0 && errno == EINTR)
                 continue;
             if (k < 0) {
-                snprintf(err, errsz, "cannot write %s: %s", dst, strerror(errno));
+                snprintf(err, errsz, tr("cannot write %s: %s"), dst, strerror(errno));
                 rc = -1;
                 break;
             }
@@ -900,7 +901,7 @@ static int copy_file(const char *src, const char *dst, const struct stat *st, ch
     if (rc == 0)
         futimens(out, ts);
     if (close(out) < 0 && rc == 0) {
-        snprintf(err, errsz, "cannot write %s: %s", dst, strerror(errno));
+        snprintf(err, errsz, tr("cannot write %s: %s"), dst, strerror(errno));
         rc = -1;
     }
     close(in);
@@ -930,13 +931,13 @@ static int replace_node(const char *src, const char *dst, bool move, char *err, 
         if (rename(src, dst) == 0)
             return 0;
         if (errno != EXDEV) {
-            snprintf(err, errsz, "cannot move %s: %s", src, strerror(errno));
+            snprintf(err, errsz, tr("cannot move %s: %s"), src, strerror(errno));
             return -1;
         }
     }
     char tmp[PATH_MAX + 24];
     if (snprintf(tmp, sizeof(tmp), "%s.mellagui-new", dst) >= (int)sizeof(tmp) - 1) {
-        snprintf(err, errsz, "the name %s is too long", dst);
+        snprintf(err, errsz, tr("the name %s is too long"), dst);
         return -1;
     }
     unlink(tmp);
@@ -945,7 +946,7 @@ static int replace_node(const char *src, const char *dst, bool move, char *err, 
         return -1;
     }
     if (rename(tmp, dst) < 0) {
-        snprintf(err, errsz, "cannot replace %s: %s", dst, strerror(errno));
+        snprintf(err, errsz, tr("cannot replace %s: %s"), dst, strerror(errno));
         unlink(tmp);
         return -1;
     }
@@ -961,18 +962,18 @@ static int copy_node(const char *src, const char *dst, int depth, char *err, siz
         return -1;
     }
     if (depth > MAX_DEPTH) {
-        snprintf(err, errsz, "%s is nested too deeply", src);
+        snprintf(err, errsz, tr("%s is nested too deeply"), src);
         return -1;
     }
     if (job_cancelled()) {
-        snprintf(err, errsz, "cancelled");
+        snprintf(err, errsz, "%s", tr("cancelled"));
         return -1;
     }
     if (S_ISLNK(st.st_mode)) {
         char target[PATH_MAX];
         ssize_t n = readlink(src, target, sizeof(target) - 1);
         if (n < 0 || (target[n] = 0, symlink(target, dst) < 0)) {
-            snprintf(err, errsz, "cannot copy the link %s: %s", src, strerror(errno));
+            snprintf(err, errsz, tr("cannot copy the link %s: %s"), src, strerror(errno));
             return -1;
         }
         return 0;
@@ -980,16 +981,16 @@ static int copy_node(const char *src, const char *dst, int depth, char *err, siz
     if (S_ISREG(st.st_mode))
         return copy_file(src, dst, &st, err, errsz);
     if (!S_ISDIR(st.st_mode)) {
-        snprintf(err, errsz, "%s is not a plain file or folder: not copied", src);
+        snprintf(err, errsz, tr("%s is not a plain file or folder: not copied"), src);
         return -1;
     }
     if (mkdir(dst, (st.st_mode & 0777) | 0700) < 0) {
-        snprintf(err, errsz, "cannot create %s: %s", dst, strerror(errno));
+        snprintf(err, errsz, tr("cannot create %s: %s"), dst, strerror(errno));
         return -1;
     }
     DIR *d = opendir(src);
     if (!d) {
-        snprintf(err, errsz, "cannot open %s: %s", src, strerror(errno));
+        snprintf(err, errsz, tr("cannot open %s: %s"), src, strerror(errno));
         return -1;
     }
     int rc = 0;
@@ -1000,7 +1001,7 @@ static int copy_node(const char *src, const char *dst, int depth, char *err, siz
         char s2[PATH_MAX], d2[PATH_MAX];
         if (snprintf(s2, sizeof(s2), "%s/%s", src, de->d_name) >= (int)sizeof(s2) ||
             snprintf(d2, sizeof(d2), "%s/%s", dst, de->d_name) >= (int)sizeof(d2)) {
-            snprintf(err, errsz, "a path in %s is too long", src);
+            snprintf(err, errsz, tr("a path in %s is too long"), src);
             rc = -1;
             break;
         }
@@ -1020,7 +1021,7 @@ static int remove_tree(const char *path, int depth, char *err, size_t errsz)
 {
     struct stat st;
     if (strcmp(path, "/") == 0 || !path[0]) {
-        snprintf(err, errsz, "will not delete the root folder");
+        snprintf(err, errsz, tr("will not delete the root folder"));
         return -1;
     }
     if (lstat(path, &st) < 0) {
@@ -1028,12 +1029,12 @@ static int remove_tree(const char *path, int depth, char *err, size_t errsz)
         return -1;
     }
     if (job_cancelled()) {
-        snprintf(err, errsz, "cancelled");
+        snprintf(err, errsz, "%s", tr("cancelled"));
         return -1;
     }
     if (!S_ISDIR(st.st_mode)) {
         if (unlink(path) < 0) {
-            snprintf(err, errsz, "cannot delete %s: %s", path, strerror(errno));
+            snprintf(err, errsz, tr("cannot delete %s: %s"), path, strerror(errno));
             return -1;
         }
         if (tl_job && tl_job->kind == J_DELETE)
@@ -1041,12 +1042,12 @@ static int remove_tree(const char *path, int depth, char *err, size_t errsz)
         return 0;
     }
     if (depth > MAX_DEPTH) {
-        snprintf(err, errsz, "%s is nested too deeply", path);
+        snprintf(err, errsz, tr("%s is nested too deeply"), path);
         return -1;
     }
     DIR *d = opendir(path);
     if (!d) {
-        snprintf(err, errsz, "cannot open %s: %s", path, strerror(errno));
+        snprintf(err, errsz, tr("cannot open %s: %s"), path, strerror(errno));
         return -1;
     }
     int rc = 0;
@@ -1056,7 +1057,7 @@ static int remove_tree(const char *path, int depth, char *err, size_t errsz)
             continue;
         char p2[PATH_MAX];
         if (snprintf(p2, sizeof(p2), "%s/%s", path, de->d_name) >= (int)sizeof(p2)) {
-            snprintf(err, errsz, "a path in %s is too long", path);
+            snprintf(err, errsz, tr("a path in %s is too long"), path);
             rc = -1;
             break;
         }
@@ -1064,7 +1065,7 @@ static int remove_tree(const char *path, int depth, char *err, size_t errsz)
     }
     closedir(d);
     if (rc == 0 && rmdir(path) < 0) {
-        snprintf(err, errsz, "cannot delete %s: %s", path, strerror(errno));
+        snprintf(err, errsz, tr("cannot delete %s: %s"), path, strerror(errno));
         rc = -1;
     } else if (rc == 0 && tl_job && tl_job->kind == J_DELETE) {
         job_add(1);
@@ -1078,7 +1079,7 @@ static int move_node(const char *src, const char *dst, char *err, size_t errsz)
     if (rename(src, dst) == 0)
         return 0;
     if (errno != EXDEV) {
-        snprintf(err, errsz, "cannot move %s: %s", src, strerror(errno));
+        snprintf(err, errsz, tr("cannot move %s: %s"), src, strerror(errno));
         return -1;
     }
     if (copy_node(src, dst, 0, err, errsz) < 0) {
@@ -1153,7 +1154,7 @@ static int trash_item(const char *trash, const char *src, char *out, size_t outs
     snprintf(files, sizeof(files), "%s/files", trash);
     snprintf(info, sizeof(info), "%s/info", trash);
     if (mkdir_p(files, 0700) < 0 || mkdir_p(info, 0700) < 0) {
-        snprintf(err, errsz, "cannot make the trash folder %s: %s", trash, strerror(errno));
+        snprintf(err, errsz, tr("cannot make the trash folder %s: %s"), trash, strerror(errno));
         return -1;
     }
     const char *base = strrchr(src, '/');
@@ -1171,12 +1172,12 @@ static int trash_item(const char *trash, const char *src, char *out, size_t outs
             continue;
         fd = open(ipath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd < 0 && errno != EEXIST) {
-            snprintf(err, errsz, "cannot write the trash info: %s", strerror(errno));
+            snprintf(err, errsz, tr("cannot write the trash info: %s"), strerror(errno));
             return -1;
         }
     }
     if (fd < 0) {
-        snprintf(err, errsz, "no free name in the trash for %s", base);
+        snprintf(err, errsz, tr("no free name in the trash for %s"), base);
         return -1;
     }
     char enc[PATH_MAX * 3], date[32], body[PATH_MAX * 3 + 96];
@@ -1189,7 +1190,7 @@ static int trash_item(const char *trash, const char *src, char *out, size_t outs
     bool ok = write(fd, body, (size_t)bl) == bl;
     ok = close(fd) == 0 && ok;
     if (!ok) {
-        snprintf(err, errsz, "cannot write the trash info");
+        snprintf(err, errsz, tr("cannot write the trash info"));
         unlink(ipath);
         return -1;
     }
@@ -1262,12 +1263,12 @@ static int restore_item(const char *src, const char *dst, char *err, size_t errs
     if (slash && slash != parent) {
         *slash = 0;
         if (mkdir_p(parent, 0755) < 0) {
-            snprintf(err, errsz, "cannot make the folder %s: %s", parent, strerror(errno));
+            snprintf(err, errsz, tr("cannot make the folder %s: %s"), parent, strerror(errno));
             return -1;
         }
     }
     if (exists_any(dst)) {
-        snprintf(err, errsz, "%s already exists: not replaced", dst);
+        snprintf(err, errsz, tr("%s already exists: not replaced"), dst);
         return -1;
     }
     if (move_node(src, dst, err, errsz) < 0)
@@ -1289,7 +1290,7 @@ static int restore_item(const char *src, const char *dst, char *err, size_t errs
 /* A network place is the path "smb://" (the servers), "smb://SERVER" (its shares), "smb://SERVER/SHARE/folder/...". Everything goes through
  * smbclient (smb.c): nothing is mounted. The servers are in network.conf (host, user, legacy; never a password). */
 #define NET_MAX 16
-#define NET_ASK "Connect to a server..."          /* the first row of "smb://": the name has blanks, so no host can have it */
+#define NET_ASK tr("Connect to a server...")          /* the first row of "smb://": the name has blanks, so no host can have it */
 #define NET_CACHE_MAX (64ll << 20)
 
 struct netconn {
@@ -1654,7 +1655,7 @@ static const struct smb_conn *net_conn(const struct netpath *np, char *err, size
     net_load();
     struct netconn *c = np->conn[0] ? net_find_kind(np->conn, np->sftp) : NULL;
     if (!c)
-        snprintf(err, errsz, "No server called %s", np->conn);
+        snprintf(err, errsz, tr("No server called %s"), np->conn);
     return c ? &c->c : NULL;
 }
 
@@ -1761,7 +1762,7 @@ static bool net_resolve(const char *path, char *out, size_t n, char *err, size_t
         return true;
     struct netconn *c = net_find_kind(np.conn, true);
     if (!c) {
-        snprintf(err, errsz, "No server called %s", np.conn);
+        snprintf(err, errsz, tr("No server called %s"), np.conn);
         return false;
     }
     if (!c->home[0]) {
@@ -1790,7 +1791,7 @@ static int net_list(struct pane *p, const char *dir, bool hidden, char *err, siz
     net_load();
     struct netpath np;
     if (!net_parse(dir, &np)) {
-        snprintf(err, errsz, "bad network address %s", dir);
+        snprintf(err, errsz, tr("bad network address %s"), dir);
         return -1;
     }
     struct pane tmp = { 0 };
@@ -1831,7 +1832,7 @@ static int net_list(struct pane *p, const char *dir, bool hidden, char *err, siz
             int n = 0;
             bool login = false;
             if (np.sftp && np.level == 1) {                             /* the home folder is listed as the place it is (go_to resolves it first) */
-                snprintf(err, errsz, "%s: open its folders from the path", np.conn);
+                snprintf(err, errsz, tr("%s: open its folders from the path"), np.conn);
                 return -1;
             }
             if (rf_ls(c, &np, np.dir, &it, &n, why, sizeof(why), &login, NULL) < 0) {
@@ -1865,7 +1866,7 @@ static int net_stat(const char *path, bool *isdir, long long *size, char *err, s
 {
     struct netpath np;
     if (!net_parse(path, &np)) {
-        snprintf(err, errsz, "bad network address");
+        snprintf(err, errsz, tr("bad network address"));
         return -1;
     }
     *size = 0;
@@ -1899,7 +1900,7 @@ static int net_stat(const char *path, bool *isdir, long long *size, char *err, s
         }
     free(it);
     if (rc < 0)
-        snprintf(err, errsz, "%s does not exist", base);
+        snprintf(err, errsz, tr("%s does not exist"), base);
     return rc;
 }
 
@@ -1934,7 +1935,7 @@ static int net_get_node(const struct smb_conn *c, const struct netpath *np, cons
 {
     char why[SMB_ERR];
     if (depth > MAX_DEPTH || job_cancelled()) {
-        snprintf(err, errsz, "cancelled");
+        snprintf(err, errsz, "%s", tr("cancelled"));
         return -1;
     }
     if (!isdir) {
@@ -1953,7 +1954,7 @@ static int net_get_node(const struct smb_conn *c, const struct netpath *np, cons
         if (stat(part, &st) == 0 && tl_job && (long long)st.st_size > pr.seen)
             atomic_fetch_add(&tl_job->done, (long long)st.st_size - pr.seen);
         if (rename(part, dst) < 0) {
-            snprintf(err, errsz, "cannot write %s: %s", dst, strerror(errno));
+            snprintf(err, errsz, tr("cannot write %s: %s"), dst, strerror(errno));
             unlink(part);
             return -1;
         }
@@ -1967,7 +1968,7 @@ static int net_get_node(const struct smb_conn *c, const struct netpath *np, cons
         return 0;
     }
     if (mkdir(dst, 0755) < 0 && errno != EEXIST) {
-        snprintf(err, errsz, "cannot create %s: %s", dst, strerror(errno));
+        snprintf(err, errsz, tr("cannot create %s: %s"), dst, strerror(errno));
         return -1;
     }
     struct smb_item *it = NULL;
@@ -1994,7 +1995,7 @@ static int net_put_node(const struct smb_conn *c, const struct netpath *np, cons
     char why[SMB_ERR];
     struct stat st;
     if (depth > MAX_DEPTH || job_cancelled()) {
-        snprintf(err, errsz, "cancelled");
+        snprintf(err, errsz, "%s", tr("cancelled"));
         return -1;
     }
     if (lstat(src, &st) < 0) {
@@ -2014,7 +2015,7 @@ static int net_put_node(const struct smb_conn *c, const struct netpath *np, cons
         return 0;
     }
     if (!S_ISDIR(st.st_mode)) {
-        snprintf(err, errsz, "%s is not a plain file or folder: left out", src);
+        snprintf(err, errsz, tr("%s is not a plain file or folder: left out"), src);
         return -1;
     }
     if (np->sftp) {                                                     /* a folder goes up with what is in it in one go */
@@ -2030,7 +2031,7 @@ static int net_put_node(const struct smb_conn *c, const struct netpath *np, cons
     }
     DIR *d = opendir(src);
     if (!d) {
-        snprintf(err, errsz, "cannot read %s: %s", src, strerror(errno));
+        snprintf(err, errsz, tr("cannot read %s: %s"), src, strerror(errno));
         return -1;
     }
     int rc = 0;
@@ -2054,7 +2055,7 @@ static int net_remove_node(const char *path, char *err, size_t errsz)
     struct netpath np;
     char why[SMB_ERR];
     if (!net_parse(path, &np) || np.level < 2 || !np.dir[0]) {
-        snprintf(err, errsz, "Servers and shares cannot be deleted here");
+        snprintf(err, errsz, tr("Servers and shares cannot be deleted here"));
         return -1;
     }
     const struct smb_conn *c = net_conn(&np, err, errsz);
@@ -2088,7 +2089,7 @@ static int net_copy_node(const char *src, const char *dst, bool move, char *err,
             }
             return 0;
         }
-        snprintf(err, errsz, "Copying from one network place to another is not possible yet: copy to this computer first");
+        snprintf(err, errsz, tr("Copying from one network place to another is not possible yet: copy to this computer first"));
         return -1;
     }
     int rc;
@@ -2097,7 +2098,7 @@ static int net_copy_node(const char *src, const char *dst, bool move, char *err,
         long long sz;
         const struct smb_conn *c;
         if (!net_parse(src, &s) || s.level < 2 || !s.dir[0]) {
-            snprintf(err, errsz, "Only files and folders inside a share can be copied");
+            snprintf(err, errsz, tr("Only files and folders inside a share can be copied"));
             return -1;
         }
         if (!(c = net_conn(&s, err, errsz)) || net_stat(src, &isdir, &sz, err, errsz) < 0)
@@ -2106,7 +2107,7 @@ static int net_copy_node(const char *src, const char *dst, bool move, char *err,
     } else {
         const struct smb_conn *c;
         if (!net_parse(dst, &d) || d.level < 2 || !d.dir[0]) {
-            snprintf(err, errsz, "Files go into a folder of a share, not into a server");
+            snprintf(err, errsz, tr("Files go into a folder of a share, not into a server"));
             return -1;
         }
         if (!(c = net_conn(&d, err, errsz)))
@@ -2138,7 +2139,7 @@ static bool net_fetch(const char *path, char *local, size_t lsz, char *err, size
     if (isdir || !net_parse(path, &np))
         return false;
     if (size > NET_CACHE_MAX) {
-        snprintf(err, errsz, "%s is too big to open from the network (%lld MB): copy it with F5", strrchr(path, '/') + 1, size >> 20);
+        snprintf(err, errsz, tr("%s is too big to open from the network (%lld MB): copy it with F5"), strrchr(path, '/') + 1, size >> 20);
         return false;
     }
     const struct smb_conn *c = net_conn(&np, err, errsz);
@@ -2151,7 +2152,7 @@ static bool net_fetch(const char *path, char *local, size_t lsz, char *err, size
     else if (h && *h)
         snprintf(dir, sizeof(dir), "%s/.cache/mellagui/network/%s/%s", h, np.conn, np.share);
     else {
-        snprintf(err, errsz, "There is no place for a copy (HOME is not set)");
+        snprintf(err, errsz, tr("There is no place for a copy (HOME is not set)"));
         return false;
     }
     char sub[PATH_MAX];
@@ -2804,14 +2805,14 @@ static bool pv_sqlite(struct preview *pv, const char *path, int tab)
     pv->top = pv->left = 0;
     if (r == -2) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "A SQLite database with UTF-16 text: not shown.");
+        pv_linef(pv, &cap, tr("A SQLite database with UTF-16 text: not shown."));
         return true;
     }
     sq_scan(&q, 1, 500, db_schema_cb, pv);
     if (pv->ndb == 0) {
         sq_close(&q);
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "A SQLite database with no tables.");
+        pv_linef(pv, &cap, tr("A SQLite database with no tables."));
         return true;
     }
     pv->dbtab = LM_CLAMP(tab, 0, pv->ndb - 1);
@@ -2839,15 +2840,15 @@ static bool pv_sqlite(struct preview *pv, const char *path, int tab)
     pv->tabrows = 1;
     pv->kind = PV_TABLE;
     if (nc < 1 || !pv_table_build(pv, &t, 1, &cap)) {
-        pv_linef(pv, &cap, "(a table this reader cannot show: WITHOUT ROWID, virtual)");
+        pv_linef(pv, &cap, tr("(a table this reader cannot show: WITHOUT ROWID, virtual)"));
         pv->tcols = pv->trows = 0;
     } else if (rows == 0) {
-        pv_linef(pv, &cap, "(no rows)");
+        pv_linef(pv, &cap, tr("(no rows)"));
     } else if (rows >= DB_MAX_ROWS) {
-        pv_linef(pv, &cap, "... the first %d rows", DB_MAX_ROWS);
+        pv_linef(pv, &cap, tr("... the first %d rows"), DB_MAX_ROWS);
     }
     csv_free(&t);
-    snprintf(pv->info, sizeof(pv->info), "SQLite, %d table%s, table %d: %s", pv->ndb, pv->ndb == 1 ? "" : "s", pv->dbtab + 1, pv->dbname[pv->dbtab]);
+    snprintf(pv->info, sizeof(pv->info), trn("SQLite, %d table, table %d: %s", "SQLite, %d tables, table %d: %s", pv->ndb), pv->ndb, pv->dbtab + 1, pv->dbname[pv->dbtab]);
     return true;
 }
 
@@ -2879,12 +2880,12 @@ static bool pv_xlsx(struct preview *pv, const char *path, int sheet)
         if (thumb && lm_img_decode(thumb, tl, &pv->img, ierr, sizeof(ierr)) == 0) {       /* a Numbers file that could not be read: its own picture of the first sheet */
             free(thumb);
             pv->kind = PV_IMAGE;
-            snprintf(pv->info, sizeof(pv->info), "Numbers: the table could not be read (%s) - the document's own picture, %dx%d", err, pv->img.w, pv->img.h);
+            snprintf(pv->info, sizeof(pv->info), tr("Numbers: the table could not be read (%s) - the document's own picture, %dx%d"), err, pv->img.w, pv->img.h);
             return true;
         }
         free(thumb);
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "A workbook that cannot be shown:");
+        pv_linef(pv, &cap, tr("A workbook that cannot be shown:"));
         pv_linef(pv, &cap, "%s", err);
         return true;
     }
@@ -2915,18 +2916,23 @@ static bool pv_xlsx(struct preview *pv, const char *path, int sheet)
         int nrows = b.nrows;
         b.nrows = 0;                                                    /* (the rows now belong to `t`) */
         if (!pv_table_build(pv, &t, 1, &cap))
-            pv_linef(pv, &cap, "(no columns)");
+            pv_linef(pv, &cap, tr("(no columns)"));
         else if (b.more_rows && b.last_row > 0)
-            pv_linef(pv, &cap, "... the first %d rows (the sheet goes down to row %d)", nrows, b.last_row);
+            pv_linef(pv, &cap, tr("... the first %d rows (the sheet goes down to row %d)"), nrows, b.last_row);
         else if (b.more_rows)
-            pv_linef(pv, &cap, "... the first %d rows", nrows);
+            pv_linef(pv, &cap, tr("... the first %d rows"), nrows);
         if (b.more_cols)
-            pv_linef(pv, &cap, "... the first %d columns", CSV_MAX_COLS - 1);
-        snprintf(pv->info, sizeof(pv->info), "%s, %d sheet%s, sheet %d: %s, %d row%s", b.kind ? b.kind : "Excel", b.nsheets, b.nsheets == 1 ? "" : "s", b.sheet + 1,
-                 pv->dbname[pv->dbtab], nrows, nrows == 1 ? "" : "s");
+            pv_linef(pv, &cap, tr("... the first %d columns"), CSV_MAX_COLS - 1);
+        int o = snprintf(pv->info, sizeof(pv->info), "%s, ", b.kind ? b.kind : tr("Excel"));
+        o += snprintf(pv->info + o, sizeof(pv->info) - (size_t)o, trn("%d sheet, sheet %d: %s, ", "%d sheets, sheet %d: %s, ", b.nsheets), b.nsheets, b.sheet + 1, pv->dbname[pv->dbtab]);
+        if (o < (int)sizeof(pv->info))
+            snprintf(pv->info + o, sizeof(pv->info) - (size_t)o, trn("%d row", "%d rows", nrows), nrows);
     } else {
-        pv_linef(pv, &cap, "(an empty sheet)");
-        snprintf(pv->info, sizeof(pv->info), "%s, %d sheet%s, sheet %d: %s, empty", b.kind ? b.kind : "Excel", b.nsheets, b.nsheets == 1 ? "" : "s", b.sheet + 1, pv->dbname[pv->dbtab]);
+        pv_linef(pv, &cap, tr("(an empty sheet)"));
+        {
+        int o = snprintf(pv->info, sizeof(pv->info), "%s, ", b.kind ? b.kind : tr("Excel"));
+        snprintf(pv->info + o, sizeof(pv->info) - (size_t)o, trn("%d sheet, sheet %d: %s, empty", "%d sheets, sheet %d: %s, empty", b.nsheets), b.nsheets, b.sheet + 1, pv->dbname[pv->dbtab]);
+        }
     }
     csv_free(&t);
     xl_free(&b);
@@ -2953,7 +2959,7 @@ static bool pv_document(struct preview *pv, const char *path)
     int cap = 0;
     if (r < 0) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "A document that cannot be shown:");
+        pv_linef(pv, &cap, tr("A document that cannot be shown:"));
         pv_linef(pv, &cap, "%s", err);
         return true;
     }
@@ -2978,7 +2984,7 @@ static bool pv_archive(struct preview *pv, const char *path)
     int cap = 0;
     if (r < 0) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "An archive that cannot be listed:");
+        pv_linef(pv, &cap, tr("An archive that cannot be listed:"));
         pv_linef(pv, &cap, "%s", err);
         return true;
     }
@@ -2989,12 +2995,12 @@ static bool pv_archive(struct preview *pv, const char *path)
     struct csv t = { 0 };
     char **hdr = calloc((size_t)nc, sizeof(char *));
     int c = 0;
-    hdr[c++] = strdup("Name");
-    hdr[c++] = strdup("Size");
+    hdr[c++] = strdup(tr("Name"));
+    hdr[c++] = strdup(tr("Size"));
     if (a.has_packed)
-        hdr[c++] = strdup("Packed");
+        hdr[c++] = strdup(tr("Packed"));
     if (times)
-        hdr[c++] = strdup("Modified");
+        hdr[c++] = strdup(tr("Modified"));
     csv_push(&t, hdr, nc);
     for (int i = 0; i < a.n; i++) {
         char **row = calloc((size_t)nc, sizeof(char *));
@@ -3015,21 +3021,22 @@ static bool pv_archive(struct preview *pv, const char *path)
     pv->top = pv->left = 0;
     g_cell_max = 48;
     if (!pv_table_build(pv, &t, 1, &cap))
-        pv_linef(pv, &cap, "(no entries)");
+        pv_linef(pv, &cap, tr("(no entries)"));
     g_cell_max = CSV_CELL_MAX;
     if (a.total == 0)
-        pv_linef(pv, &cap, "(an empty archive)");
+        pv_linef(pv, &cap, tr("(an empty archive)"));
     else if (a.total > a.n)
-        pv_linef(pv, &cap, "... the first %d of %lld entries", a.n, a.total);
+        pv_linef(pv, &cap, tr("... the first %d of %lld entries"), a.n, a.total);
     if (a.note[0])
         pv_linef(pv, &cap, "%s", a.note);
     char us[32], ps[32];
     human_size((off_t)a.total_size, us, sizeof(us));
     human_size((off_t)a.total_packed, ps, sizeof(ps));
-    if (a.has_packed)
-        snprintf(pv->info, sizeof(pv->info), "%s, %lld entr%s, %s unpacked, %s packed", a.kind, a.total, a.total == 1 ? "y" : "ies", us, ps);
-    else
-        snprintf(pv->info, sizeof(pv->info), "%s, %lld entr%s, %s unpacked", a.kind, a.total, a.total == 1 ? "y" : "ies", us);
+    {
+        int o = snprintf(pv->info, sizeof(pv->info), trn("%s, %lld entry, %s unpacked", "%s, %lld entries, %s unpacked", (long)a.total), a.kind, a.total, us);
+        if (a.has_packed && o < (int)sizeof(pv->info))
+            snprintf(pv->info + o, sizeof(pv->info) - (size_t)o, tr(", %s packed"), ps);
+    }
     csv_free(&t);
     arc_free(&a);
     return true;
@@ -3048,7 +3055,7 @@ static bool pv_parquet(struct preview *pv, const char *path)
     int cap = 0;
     if (r < 0) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "A Parquet file that cannot be shown:");
+        pv_linef(pv, &cap, tr("A Parquet file that cannot be shown:"));
         pv_linef(pv, &cap, "%s", err);
         return true;
     }
@@ -3063,10 +3070,10 @@ static bool pv_parquet(struct preview *pv, const char *path)
     }
     pv->kind = PV_TABLE;
     if (!pv_table_build(pv, &c, 1, &cap))
-        pv_linef(pv, &cap, "(no columns)");
+        pv_linef(pv, &cap, tr("(no columns)"));
     else if (t.total_rows > t.nrows)
-        pv_linef(pv, &cap, "... the first %d of %lld rows", t.nrows, t.total_rows);
-    snprintf(pv->info, sizeof(pv->info), "Parquet, %lld rows, %d columns, %d row group%s", t.total_rows, t.ncols, t.row_groups, t.row_groups == 1 ? "" : "s");
+        pv_linef(pv, &cap, tr("... the first %d of %lld rows"), t.nrows, t.total_rows);
+    snprintf(pv->info, sizeof(pv->info), trn("Parquet, %lld rows, %d columns, %d row group", "Parquet, %lld rows, %d columns, %d row groups", t.row_groups), t.total_rows, t.ncols, t.row_groups);
     csv_free(&c);
     t.nrows = 0;                                                        /* (the rows now belong to `c`, freed above) */
     pq_free(&t);
@@ -3376,7 +3383,7 @@ static bool pv_font(struct preview *pv, const char *path)
     int cap = 0;
     if (r < 0) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "A font that cannot be shown:");
+        pv_linef(pv, &cap, tr("A font that cannot be shown:"));
         pv_linef(pv, &cap, "%s", err);
         return true;
     }
@@ -3399,23 +3406,23 @@ static bool pv_font(struct preview *pv, const char *path)
     }
     char name[300];
     snprintf(name, sizeof(name), "%s%s%s", fi.family, fi.style[0] ? " " : "", fi.style);
-    pv_field(pv, &cap, "Name: ", fi.full[0] ? fi.full : name);
-    pv_field(pv, &cap, "Family: ", fi.family);
-    pv_field(pv, &cap, "Style: ", fi.style);
-    pv_field(pv, &cap, "Version: ", fi.version);
-    pv_field(pv, &cap, "PostScript: ", fi.psname);
+    pv_field(pv, &cap, tr("Name: "), fi.full[0] ? fi.full : name);
+    pv_field(pv, &cap, tr("Family: "), fi.family);
+    pv_field(pv, &cap, tr("Style: "), fi.style);
+    pv_field(pv, &cap, tr("Version: "), fi.version);
+    pv_field(pv, &cap, tr("PostScript: "), fi.psname);
     char t[200];
-    snprintf(t, sizeof(t), "%d glyphs, %d units per em, weight %d%s%s%s", fi.glyphs, fi.units, fi.weight, fi.italic ? ", italic" : "", fi.monospace ? ", monospaced" : "",
-             fi.cff ? ", CFF outlines (no sample: only TrueType outlines are drawn)" : "");
-    pv_field(pv, &cap, "Glyphs: ", t);
-    pv_field(pv, &cap, "Scripts: ", fi.scripts);
-    pv_field(pv, &cap, "Designer: ", fi.designer);
-    pv_field(pv, &cap, "Made by: ", fi.manufacturer);
-    pv_field(pv, &cap, "Copyright: ", fi.copyright);
-    pv_field(pv, &cap, "License: ", fi.license);
-    pv_field(pv, &cap, "License URL: ", fi.license_url);
-    pv_field(pv, &cap, "About: ", fi.description);
-    snprintf(pv->info, sizeof(pv->info), "Font%s, %.100s, %d glyphs", fi.woff ? " (WOFF)" : "", name[0] ? name : "unnamed", fi.glyphs);
+    snprintf(t, sizeof(t), tr("%d glyphs, %d units per em, weight %d%s%s%s"), fi.glyphs, fi.units, fi.weight, fi.italic ? tr(", italic") : "", fi.monospace ? tr(", monospaced") : "",
+             fi.cff ? tr(", CFF outlines (no sample: only TrueType outlines are drawn)") : "");
+    pv_field(pv, &cap, tr("Glyphs: "), t);
+    pv_field(pv, &cap, tr("Scripts: "), fi.scripts);
+    pv_field(pv, &cap, tr("Designer: "), fi.designer);
+    pv_field(pv, &cap, tr("Made by: "), fi.manufacturer);
+    pv_field(pv, &cap, tr("Copyright: "), fi.copyright);
+    pv_field(pv, &cap, tr("License: "), fi.license);
+    pv_field(pv, &cap, tr("License URL: "), fi.license_url);
+    pv_field(pv, &cap, tr("About: "), fi.description);
+    snprintf(pv->info, sizeof(pv->info), tr("Font%s, %.100s, %d glyphs"), fi.woff ? " (WOFF)" : "", name[0] ? name : tr("unnamed"), fi.glyphs);
     font_free(&fi);
     return true;
 }
@@ -3431,23 +3438,23 @@ static bool pv_pdf(struct preview *pv, const char *path)
     int cap = 0;
     if (r < 0) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "A PDF whose text cannot be shown:");
+        pv_linef(pv, &cap, tr("A PDF whose text cannot be shown:"));
         pv_linef(pv, &cap, "%s", err);
         return true;
     }
     pv->kind = PV_TEXT;
     pv->top = 0;
     if (pi.title[0])
-        pv_linef(pv, &cap, "Title:    %s", pi.title);
+        pv_linef(pv, &cap, tr("Title:    %s"), pi.title);
     if (pi.author[0])
-        pv_linef(pv, &cap, "Author:   %s", pi.author);
+        pv_linef(pv, &cap, tr("Author:   %s"), pi.author);
     if (pi.subject[0])
-        pv_linef(pv, &cap, "Subject:  %s", pi.subject);
+        pv_linef(pv, &cap, tr("Subject:  %s"), pi.subject);
     if (pi.created[0])
-        pv_linef(pv, &cap, "Created:  %s", pi.created);
+        pv_linef(pv, &cap, tr("Created:  %s"), pi.created);
     if (pi.producer[0])
-        pv_linef(pv, &cap, "Made by:  %s", pi.producer);
-    pv_linef(pv, &cap, "Pages:    %d%s", pi.pages, pi.pages_read < pi.pages ? " (the text of the first ones follows)" : "");
+        pv_linef(pv, &cap, tr("Made by:  %s"), pi.producer);
+    pv_linef(pv, &cap, tr("Pages:    %d%s"), pi.pages, pi.pages_read < pi.pages ? tr(" (the text of the first ones follows)") : "");
     pv_linef(pv, &cap, "%s", "");
     for (const char *p = text; *p;) {
         const char *e = strchr(p, '\n');
@@ -3479,7 +3486,7 @@ static bool pv_pdf(struct preview *pv, const char *path)
         }
         p += (e ? 1 : 0);
     }
-    snprintf(pv->info, sizeof(pv->info), "PDF %s, %d page%s%s%s", pi.version, pi.pages, pi.pages == 1 ? "" : "s", pi.producer[0] ? ", " : "", pi.producer);
+    snprintf(pv->info, sizeof(pv->info), trn("PDF %s, %d page%s%s", "PDF %s, %d pages%s%s", pi.pages), pi.version, pi.pages, pi.producer[0] ? ", " : "", pi.producer);
     free(text);
     return true;
 }
@@ -3506,7 +3513,7 @@ static void preview_load(struct preview *pv, const char *path, bool hidden)
     }
     if (is_net(path)) {                                                  /* nothing else is read from the network just for a look */
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "No preview of a network place: copy the file first (F5)");
+        pv_linef(pv, &cap, tr("No preview of a network place: copy the file first (F5)"));
         return;
     }
     if (stat(path, &st) < 0) {
@@ -3523,7 +3530,7 @@ static void preview_load(struct preview *pv, const char *path, bool hidden)
             pv_linef(pv, &cap, "%s", err);
             return;
         }
-        snprintf(pv->info, sizeof(pv->info), "folder, %d item%s", tmp.n, tmp.n == 1 ? "" : "s");
+        snprintf(pv->info, sizeof(pv->info), trn("folder, %d item", "folder, %d items", tmp.n), tmp.n);
         for (int i = 0; i < tmp.n; i++)
             pv_linef(pv, &cap, "%s%s", tmp.e[i].name, tmp.e[i].dir ? "/" : "");
         entries_free(&tmp);
@@ -3535,7 +3542,7 @@ static void preview_load(struct preview *pv, const char *path, bool hidden)
     snprintf(pv->info, sizeof(pv->info), "%s", sz);
     if (!S_ISREG(st.st_mode)) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "not a plain file");
+        pv_linef(pv, &cap, tr("not a plain file"));
         return;
     }
     if (classify(path) == K_VIDEO) {                                     /* a picture of the video comes from mellagui-view (video_poll below) */
@@ -3545,7 +3552,7 @@ static void preview_load(struct preview *pv, const char *path, bool hidden)
     if (classify(path) == K_IMAGE) {
         if ((unsigned long long)st.st_size > PREVIEW_MAX_IMAGE) {
             pv->kind = PV_ERROR;
-            pv_linef(pv, &cap, "the picture is too big to preview (%s)", sz);
+            pv_linef(pv, &cap, tr("the picture is too big to preview (%s)"), sz);
             return;
         }
         char err[200];
@@ -3578,7 +3585,7 @@ static void preview_load(struct preview *pv, const char *path, bool hidden)
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "cannot read: %s", strerror(errno));
+        pv_linef(pv, &cap, tr("cannot read: %s"), strerror(errno));
         return;
     }
     unsigned char *buf = malloc(PREVIEW_MAX_BYTES + 1);
@@ -3587,7 +3594,7 @@ static void preview_load(struct preview *pv, const char *path, bool hidden)
     if (n < 0) {
         free(buf);
         pv->kind = PV_ERROR;
-        pv_linef(pv, &cap, "cannot read: %s", strerror(errno));
+        pv_linef(pv, &cap, tr("cannot read: %s"), strerror(errno));
         return;
     }
     if (n >= 100 && !memcmp(buf, "SQLite format 3\0", 16) && (pv_sqlite(pv, path, 0), pv->kind == PV_TABLE || pv->kind == PV_ERROR)) {
@@ -3711,13 +3718,13 @@ static void set_title(struct app *a)
 {
     if (!a->win.toplevel)
         return;
-    const char *dir = cur(a)->found ? "/Search" : cur(a)->cwd;
+    const char *dir = cur(a)->found ? tr("/Search") : cur(a)->cwd;
     const char *base = strrchr(dir, '/') ? strrchr(dir, '/') + 1 : dir;
     char t[PATH_MAX + 32];
     struct netpath tnp;
     if (!*base && net_parse(dir, &tnp) && tnp.sftp)                     /* "sftp://nas/": the server's name */
         base = tnp.conn;
-    snprintf(t, sizeof(t), "%s - %s", !strcmp(dir, NET_PREFIX) ? "Network" : *base ? base : "/", "Files");
+    snprintf(t, sizeof(t), "%s - %s", !strcmp(dir, NET_PREFIX) ? tr("Network") : *base ? base : "/", tr("Files"));
     WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
 }
 
@@ -3891,7 +3898,7 @@ static void history_go(struct app *a, int delta)
     }
     int t = h->pos + delta;
     if (t < 0 || t >= h->n) {
-        msg(a, delta < 0 ? "Nothing to go back to" : "Nothing to go forward to");
+        msg(a, delta < 0 ? tr("Nothing to go back to") : tr("Nothing to go forward to"));
         return;
     }
     char dir[PATH_MAX], from[NAME_MAX + 1];
@@ -3937,7 +3944,7 @@ static void search_run(struct app *a, struct pane *p)
     else
         snprintf(p->cwd, sizeof(p->cwd), "%s", f->origin);
     if (f->query[0] && !(f->run = fsearch_start(p->cwd, f->query, f->contents, a->show_hidden)))
-        msg(a, "The search cannot be started");
+        msg(a, tr("The search cannot be started"));
     set_title(a);
     a->pv.want[0] = 0;
     a->pv.loaded = false;
@@ -3951,7 +3958,7 @@ static void search_open(struct app *a)
         return;
     struct pane *p = cur(a);
     if (is_net(p->cwd)) {
-        msg(a, "Searching works on folders of this computer");
+        msg(a, tr("Searching works on folders of this computer"));
         return;
     }
     if (!p->found) {
@@ -4203,7 +4210,7 @@ static int tab_add(struct app *a, int i, const char *dir)
     struct tabset *t = &a->tabs[i];
     t->n = tab_count(a, i);
     if (t->n >= TAB_MAX) {
-        msg(a, "A pane holds %d tabs", TAB_MAX);
+        msg(a, tr("A pane holds %d tabs"), TAB_MAX);
         return -1;
     }
     int k = t->n++;
@@ -4264,7 +4271,7 @@ static void tab_close(struct app *a, int i, int k)
 {
     struct tabset *t = &a->tabs[i];
     if (tab_count(a, i) < 2) {
-        msg(a, "This pane has one tab only");
+        msg(a, tr("This pane has one tab only"));
         return;
     }
     if (k == t->cur)
@@ -4310,7 +4317,7 @@ static void tab_to_other(struct app *a, int i, int k)
     if (tab_count(a, i) < 2)
         return;
     if (tab_count(a, o) >= TAB_MAX) {
-        msg(a, "A pane holds %d tabs", TAB_MAX);
+        msg(a, tr("A pane holds %d tabs"), TAB_MAX);
         return;
     }
     if (k == t->cur)
@@ -4356,7 +4363,7 @@ static void tab_behind(struct app *a, const char *dir)
     char copy[PATH_MAX];
     snprintf(copy, sizeof(copy), "%s", dir);
     if (a->dual && tab_add(a, a->act, copy) >= 0)
-        msg(a, "In a new tab: %s", copy);
+        msg(a, tr("In a new tab: %s"), copy);
 }
 
 static void tab_step(struct app *a, int delta)
@@ -4395,7 +4402,7 @@ static bool open_streamed(struct app *a, const char *path, long long size, char 
     if (!launch("mellagui-view", url, workdir(a), err, sizeof(err)))
         msg(a, "%s", err);
     else
-        msg(a, "Playing %s from the server", name);
+        msg(a, tr("Playing %s from the server"), name);
     return true;
 }
 
@@ -4415,7 +4422,7 @@ static void open_path(struct app *a, const char *path)
         } else if (net_fetch(path, local, sizeof(local), err, sizeof(err))) {
             open_path(a, local);
             if (a->msg[0] == 0)
-                msg(a, "Opened a copy of %s (changes are not sent back)", strrchr(path, '/') + 1);
+                msg(a, tr("Opened a copy of %s (changes are not sent back)"), strrchr(path, '/') + 1);
         } else {
             msg(a, "%s", why[0] ? why : err);                        /* (why it could not be played says more than why it was not copied) */
         }
@@ -4462,8 +4469,8 @@ static void open_path(struct app *a, const char *path)
         if (!launch("mellagui-edit", path, workdir(a), err, sizeof(err)))
             msg(a, "%s", err);
         break;
-    case K_BINARY: msg(a, "%s looks like a binary file: not opened (F3 shows it)", strrchr(path, '/') + 1); break;
-    case K_UNREADABLE: msg(a, "cannot read %s: %s", path, strerror(errno)); break;
+    case K_BINARY: msg(a, tr("%s looks like a binary file: not opened (F3 shows it)"), strrchr(path, '/') + 1); break;
+    case K_UNREADABLE: msg(a, tr("cannot read %s: %s"), path, strerror(errno)); break;
     }
 }
 
@@ -4484,7 +4491,7 @@ static void open_selected(struct app *a)
     char path[PATH_MAX];
     join_path(p->cwd, e->name, path, sizeof(path));
     if (e->broken) {
-        msg(a, "%s is a link to nothing", e->name);
+        msg(a, tr("%s is a link to nothing"), e->name);
         return;
     }
     open_path(a, path);
@@ -4553,7 +4560,7 @@ static void toggle_view(struct app *a)
     p->top = 0;
     p->sb_drag = false;
     select_row(a, p->sel);
-    msg(a, p->view == VIEW_ICONS ? "Icons: Ctrl+plus / minus or Ctrl+wheel change their size" : "List");
+    msg(a, p->view == VIEW_ICONS ? tr("Icons: Ctrl+plus / minus or Ctrl+wheel change their size") : tr("List"));
 }
 
 /* The icons' size (both panes), in steps of 8. */
@@ -4572,7 +4579,7 @@ static void start_terminal(struct app *a)
 {
     char err[PATH_MAX + 80];
     if (is_net(cur(a)->cwd)) {
-        msg(a, "There is no terminal on a network drive");
+        msg(a, tr("There is no terminal on a network drive"));
         return;
     }
     if (!launch("mellagui-term", NULL, cur(a)->cwd, err, sizeof(err)))
@@ -4586,7 +4593,7 @@ static void toggle_hidden(struct app *a)
     for (int i = 0; i < 2; i++)
         if (a->pane[i].found)
             search_run(a, &a->pane[i]);
-    msg(a, a->show_hidden ? "Hidden files shown" : "Hidden files hidden");
+    msg(a, a->show_hidden ? tr("Hidden files shown") : tr("Hidden files hidden"));
 }
 
 static void go_home(struct app *a)
@@ -4602,7 +4609,7 @@ static void switch_pane(struct app *a)
     if (!a->dual)
         return;
     if (a->one) {
-        msg(a, "There is one pane: Ctrl+S or Split shows two");
+        msg(a, tr("There is one pane: Ctrl+S or Split shows two"));
         return;
     }
     a->act = 1 - a->act;
@@ -4613,7 +4620,7 @@ static void switch_pane(struct app *a)
 static void toggle_preview(struct app *a)
 {
     if (!a->dual) {
-        msg(a, "No preview here");
+        msg(a, tr("No preview here"));
         return;
     }
     a->preview = !a->preview;
@@ -4637,12 +4644,12 @@ static void toggle_split(struct app *a)
 static void toggle_places(struct app *a)
 {
     if (!g_nav) {
-        msg(a, "The Places sidebar comes with the rail layout");
+        msg(a, tr("The Places sidebar comes with the rail layout"));
         return;
     }
     a->no_places = !a->no_places;
     if (!a->no_places && a->win.bw < PLACES_MIN_WIN)
-        msg(a, "The window is too narrow for the Places sidebar");
+        msg(a, tr("The window is too narrow for the Places sidebar"));
     a->win.redraw = true;
 }
 
@@ -4803,21 +4810,21 @@ static void job_finish(struct app *a)
     hist_from_job(a, j);
     int n = j->requested, bad = n - j->ok;
     const char *first = j->first_skip[0] ? j->first_skip : j->first_err;
-    const char *verb = j->kind == J_COPY ? "Copied" : j->kind == J_MOVE ? "Moved" : j->kind == J_TRASH ? "Trashed" : j->kind == J_RESTORE ? "Restored" : "Deleted";
+    const char *verb = j->kind == J_COPY ? tr("Copied") : j->kind == J_MOVE ? tr("Moved") : j->kind == J_TRASH ? tr("Trashed") : j->kind == J_RESTORE ? tr("Restored") : tr("Deleted");
     if (j->emptying && !cancelled && bad <= 0)
-        msg(a, "Emptied the trash (%d item%s)", j->nfiles, j->nfiles == 1 ? "" : "s");
+        msg(a, trn("Emptied the trash (%d item)", "Emptied the trash (%d items)", j->nfiles), j->nfiles);
     else if (cancelled)
-        msg(a, "Cancelled: %s %d of %d", verb, j->ok, n);
+        msg(a, tr("Cancelled: %s %d of %d"), verb, j->ok, n);
     else if (bad > 0)
         msg(a, "%s %d of %d: %s", verb, j->ok, n, first);
     else if (j->kind == J_TRASH)
-        msg(a, "Moved %d item%s to the trash", j->ok, j->ok == 1 ? "" : "s");
+        msg(a, trn("Moved %d item to the trash", "Moved %d items to the trash", j->ok), j->ok);
     else if (j->kind == J_RESTORE)
-        msg(a, "Put back %d item%s where %s from", j->ok, j->ok == 1 ? "" : "s", j->ok == 1 ? "it came" : "they came");
+        msg(a, trn("Put back %d item where it came from", "Put back %d items where they came from", j->ok), j->ok);
     else if (j->kind == J_DELETE)
-        msg(a, "Deleted %d item%s", j->ok, j->ok == 1 ? "" : "s");
+        msg(a, trn("Deleted %d item", "Deleted %d items", j->ok), j->ok);
     else
-        msg(a, "%s %d item%s to %s", verb, j->ok, j->ok == 1 ? "" : "s", j->target);
+        msg(a, trn("%s: %d item to %s", "%s: %d items to %s", j->ok), verb, j->ok, j->target);
     job_free(j);
 }
 
@@ -4825,7 +4832,7 @@ static bool job_busy(struct app *a)
 {
     if (!a->job)
         return false;
-    msg(a, "Busy: Esc cancels the running operation first");
+    msg(a, tr("Busy: Esc cancels the running operation first"));
     return true;
 }
 
@@ -4838,7 +4845,7 @@ static void do_copy_move(struct app *a, const char *where, bool move)
     char **names;
     int n = op_targets(a, &names);
     if (n == 0) {
-        msg(a, "Nothing to %s", move ? "move" : "copy");
+        msg(a, "%s", move ? tr("Nothing to move") : tr("Nothing to copy"));
         free_names(names, n);
         return;
     }
@@ -4854,7 +4861,7 @@ static void do_copy_move(struct app *a, const char *where, bool move)
         into = stat_any(target, &isdir, &sz, e, sizeof(e)) == 0 && isdir;
     }
     if (!into && n > 1) {
-        msg(a, "%s is not a folder: several files can only go into a folder", target);
+        msg(a, tr("%s is not a folder: several files can only go into a folder"), target);
         free_names(names, n);
         return;
     }
@@ -4880,11 +4887,11 @@ static void do_copy_move(struct app *a, const char *where, bool move)
         for (int k = 0; p->found && k < j->n; k++)
             twice = twice || !strcmp(j->items[k].dst, it->dst);
         if (twice)
-            snprintf(err, sizeof(err), "%s: another one of this name goes there", names[i]);
+            snprintf(err, sizeof(err), tr("%s: another one of this name goes there"), names[i]);
         else if (!strcmp(it->src, it->dst))
-            snprintf(err, sizeof(err), "%s is already there", names[i]);
+            snprintf(err, sizeof(err), tr("%s is already there"), names[i]);
         else if (path_inside(it->dst, it->src))
-            snprintf(err, sizeof(err), "cannot put %s into itself", names[i]);
+            snprintf(err, sizeof(err), tr("cannot put %s into itself"), names[i]);
         else if (exists_net_or_local(it->dst)) {
             if (replaceable(it->src, it->dst)) {
                 if (a->rep_mode == REP_REPLACE) {
@@ -4898,7 +4905,7 @@ static void do_copy_move(struct app *a, const char *where, bool move)
                         snprintf(first_repl, sizeof(first_repl), "%s", names[i]);
                 }
             }
-            snprintf(err, sizeof(err), "%s already exists: not replaced", it->dst);
+            snprintf(err, sizeof(err), tr("%s already exists: not replaced"), it->dst);
         } else {
             j->n++;
             continue;
@@ -4924,7 +4931,7 @@ static void do_copy_move(struct app *a, const char *where, bool move)
         for (int i = 0; i < p->n; i++)
             p->e[i].marked = false;
         job_free(j);
-        msg(a, "%s 0 of %d: %s", move ? "Moved" : "Copied", n, why);
+        msg(a, "%s 0 of %d: %s", move ? tr("Moved") : tr("Copied"), n, why);
         return;
     }
     job_start(a, j);
@@ -4959,16 +4966,16 @@ static void do_drop(struct app *a, char **paths, int n, int pane, const char *ta
         base = base ? base + 1 : paths[i];
         char err[PATH_MAX + 120] = "";
         if (!*base || paths[i][0] != '/')
-            snprintf(err, sizeof(err), "%s: not a file name", paths[i]);
+            snprintf(err, sizeof(err), tr("%s: not a file name"), paths[i]);
         else {
             snprintf(it->src, sizeof(it->src), "%s", paths[i]);
             join_path(target, base, it->dst, sizeof(it->dst));
             if (!strcmp(it->src, it->dst))
-                snprintf(err, sizeof(err), "%s is there already", base);
+                snprintf(err, sizeof(err), tr("%s is there already"), base);
             else if (path_inside(it->dst, it->src))
-                snprintf(err, sizeof(err), "cannot put %s into itself", base);
+                snprintf(err, sizeof(err), tr("cannot put %s into itself"), base);
             else if (access(it->src, R_OK) != 0)
-                snprintf(err, sizeof(err), "%s cannot be read", base);
+                snprintf(err, sizeof(err), tr("%s cannot be read"), base);
             else if (exists_net_or_local(it->dst)) {
                 if (replaceable(it->src, it->dst)) {
                     if (a->rep_mode == REP_REPLACE) {
@@ -4982,7 +4989,7 @@ static void do_drop(struct app *a, char **paths, int n, int pane, const char *ta
                             snprintf(first_repl, sizeof(first_repl), "%s", base);
                     }
                 }
-                snprintf(err, sizeof(err), "%s already exists: not replaced", it->dst);
+                snprintf(err, sizeof(err), tr("%s already exists: not replaced"), it->dst);
             }
         }
         if (!err[0]) {
@@ -5016,7 +5023,7 @@ static void do_drop(struct app *a, char **paths, int n, int pane, const char *ta
         char why[sizeof(j->first_skip)];
         snprintf(why, sizeof(why), "%s", j->first_skip);
         job_free(j);
-        msg(a, "%s 0 of %d: %s", move ? "Moved" : "Copied", n, why);
+        msg(a, "%s 0 of %d: %s", move ? tr("Moved") : tr("Copied"), n, why);
         return;
     }
     job_start(a, j);
@@ -5055,7 +5062,7 @@ static void do_delete(struct app *a, bool hard)
         return;
     }
     if (!hard && !trash_dir(j->trash, sizeof(j->trash))) {
-        msg(a, "There is no place for a trash folder (HOME is not set): use Shift+F8 to delete for good");
+        msg(a, tr("There is no place for a trash folder (HOME is not set): use Shift+F8 to delete for good"));
         free_names(names, n);
         job_free(j);
         return;
@@ -5079,7 +5086,7 @@ static void do_restore(struct app *a)
     if (job_busy(a))
         return;
     if (!in_trash_files(p->cwd) || p->found) {
-        msg(a, "Open the trash first (the Trash button or Ctrl+B), then pick what to put back");
+        msg(a, tr("Open the trash first (the Trash button or Ctrl+B), then pick what to put back"));
         return;
     }
     char **names;
@@ -5096,9 +5103,9 @@ static void do_restore(struct app *a)
         char date[40], err[PATH_MAX + 160] = "";
         join_path(p->cwd, names[i], it->src, sizeof(it->src));
         if (!trash_origin(names[i], it->dst, sizeof(it->dst), date, sizeof(date)))
-            snprintf(err, sizeof(err), "%s: no record of where it came from (use F6 to move it)", names[i]);
+            snprintf(err, sizeof(err), tr("%s: no record of where it came from (use F6 to move it)"), names[i]);
         else if (exists_any(it->dst))
-            snprintf(err, sizeof(err), "%s already exists: not replaced", it->dst);
+            snprintf(err, sizeof(err), tr("%s already exists: not replaced"), it->dst);
         else {
             j->n++;
             continue;
@@ -5112,7 +5119,7 @@ static void do_restore(struct app *a)
         char why[sizeof(j->first_skip)];
         snprintf(why, sizeof(why), "%s", j->first_skip);
         job_free(j);
-        msg(a, "Restored 0 of %d: %s", n, why);
+        msg(a, tr("Restored 0 of %d: %s"), n, why);
         return;
     }
     job_start(a, j);
@@ -5137,11 +5144,11 @@ static void cmd_empty_trash(struct app *a)
         return;
     char t[PATH_MAX];
     if (!trash_files_dir(t, sizeof(t))) {
-        msg(a, "There is no trash folder (HOME is not set)");
+        msg(a, tr("There is no trash folder (HOME is not set)"));
         return;
     }
     if (count_dir(t) == 0) {
-        msg(a, "The trash is already empty");
+        msg(a, tr("The trash is already empty"));
         return;
     }
     prompt_start(a, P_EMPTY, "");
@@ -5179,7 +5186,7 @@ static void do_empty_trash(struct app *a)
     j->requested = j->n;
     if (j->n == 0) {
         job_free(j);
-        msg(a, "The trash is already empty");
+        msg(a, tr("The trash is already empty"));
         return;
     }
     job_start(a, j);
@@ -5189,7 +5196,7 @@ static void go_trash(struct app *a)
 {
     char t[PATH_MAX];
     if (!trash_files_dir(t, sizeof(t))) {
-        msg(a, "There is no trash folder (HOME is not set)");
+        msg(a, tr("There is no trash folder (HOME is not set)"));
         return;
     }
     mkdir_p(t, 0700);
@@ -5281,20 +5288,20 @@ static void hist_record(struct app *a, struct uact *u)
 /* "move of a.txt", "copy of 3 items", "new folder x" ... (for the messages, the menu and the buttons' names). */
 static void uact_label(const struct uact *u, char *out, size_t n)
 {
-    static const char *const what[] = { "copy", "move", "rename", "new folder", "delete", "put back" };
+    static const char *const what[] = { N_("copy"), N_("move"), N_("rename"), N_("new folder"), N_("delete"), N_("put back") };
     if (!u || u->n == 0) {
-        snprintf(out, n, "nothing");
+        snprintf(out, n, "%s", tr("nothing"));
         return;
     }
     const char *name = u->kind == U_MKDIR ? u->it[u->n - 1].to : u->kind == U_RESTORE ? u->it[0].to : u->it[0].from;
     const char *b = strrchr(name, '/');
     b = b && b[1] ? b + 1 : name;
     if (u->kind == U_MKDIR)
-        snprintf(out, n, "new folder %.*s", NAME_MAX, b);
+        snprintf(out, n, tr("new folder %.*s"), NAME_MAX, b);
     else if (u->n == 1)
-        snprintf(out, n, "%s of %.*s", what[u->kind], NAME_MAX, b);
+        snprintf(out, n, tr("%s of %.*s"), tr(what[u->kind]), NAME_MAX, b);
     else
-        snprintf(out, n, "%s of %d items", what[u->kind], u->n);
+        snprintf(out, n, tr("%s of %d items"), tr(what[u->kind]), u->n);
 }
 
 /* The parent folder of `path` is the active pane's: put the cursor on it there. */
@@ -5347,9 +5354,9 @@ static void hist_mkdir(struct app *a, struct uact *u, bool redo)
         for (; k >= 0; k--)
             if (rmdir(u->it[k].to) < 0) {
                 if (errno == ENOTEMPTY || errno == EEXIST)
-                    snprintf(err, sizeof(err), "%s is not empty: left as it is", u->it[k].to);
+                    snprintf(err, sizeof(err), tr("%s is not empty: left as it is"), u->it[k].to);
                 else
-                    snprintf(err, sizeof(err), "cannot remove %s: %s", u->it[k].to, strerror(errno));
+                    snprintf(err, sizeof(err), tr("cannot remove %s: %s"), u->it[k].to, strerror(errno));
                 break;
             }
         for (int i = k + 1; i < u->n; i++)                            /* (the ones that went, from the top down, as redo makes them) */
@@ -5363,9 +5370,9 @@ static void hist_mkdir(struct app *a, struct uact *u, bool redo)
             if (errno == EEXIST && i < u->n - 1)                       /* a folder on the way is there again: not ours to remove later */
                 continue;
             if (errno == EEXIST)
-                snprintf(err, sizeof(err), "%s already exists", u->it[i].to);
+                snprintf(err, sizeof(err), tr("%s already exists"), u->it[i].to);
             else
-                snprintf(err, sizeof(err), "cannot create %s: %s", u->it[i].to, strerror(errno));
+                snprintf(err, sizeof(err), tr("cannot create %s: %s"), u->it[i].to, strerror(errno));
             break;
         }
     }
@@ -5375,11 +5382,11 @@ static void hist_mkdir(struct app *a, struct uact *u, bool redo)
     if (redo && got && !err[0])
         hist_select(a, u->it[u->n - 1].to);
     if (!err[0])
-        msg(a, "%s %s", redo ? "Redone:" : "Undone:", lab);
+        msg(a, "%s %s", redo ? tr("Redone:") : tr("Undone:"), lab);
     else if (got == 0)
-        msg(a, "Cannot %s the %s: %s", redo ? "redo" : "undo", lab, err);
+        msg(a, redo ? tr("Cannot redo the %s: %s") : tr("Cannot undo the %s: %s"), lab, err);
     else
-        msg(a, "%s a part of the %s: %s", redo ? "Redid" : "Undid", lab, err);
+        msg(a, redo ? tr("Redid a part of the %s: %s") : tr("Undid a part of the %s: %s"), lab, err);
     uact_free(u);
 }
 
@@ -5391,7 +5398,7 @@ static void do_undo(struct app *a, bool redo)
     if (job_busy(a))
         return;
     if (a->nundo[side] == 0) {
-        msg(a, redo ? "Nothing to redo" : "Nothing to undo");
+        msg(a, redo ? tr("Nothing to redo") : tr("Nothing to undo"));
         return;
     }
     struct uact *u = a->undo[side][--a->nundo[side]];
@@ -5421,7 +5428,7 @@ static void do_undo(struct app *a, bool redo)
         j->hact = NULL;
         a->nundo[side]++;
         job_free(j);
-        msg(a, "There is no trash folder (HOME is not set): cannot %s the %s", redo ? "redo" : "undo", lab);
+        msg(a, redo ? tr("There is no trash folder (HOME is not set): cannot redo the %s") : tr("There is no trash folder (HOME is not set): cannot undo the %s"), lab);
         return;
     }
     for (int i = 0; i < u->n; i++) {
@@ -5429,11 +5436,11 @@ static void do_undo(struct app *a, bool redo)
         const char *dst = redo ? u->it[i].to : u->it[i].from;           /* ... and where it goes (not for the trash, which names it itself) */
         char err[PATH_MAX + 120] = "";
         if (!exists_any(src))
-            snprintf(err, sizeof(err), "%s is not there any more", src);
+            snprintf(err, sizeof(err), tr("%s is not there any more"), src);
         else if (k != J_TRASH && exists_any(dst))
-            snprintf(err, sizeof(err), "%s already exists: not replaced", dst);
+            snprintf(err, sizeof(err), tr("%s already exists: not replaced"), dst);
         else if (k != J_TRASH && path_inside(dst, src))
-            snprintf(err, sizeof(err), "cannot put %s into itself", src);
+            snprintf(err, sizeof(err), tr("cannot put %s into itself"), src);
         else {
             struct job_item *it = &j->items[j->n++];
             snprintf(it->src, sizeof(it->src), "%s", src);
@@ -5447,7 +5454,7 @@ static void do_undo(struct app *a, bool redo)
             snprintf(j->first_skip, sizeof(j->first_skip), "%s", err);
     }
     if (j->n == 0) {                                                    /* nothing can be done: say why and forget it */
-        msg(a, "Cannot %s the %s: %s", redo ? "redo" : "undo", lab, j->first_skip);
+        msg(a, redo ? tr("Cannot redo the %s: %s") : tr("Cannot undo the %s: %s"), lab, j->first_skip);
         job_free(j);
         return;
     }
@@ -5492,11 +5499,11 @@ static void hist_finish(struct app *a, struct job *j, bool cancelled)
         hist_select(a, show);
     const char *first = j->first_skip[0] ? j->first_skip : j->first_err;
     if (cancelled)
-        msg(a, "Cancelled: %s %d of %d (%s)", redo ? "redid" : "undid", j->ok, j->requested, lab);
+        msg(a, tr("Cancelled: %s %d of %d (%s)"), redo ? tr("Redid") : tr("Undid"), j->ok, j->requested, lab);
     else if (j->ok < j->requested)
-        msg(a, "%s %d of %d (%s): %s", redo ? "Redid" : "Undid", j->ok, j->requested, lab, first);
+        msg(a, tr("%s %d of %d (%s): %s"), redo ? tr("Redid") : tr("Undid"), j->ok, j->requested, lab, first);
     else
-        msg(a, "%s %s%s", redo ? "Redone:" : "Undone:", lab, u->kind == U_COPY && !redo ? (j->ok == 1 ? " (the copy is in the trash)" : " (the copies are in the trash)") : "");
+        msg(a, "%s %s%s", redo ? tr("Redone:") : tr("Undone:"), lab, u->kind == U_COPY && !redo ? (j->ok == 1 ? tr(" (the copy is in the trash)") : tr(" (the copies are in the trash)")) : "");
     uact_free(u);
 }
 
@@ -5505,7 +5512,7 @@ static const struct smb_conn *net_pane_conn(struct app *a, struct netpath *np)
 {
     char err[200];
     if (!net_parse(cur(a)->cwd, np) || np->level < 2) {
-        msg(a, "This works inside a share, not in the list of servers or shares");
+        msg(a, tr("This works inside a share, not in the list of servers or shares"));
         return NULL;
     }
     const struct smb_conn *c = net_conn(np, err, sizeof(err));
@@ -5528,19 +5535,19 @@ static void do_net_mkdir(struct app *a, const char *name)
     if (!c)
         return;
     if (strchr(name, '/')) {
-        msg(a, "A name has no slash here");
+        msg(a, tr("A name has no slash here"));
         return;
     }
     net_join_dir(&np, name, rp, sizeof(rp));
     if (rf_mkdir(c, &np, rp, why, sizeof(why), NULL) < 0) {
-        msg(a, "cannot create %s: %s", name, why);
+        msg(a, tr("cannot create %s: %s"), name, why);
         return;
     }
     reread(a);
     for (int r = 0; r < rows(cur(a)); r++)
         if (!strcmp(row_name(cur(a), r), name))
             select_row(a, r);
-    msg(a, "Created %s", name);
+    msg(a, tr("Created %s"), name);
 }
 
 static void do_net_rename(struct app *a, const char *old, const char *new_name)
@@ -5553,14 +5560,14 @@ static void do_net_rename(struct app *a, const char *old, const char *new_name)
     net_join_dir(&np, old, from, sizeof(from));
     net_join_dir(&np, new_name, to, sizeof(to));
     if (rf_rename(c, &np, from, to, why, sizeof(why), NULL) < 0) {
-        msg(a, "cannot rename %s: %s", old, why);
+        msg(a, tr("cannot rename %s: %s"), old, why);
         return;
     }
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", cur(a)->cwd);
     reread_pane(a, other(a));
     go_to(a, cur(a), dir, new_name);
-    msg(a, "Renamed to %s", new_name);
+    msg(a, tr("Renamed to %s"), new_name);
 }
 
 static void do_mkdir(struct app *a, const char *name)
@@ -5576,7 +5583,7 @@ static void do_mkdir(struct app *a, const char *name)
     expand_home(name, t0, sizeof(t0));
     join_path(p->cwd, t0, full, sizeof(full));
     if (exists_any(full)) {
-        msg(a, "%s already exists", full);
+        msg(a, tr("%s already exists"), full);
         return;
     }
     struct uact *u = uact_new(U_MKDIR);                                 /* (what was made, from the top down: Ctrl+Z removes it again) */
@@ -5587,14 +5594,14 @@ static void do_mkdir(struct app *a, const char *name)
         if (mkdir(full, 0755) == 0)
             uact_add(u, NULL, full);
         else if (errno != EEXIST) {
-            msg(a, "cannot create %s: %s", full, strerror(errno));
+            msg(a, tr("cannot create %s: %s"), full, strerror(errno));
             hist_record(a, u);                                          /* (the ones on the way that were made) */
             return;
         }
         *s = '/';
     }
     if (mkdir(full, 0755) < 0) {
-        msg(a, "cannot create %s: %s", full, strerror(errno));
+        msg(a, tr("cannot create %s: %s"), full, strerror(errno));
         hist_record(a, u);
         return;
     }
@@ -5610,7 +5617,7 @@ static void do_mkdir(struct app *a, const char *name)
     } else {
         reread(a);
     }
-    msg(a, "Created %s", full);
+    msg(a, tr("Created %s"), full);
 }
 
 static void do_rename(struct app *a, const char *new_name)
@@ -5620,7 +5627,7 @@ static void do_rename(struct app *a, const char *new_name)
     if (!e || !new_name[0])
         return;
     if (strchr(new_name, '/')) {
-        msg(a, "A name has no slash: use F6 to move a file somewhere else");
+        msg(a, tr("A name has no slash: use F6 to move a file somewhere else"));
         return;
     }
     if (is_net(p->cwd)) {
@@ -5631,7 +5638,7 @@ static void do_rename(struct app *a, const char *new_name)
     char src[PATH_MAX], dst[PATH_MAX], rel[PATH_MAX], nrel[PATH_MAX];
     snprintf(rel, sizeof(rel), "%s", e->name);
     if (snprintf(nrel, sizeof(nrel), "%.*s%s", p->found ? (int)(base_of(rel) - rel) : 0, rel, new_name) >= (int)sizeof(nrel)) {
-        msg(a, "The name is too long");
+        msg(a, tr("The name is too long"));
         return;
     }
     join_path(p->cwd, rel, src, sizeof(src));
@@ -5639,11 +5646,11 @@ static void do_rename(struct app *a, const char *new_name)
     if (!strcmp(src, dst))
         return;
     if (exists_any(dst)) {
-        msg(a, "%s already exists: not replaced", new_name);
+        msg(a, tr("%s already exists: not replaced"), new_name);
         return;
     }
     if (rename(src, dst) < 0) {
-        msg(a, "cannot rename %s: %s", e->name, strerror(errno));
+        msg(a, tr("cannot rename %s: %s"), e->name, strerror(errno));
         return;
     }
     struct uact *u = uact_new(U_RENAME);                                /* Ctrl+Z gives the old name back */
@@ -5676,7 +5683,7 @@ static void do_rename(struct app *a, const char *new_name)
         reread_pane(a, other(a));
         go_to(a, p, dir, keep);
     }
-    msg(a, "Renamed to %s", new_name);
+    msg(a, tr("Renamed to %s"), new_name);
 }
 
 static void prompt_start(struct app *a, enum prompt kind, const char *initial)
@@ -5697,7 +5704,7 @@ static void cmd_copy_move(struct app *a, bool move)
     int n = op_targets(a, &names);
     free_names(names, n);
     if (!a->dual || n == 0) {
-        msg(a, "Nothing to %s", move ? "move" : "copy");
+        msg(a, "%s", move ? tr("Nothing to move") : tr("Nothing to copy"));
         return;
     }
     char init[PATH_MAX + 2];
@@ -5713,20 +5720,20 @@ static void cmd_delete(struct app *a, bool hard)
     if (!strcmp(cur(a)->cwd, NET_PREFIX)) {                             /* in the list of servers a delete forgets one */
         const struct entry *e = row_entry(cur(a), cur(a)->sel);
         if (!e || !strcmp(e->name, NET_ASK)) {
-            msg(a, "Select a server to remove it from the list");
+            msg(a, tr("Select a server to remove it from the list"));
             return;
         }
         char nm[64];
         snprintf(nm, sizeof(nm), "%s", e->name);
         net_forget(nm);
         reread(a);
-        msg(a, "%s is not in the list any more", nm);
+        msg(a, tr("%s is not in the list any more"), nm);
         return;
     }
     if (is_net(cur(a)->cwd)) {
         struct netpath np;
         if (net_parse(cur(a)->cwd, &np) && np.level < 2) {
-            msg(a, "Shares cannot be deleted here");
+            msg(a, tr("Shares cannot be deleted here"));
             return;
         }
     }
@@ -5734,7 +5741,7 @@ static void cmd_delete(struct app *a, bool hard)
     int n = op_targets(a, &names);
     free_names(names, n);
     if (!a->dual || n == 0) {
-        msg(a, "Nothing to delete");
+        msg(a, tr("Nothing to delete"));
         return;
     }
     prompt_start(a, hard || in_trash(cur(a)->cwd) || is_net(cur(a)->cwd) ? P_DELETE_HARD : P_DELETE, "");
@@ -5743,7 +5750,7 @@ static void cmd_delete(struct app *a, bool hard)
 static void cmd_mkdir(struct app *a)
 {
     if (cur(a)->found)
-        msg(a, "These are search results: Esc goes back to the folder");
+        msg(a, tr("These are search results: Esc goes back to the folder"));
     else if (a->dual && !job_busy(a))
         prompt_start(a, P_MKDIR, "");
 }
@@ -5755,7 +5762,7 @@ static void cmd_rename(struct app *a)
     if (job_busy(a))
         return;
     if (!a->dual || !e) {
-        msg(a, "Nothing to rename");
+        msg(a, tr("Nothing to rename"));
         return;
     }
     prompt_start(a, P_RENAME, p->found ? base_of(e->name) : e->name);
@@ -5766,7 +5773,7 @@ static void cmd_edit(struct app *a)
     struct pane *p = cur(a);
     const struct entry *e = row_entry(p, p->sel);
     if (!e || e->dir) {
-        msg(a, "Select a file to edit");
+        msg(a, tr("Select a file to edit"));
         return;
     }
     char path[PATH_MAX], err[PATH_MAX + 80];
@@ -5778,7 +5785,7 @@ static void cmd_edit(struct app *a)
             return;
         }
         snprintf(path, sizeof(path), "%s", local);
-        msg(a, "Editing a copy of %s: it is not sent back, copy it over with F5", e->name);
+        msg(a, tr("Editing a copy of %s: it is not sent back, copy it over with F5"), e->name);
     }
     if (ext_is(e->name, "svg") || ext_is(e->name, "svgz") || ext_is(e->name, "ai")) {   /* a vector drawing stays one: the drawing program */
         if (!launch("mellagui-draw", path, workdir(a), err, sizeof(err)))
@@ -5791,7 +5798,7 @@ static void cmd_edit(struct app *a)
         return;
     }
     if (classify(path) != K_TEXT) {
-        msg(a, "%s is not a text file (Enter opens pictures)", e->name);
+        msg(a, tr("%s is not a text file (Enter opens pictures)"), e->name);
         return;
     }
     if (!launch("mellagui-edit", path, workdir(a), err, sizeof(err)))
@@ -5824,14 +5831,14 @@ enum { F_HELP, F_RENAME, F_VIEW, F_EDIT, F_COPY, F_MOVE, F_MKDIR, F_DELETE, F_TE
 
 static void toolbar(const struct app *a, struct rbtn *b)
 {
-    static const char *const labels[N_TOOL] = { "Up", "Home", "Hidden", "Terminal", "Preview", "Trash", "Restore", "Empty", "Network", "Undo", "Redo" };
+    static const char *const labels[N_TOOL] = { N_("Up"), N_("Home"), N_("Hidden"), N_("Terminal"), N_("Preview"), N_("Trash"), N_("Restore"), N_("Empty"), N_("Network"), N_("Undo"), N_("Redo") };
     const uint32_t base[N_TOOL] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_purple, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_red, lm_theme.btn_olive, lm_theme.btn_maroon, lm_theme.btn_deep_teal,
                                     lm_theme.btn_slate, lm_theme.btn_slate };
     const uint32_t hover[N_TOOL] = { lm_theme.btn_blue_lit, lm_theme.btn_green_lit, lm_theme.btn_purple_lit, lm_theme.btn_teal_lit, lm_theme.btn_amber_lit, lm_theme.btn_red_lit, lm_theme.btn_olive_lit, lm_theme.btn_maroon_lit, lm_theme.btn_deep_teal_lit,
                                      lm_theme.btn_slate_lit, lm_theme.btn_slate_lit };
     int x = 8;
     for (int i = 0; i < N_TOOL; i++) {
-        b[i].label = labels[i];
+        b[i].label = tr(labels[i]);
         b[i].base = base[i];
         b[i].hover = hover[i];
         bool on = (i == B_HIDDEN && a->show_hidden) || (i == B_PREVIEW && a->preview) ||
@@ -5840,7 +5847,7 @@ static void toolbar(const struct app *a, struct rbtn *b)
             b[i].base = hover[i];
             b[i].hover = lm_mix_rgb(hover[i], 0xffffff, 0.25);
         }
-        b[i].w = lm_font_text_width(labels[i]) + 20;
+        b[i].w = lm_font_text_width(tr(labels[i])) + 20;
         b[i].x = x;
         if (tool_visible(a, i))                                         /* hidden buttons take no room */
             x += b[i].w + 6;
@@ -5852,13 +5859,13 @@ static int body_x(const struct app *a);
 /* The function key bar: ten buttons side by side, over the whole width at the bottom of the window, or over the panes under their tabs. */
 static void fkeybar(const struct app *a, struct rbtn *b)
 {
-    static const char *const labels[N_FKEY] = { "Help", "Rename", "Preview", "Edit", "Copy", "Move", "Mkdir", "Delete", "Term", "Quit" };
+    static const char *const labels[N_FKEY] = { N_("Help"), N_("Rename"), N_("Preview"), N_("Edit"), N_("Copy"), N_("Move"), N_("Mkdir"), N_("Delete"), N_("Term"), N_("Quit") };
     const uint32_t base[N_FKEY] = { lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_teal, lm_theme.btn_green, lm_theme.btn_orange, lm_theme.btn_blue, lm_theme.btn_red, lm_theme.btn_deep_teal, lm_theme.btn_grey };
     const uint32_t hover[N_FKEY] = { lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_teal_lit, lm_theme.btn_green_lit, lm_theme.btn_orange_lit, lm_theme.btn_blue_lit, lm_theme.btn_red_lit, lm_theme.btn_deep_teal_lit, lm_theme.btn_grey_lit };
     int gap = 4, left = g_nav ? body_x(a) : 0, width = a->win.bw - left - 12;
     int bw = (width - gap * (N_FKEY - 1)) / N_FKEY;
     for (int i = 0; i < N_FKEY; i++) {
-        b[i].label = labels[i];
+        b[i].label = i == F_RENAME ? trc("fkey", "Rename") : tr(labels[i]);        /* (a tenth of the width: a shorter word) */
         b[i].base = (i == F_VIEW && a->preview) ? hover[i] : base[i];
         b[i].hover = hover[i];
         b[i].x = left + 6 + i * (bw + gap);
@@ -5966,21 +5973,21 @@ static void net_connect(struct app *a, const char *text)
             *colon = 0;
         }
         if (!sftp_available()) {
-            msg(a, "SSH servers need sftp (package openssh-client)");
+            msg(a, tr("SSH servers need sftp (package openssh-client)"));
             return;
         }
     }
     if (!host[0] || strchr(host, '/') || strchr(host, '\\') || !smb_name_ok(host)) {
-        msg(a, "That is not a server name");
+        msg(a, tr("That is not a server name"));
         return;
     }
     if (sftp && !sftp_target_ok(user, host)) {
-        msg(a, "That is not a server name");
+        msg(a, tr("That is not a server name"));
         return;
     }
     struct netconn *c = sftp ? net_add_sftp(host, user, port) : net_add(host, user, legacy);
     if (!c) {
-        msg(a, "Too many servers: remove one first (Delete in the list of servers)");
+        msg(a, tr("Too many servers: remove one first (Delete in the list of servers)"));
         return;
     }
     c->keep = true;
@@ -5992,7 +5999,7 @@ static void net_connect(struct app *a, const char *text)
 static void go_network(struct app *a)
 {
     if (!smb_available() && !sftp_available()) {
-        msg(a, "Network drives need smbclient (package smbclient) or sftp (package openssh-client)");
+        msg(a, tr("Network drives need smbclient (package smbclient) or sftp (package openssh-client)"));
         return;
     }
     go_to(a, cur(a), NET_PREFIX, NULL);
@@ -6060,14 +6067,14 @@ static void prompt_accept(struct app *a)
 static const char *prompt_label(enum prompt k)
 {
     switch (k) {
-    case P_GOTO: return "Go to: ";
-    case P_COPY: return "Copy to: ";
-    case P_MOVE: return "Move to: ";
-    case P_MKDIR: return "New folder: ";
-    case P_RENAME: return "Rename to: ";
-    case P_CONNECT: return "Server (name, user@name, sftp://user@name): ";
-    case P_NETUSER: return "User name (empty = guest): ";
-    case P_NETPASS: return "Password: ";
+    case P_GOTO: return tr("Go to: ");
+    case P_COPY: return tr("Copy to: ");
+    case P_MOVE: return tr("Move to: ");
+    case P_MKDIR: return tr("New folder: ");
+    case P_RENAME: return tr("Rename to: ");
+    case P_CONNECT: return tr("Server (name, user@name, sftp://user@name): ");
+    case P_NETUSER: return tr("User name (empty = guest): ");
+    case P_NETPASS: return tr("Password: ");
     case P_DELETE:
     case P_DELETE_HARD:
     case P_REPLACE:
@@ -6208,7 +6215,7 @@ static void handle_key(struct app *a, uint32_t ks)
     }
     if (a->prompt == P_NONE && ks == LM_KS_Escape && a->job) {          /* Esc stops a running copy / move / delete */
         atomic_store(&a->job->cancel, true);
-        msg(a, "Cancelling...");
+        msg(a, tr("Cancelling..."));
         return;
     }
     if (a->prompt != P_NONE) {
@@ -6230,7 +6237,7 @@ static void handle_key(struct app *a, uint32_t ks)
                 char list[200];
                 int cn = lm_complete_path(cur(a)->cwd, a->pbuf, sizeof(a->pbuf), true, list, sizeof(list));
                 if (cn == 0)
-                    msg(a, "Nothing here starts like that");
+                    msg(a, tr("Nothing here starts like that"));
                 else if (cn > 1)
                     msg(a, "%d matches: %s", cn, list);
             }
@@ -6301,7 +6308,7 @@ static void handle_key(struct app *a, uint32_t ks)
         case 'n': if (a->dual) go_network(a); return;
         case 'u': {                                                     /* what eats the disk in this folder */
             if (is_net(cur(a)->cwd)) {
-                msg(a, "Disk usage is for folders on this computer");
+                msg(a, tr("Disk usage is for folders on this computer"));
                 return;
             }
             char err[PATH_MAX + 80];
@@ -6895,11 +6902,11 @@ static void tab_title(const char *dir, char *out, size_t n)
     const char *h = getenv("HOME");
     char trash[PATH_MAX];
     if (h && !strcmp(dir, h)) {
-        snprintf(out, n, "Home");
+        snprintf(out, n, tr("Home"));
     } else if (!strcmp(dir, NET_PREFIX)) {
-        snprintf(out, n, "Network");
+        snprintf(out, n, tr("Network"));
     } else if (trash_files_dir(trash, sizeof(trash)) && !strcmp(dir, trash)) {
-        snprintf(out, n, "Trash");
+        snprintf(out, n, tr("Trash"));
     } else {
         size_t l = strlen(dir);
         while (l > 1 && dir[l - 1] == '/')
@@ -6973,7 +6980,7 @@ static void paint_tab_hint(struct wlwin *w, const struct app *a)
 {
     if (!a->tdrag.active || !a->tdrag.moved || !a->tdrag.out)
         return;
-    const char *hint = tab_drag_to_other(a) ? "Let go: move to this pane" : "Let go: open in a new window";
+    const char *hint = tab_drag_to_other(a) ? tr("Let go: move to this pane") : tr("Let go: open in a new window");
     int hw = lm_font_text_width(hint) + 20, hx = LM_CLAMP((int)a->tdrag.x - hw / 2, 2, LM_MAX(w->bw - hw - 2, 2)), hy = LM_CLAMP((int)a->tdrag.y + 14, 2, LM_MAX(w->bh - 26, 2));
     wlwin_round_fill(w, hx, hy, hw, 22, 11, lm_theme.accent);
     wlwin_text(w, hx + 10, hy + 3, hint, 1, lm_theme.ink, 0);
@@ -7077,9 +7084,9 @@ static void sort_by(struct app *a, struct pane *p, int key)
         p->sort_desc = key != SORT_NAME;
     }
     pane_resort(p);
-    msg(a, "Sorted by %s, %s", key == SORT_NAME ? "name" : key == SORT_SIZE ? "size" : "date",
-        key == SORT_NAME ? (p->sort_desc ? "Z to A" : "A to Z") : key == SORT_SIZE ? (p->sort_desc ? "biggest first" : "smallest first") :
-                                                                            (p->sort_desc ? "newest first" : "oldest first"));
+    msg(a, tr("Sorted by %s, %s"), key == SORT_NAME ? tr("name") : key == SORT_SIZE ? tr("size") : tr("date"),
+        key == SORT_NAME ? (p->sort_desc ? tr("Z to A") : tr("A to Z")) : key == SORT_SIZE ? (p->sort_desc ? tr("biggest first") : tr("smallest first")) :
+                                                                            (p->sort_desc ? tr("newest first") : tr("oldest first")));
     a->win.redraw = true;
 }
 
@@ -7095,7 +7102,7 @@ static struct colhead colhead_of(const struct pane *p, int x0, int pw, bool scro
     h.cols = pw >= 440 ? 3 : pw >= 260 ? 2 : 1;
     h.time_x = h.right - 140;
     h.size_x = h.cols == 3 ? h.right - 250 : h.right - 86;
-    h.name_x = h.size_x - 12 - lm_font_text_width("Name") - 14;      /* (room for the arrow) */
+    h.name_x = h.size_x - 12 - lm_font_text_width(tr("Name")) - 14;      /* (room for the arrow) */
     (void)p;
     return h;
 }
@@ -7103,11 +7110,11 @@ static struct colhead colhead_of(const struct pane *p, int x0, int pw, bool scro
 /* A column's label, and when it is the one sorted by, a small triangle after it: up = smallest / oldest / A first, down = the other way round. */
 static void paint_sort_label(struct wlwin *w, const struct pane *p, int key, int x, int y, uint32_t col)
 {
-    static const char *const names[3] = { "Name", "Size", "Modified" };
-    wlwin_text(w, x, y, names[key], 1, col, 0);
+    static const char *const names[3] = { N_("Name"), N_("Size"), N_("Modified") };
+    wlwin_text(w, x, y, tr(names[key]), 1, col, 0);
     if (p->sort != key)
         return;
-    int ax = x + lm_font_text_width(names[key]) + 5, ay = y + (LM_FONT_H - 4) / 2;
+    int ax = x + lm_font_text_width(tr(names[key])) + 5, ay = y + (LM_FONT_H - 4) / 2;
     for (int r = 0; r < 4; r++)                                         /* rows 1, 3, 5 and 7 px wide */
         wlwin_fill(w, ax + (p->sort_desc ? r : 3 - r), ay + (p->sort_desc ? r : r), p->sort_desc ? 7 - 2 * r : 1 + 2 * r, 1, col);
 }
@@ -7302,13 +7309,13 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
     int room = (labels ? ch.name_x - x0 - 16 : pw - 16) - (nm && !labels ? 80 : 0);
     char shown[PATH_MAX + 4];
     if (g_nav)
-        head_path(p->cwd, p->found ? room - lm_font_text_width("Found in ") : room, shown, sizeof(shown));
+        head_path(p->cwd, p->found ? room - lm_font_text_width(tr("Found in ")) : room, shown, sizeof(shown));
     else
         snprintf(shown, sizeof(shown), "%s", p->cwd);
     if (p->found) {
         char t[PATH_MAX + 4];
         snprintf(t, sizeof(t), "%s", shown);
-        snprintf(shown, sizeof(shown), "Found in %.*s", PATH_MAX - 16, t);
+        snprintf(shown, sizeof(shown), tr("Found in %.*s"), PATH_MAX - 16, t);
     }
     wlwin_text(w, x0 + 8, hy + 3, shown, 1, active && a->dual ? lm_theme.text_bright : COL_DIM, g_nav ? room : room + (labels ? 8 : 0));
     if (labels) {
@@ -7320,7 +7327,7 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
     }
     if (nm && !labels) {
         char mk[32];
-        snprintf(mk, sizeof(mk), "%d marked", nm);
+        snprintf(mk, sizeof(mk), tr("%d marked"), nm);
         wlwin_text(w, x0 + pw - 8 - lm_font_text_width(mk), hy + 3, mk, 1, COL_MARK, 0);
     }
     wlwin_fill(w, x0, list_y - 1, pw, 1, COL_BAR);
@@ -7365,7 +7372,7 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
     }
     if (p->found && !p->n) {                                            /* nothing in the list: why */
         const struct found *f = p->found;
-        const char *t = f->due || f->run ? "Searching..." : !f->query[0] ? "Type a part of a name (* and ?: a pattern)" : "Nothing found";
+        const char *t = f->due || f->run ? tr("Searching...") : !f->query[0] ? tr("Type a part of a name (* and ?: a pattern)") : tr("Nothing found");
         int tw = lm_font_text_width(t);
         wlwin_text(w, x0 + LM_MAX((pw - tw) / 2, 8), list_y + 30, t, 1, COL_DIM, pw - 16);
     }
@@ -7483,7 +7490,7 @@ static void *vjob_main(void *arg)
             if (open_[0] || open_[1]) {                                  /* too slow: give up (SIGCHLD is ignored here, the child goes away by itself) */
                 kill(-pid, SIGKILL);
                 kill(pid, SIGKILL);
-                snprintf(j->err, sizeof(j->err), "no preview: it took too long");
+                snprintf(j->err, sizeof(j->err), tr("no preview: it took too long"));
                 j->info[0] = 0;
             }
             dst[0][len[0]] = 0;
@@ -7540,7 +7547,7 @@ static bool video_poll(struct preview *pv)
             } else {
                 int cap = 0;
                 pv->kind = PV_ERROR;
-                pv_linef(pv, &cap, "%s", g_vj.err[0] ? g_vj.err : "no preview of this video");
+                pv_linef(pv, &cap, "%s", g_vj.err[0] ? g_vj.err : tr("no preview of this video"));
             }
         }
         unlink(g_vj.out);
@@ -7553,7 +7560,8 @@ static bool video_poll(struct preview *pv)
         g_vj.net = is_net(pv->want);
         if (g_vj.net) {                                                       /* the thread gets its own copy of what it needs */
             struct netpath np;
-            char why[SMB_ERR] = "bad network address";
+            char why[SMB_ERR];
+            snprintf(why, sizeof(why), "%s", tr("bad network address"));
             const struct smb_conn *c = net_parse(pv->want, &np) ? net_conn(&np, why, sizeof(why)) : NULL;
             if (!c) {
                 int cap = 0;
@@ -7571,7 +7579,7 @@ static bool video_poll(struct preview *pv)
         else {
             int cap = 0;
             pv->kind = PV_ERROR;
-            pv_linef(pv, &cap, "no preview: cannot start a thread");
+            pv_linef(pv, &cap, tr("no preview: cannot start a thread"));
             return false;
         }
     }
@@ -7776,7 +7784,7 @@ static bool vp_start(struct app *a, uint64_t ms)
     }
     if (!v->fbuf) {
         v->fw = v->fh = 0;
-        snprintf(v->err, sizeof(v->err), "out of memory");
+        snprintf(v->err, sizeof(v->err), tr("out of memory"));
         return false;
     }
     v->err[0] = 0;
@@ -7864,7 +7872,7 @@ static void vp_tick(struct app *a)
             if (r < 0) {                                                 /* ffmpeg has no more: the end (or it could not read the place) */
                 bool none = !v->shown;
                 if (none && !v->err[0])
-                    snprintf(v->err, sizeof(v->err), "ffmpeg could not decode it");
+                    snprintf(v->err, sizeof(v->err), tr("ffmpeg could not decode it"));
                 ffdec_close(v->fd);
                 v->fd = NULL;
                 v->wait_first = false;
@@ -7964,13 +7972,13 @@ static void paint_transport(struct wlwin *w, struct app *a, int x0, int pw, stru
     (void)x0;
     bool playing = mine && a->snd_playing;
     wlwin_drop(w, play.x, play.y, play.w, play.h, lm_button_radius(play.h / 2), playing ? lm_theme.btn_amber : lm_theme.btn_green);
-    const char *lab = playing ? "Pause" : "Play";
+    const char *lab = playing ? tr("Pause") : tr("Play");
     wlwin_text(w, play.x + (play.w - lm_font_text_width(lab)) / 2, play.y + (play.h - LM_FONT_H) / 2, lab, 1, lm_theme.on_colour, 0);
     uint64_t pos = mine ? snd_pos(a) : 0;
     char t1[16], t2[16], clk[80];
     fmt_clock(t1, sizeof(t1), pos);
     fmt_clock(t2, sizeof(t2), len);
-    snprintf(clk, sizeof(clk), "%s / %s%s", t1, t2, playing && (a->snd_dead || ffaudio_players() == 0) ? "   (no sound player)" : "");
+    snprintf(clk, sizeof(clk), "%s / %s%s", t1, t2, playing && (a->snd_dead || ffaudio_players() == 0) ? tr("   (no sound player)") : "");
     wlwin_text(w, play.x + play.w + 12, time_y, clk, 1, COL_FG, pw - play.w - 40);
     wlwin_round_fill(w, bar.x, bar.y, bar.w, bar.h, bar.h / 2, lm_theme.divider);
     if (len && pos)
@@ -8020,7 +8028,7 @@ static void paint_audio(struct wlwin *w, struct app *a, int x0, int pw, int list
         snd_text_c(w, x0, pw, u.who_y, who, false, COL_FG);
     char tech[120], rate[24] = "", ch[24] = "", kb[24] = "";
     if (pv->ai.rate)
-        snprintf(rate, sizeof(rate), "  %d Hz", pv->ai.rate);
+        snprintf(rate, sizeof(rate), tr("  %d Hz"), pv->ai.rate);
     if (pv->ai.channels[0])
         snprintf(ch, sizeof(ch), "  %s", pv->ai.channels);
     if (pv->ai.kbps)
@@ -8030,9 +8038,9 @@ static void paint_audio(struct wlwin *w, struct app *a, int x0, int pw, int list
     bool mine = !strcmp(a->snd_path, pv->want);
     paint_transport(w, a, x0, pw, u.play, u.bar, u.time_y, mine, pv->ai.duration_ms);
     if (ffaudio_players() == 0)
-        wlwin_text(w, x0 + 14, u.bar.y + 22, "No sound player found (pw-cat, paplay or aplay) or no ffmpeg", 1, COL_DIM, pw - 28);
+        wlwin_text(w, x0 + 14, u.bar.y + 22, tr("No sound player found (pw-cat, paplay or aplay) or no ffmpeg"), 1, COL_DIM, pw - 28);
     else
-        wlwin_text(w, x0 + 14, u.bar.y + 22, "Click the cover or Ctrl+P to play, click the bar to seek, Enter opens the player", 1, COL_DIM, pw - 28);
+        wlwin_text(w, x0 + 14, u.bar.y + 22, tr("Click the cover or Ctrl+P to play, click the bar to seek, Enter opens the player"), 1, COL_DIM, pw - 28);
 }
 
 struct vid_ui {
@@ -8081,7 +8089,7 @@ static void paint_video(struct wlwin *w, struct app *a, int x0, int pw, int list
     if (mine && v->err[0] && !a->snd_playing)
         wlwin_text(w, x0 + 14, u.hint_y, v->err, 1, COL_ERR, pw - 28);
     else
-        wlwin_text(w, x0 + 14, u.hint_y, "Click the picture or Ctrl+P to play, click the bar to seek, Enter opens the viewer", 1, COL_DIM, pw - 28);
+        wlwin_text(w, x0 + 14, u.hint_y, tr("Click the picture or Ctrl+P to play, click the bar to seek, Enter opens the viewer"), 1, COL_DIM, pw - 28);
 }
 
 /* Where the Markdown page of the preview pane starts: page position = window position - (ox, oy). */
@@ -8192,7 +8200,7 @@ static void pv_header(struct wlwin *w, struct app *a, int x0, int pw, int list_y
     if (pv->kind != PV_NONE && pv->loaded)
         snprintf(head, sizeof(head), "%s  -  %s", pv->title, pv->info);
     else
-        snprintf(head, sizeof(head), "Preview");
+        snprintf(head, sizeof(head), tr("Preview"));
     wlwin_text(w, x0 + 8, head_top() + 3, head, 1, COL_DIM, pw - 16);
     wlwin_fill(w, x0, list_y - 1, pw, 1, COL_BAR);
 }
@@ -8265,13 +8273,13 @@ static bool places_refresh(struct app *a)
     else
         snprintf(conf, sizeof(conf), "%s/.config", home);
     int head = g_nplaces;
-    place_add(FP_HEAD, "Places", "");
-    place_listed(FP_HOME, "Home", home);
+    place_add(FP_HEAD, tr("Places"), "");
+    place_listed(FP_HOME, tr("Home"), home);
     int n = fplaces_user_dirs(home, conf, found, 16);
     for (int i = 0; i < n; i++)
         place_own(&found[i]);
     if (trash_files_dir(trash, sizeof(trash)))
-        place_listed(FP_TRASH, "Trash", trash);
+        place_listed(FP_TRASH, tr("Trash"), trash);
     for (int i = 0; i < g_prefs.nadd; i++) {                            /* the user's own */
         const char *path = g_prefs.add[i], *base = strrchr(path, '/');
         size_t len = strlen(path);
@@ -8290,21 +8298,21 @@ static bool places_refresh(struct app *a)
     }
     place_heading_done(head);
     head = g_nplaces;
-    place_add(FP_HEAD, "MellaGUI", "");                                 /* the folders the programs fill */
+    place_add(FP_HEAD, tr("MellaGUI"), "");                                 /* the folders the programs fill */
     n = fplaces_app_dirs(home, found, 16);
     for (int i = 0; i < n; i++)
         place_own(&found[i]);
     place_heading_done(head);
     const char *mounts = getenv("MELLAGUI_FILES_MOUNTS");
     head = g_nplaces;
-    place_add(FP_HEAD, "Devices", "");
+    place_add(FP_HEAD, tr("Devices"), "");
     n = fplaces_disks(mounts && *mounts ? mounts : "/proc/self/mounts", found, 16);
     for (int i = 0; i < n; i++)
         place_own(&found[i]);
     place_heading_done(head);
     head = g_nplaces;
-    place_add(FP_HEAD, "Network", "");
-    place_listed(FP_NETWORK, "Network", NET_PREFIX);
+    place_add(FP_HEAD, tr("Network"), "");
+    place_listed(FP_NETWORK, tr("Network"), NET_PREFIX);
     net_load();
     for (int i = 0; i < g_nnet; i++) {
         if (!g_net[i].saved)
@@ -8400,7 +8408,7 @@ static void places_change(struct app *a, enum place_change what, const char *pat
 {
     char file[PATH_MAX], shown[PATH_MAX];
     if (!prefs_path(file, sizeof(file))) {
-        msg(a, "There is no place to keep this (HOME is not set)");
+        msg(a, tr("There is no place to keep this (HOME is not set)"));
         return;
     }
     snprintf(shown, sizeof(shown), "%s", path);                         /* (`path` may point into the list that is made again) */
@@ -8408,7 +8416,7 @@ static void places_change(struct app *a, enum place_change what, const char *pat
     if (what == PC_ADD)
         for (int i = 0; i < g_nplaces; i++)
             if (g_places[i].kind != FP_HEAD && !strcmp(g_places[i].path, shown)) {
-                msg(a, "%s is in Places already", g_places[i].label);
+                msg(a, tr("%s is in Places already"), g_places[i].label);
                 return;
             }
     enum fplaces_result r = FPL_OK;
@@ -8419,17 +8427,17 @@ static void places_change(struct app *a, enum place_change what, const char *pat
     else
         fplaces_prefs_restore(&g_prefs);
     if (r == FPL_FULL)
-        msg(a, "Places is full: take something out first");
+        msg(a, tr("Places is full: take something out first"));
     else if (r == FPL_BAD)
-        msg(a, "That cannot be a place");
+        msg(a, tr("That cannot be a place"));
     else if (fplaces_prefs_save(file, &g_prefs) < 0)
-        msg(a, "Cannot write %s: %s", file, strerror(errno));
+        msg(a, tr("Cannot write %s: %s"), file, strerror(errno));
     else if (what == PC_ADD)
-        msg(a, "Added to Places: %s (a right click there takes it out)", shown);
+        msg(a, tr("Added to Places: %s (a right click there takes it out)"), shown);
     else if (what == PC_REMOVE)
-        msg(a, "Taken out of Places: %s", shown);
+        msg(a, tr("Taken out of Places: %s"), shown);
     else
-        msg(a, "What was taken out of Places is back");
+        msg(a, tr("What was taken out of Places is back"));
     places_refresh(a);
     a->win.redraw = true;
 }
@@ -8445,16 +8453,16 @@ static void places_menu(struct app *a, int x, int y)
 {
     prefs_read();
     int i = place_at(a, x, y);
-    const char *back = g_prefs.nhide ? "Show removed places" : "~Show removed places";
+    const char *back = g_prefs.nhide ? tr("Show removed places") : tr("~Show removed places");
     char entries[200];
     if (i >= 0) {
         snprintf(a->menu_place, sizeof(a->menu_place), "%s", g_places[i].path);
         a->menu_kind = 4;
         bool pluggable = g_places[i].kind == FP_DISK && (!strncmp(g_places[i].path, "/media/", 7) || !strncmp(g_places[i].path, "/run/media/", 11));
-        snprintf(entries, sizeof(entries), "Open\nRemove from Places\nAdd this folder to Places\n%s\nOpen in new tab%s", back, pluggable ? "\nSafely remove" : "");
+        snprintf(entries, sizeof(entries), tr("Open\nRemove from Places\nAdd this folder to Places\n%s\nOpen in new tab%s"), back, pluggable ? tr("\nSafely remove") : "");
     } else {
         a->menu_kind = 5;
-        snprintf(entries, sizeof(entries), "Add this folder to Places\n%s", back);
+        snprintf(entries, sizeof(entries), tr("Add this folder to Places\n%s"), back);
     }
     wlwin_menu(&a->win, entries);
     a->win.redraw = true;
@@ -8596,11 +8604,11 @@ static void term_hide(struct app *a)
 static void term_show(struct app *a, bool focus)
 {
     if (!g_nav || !a->dual) {
-        msg(a, "The terminal panel comes with the rail layout");
+        msg(a, tr("The terminal panel comes with the rail layout"));
         return;
     }
     if (!a->tp && !(a->tp = tp_new())) {
-        msg(a, "Out of memory");
+        msg(a, tr("Out of memory"));
         return;
     }
     if (a->term_zoom)
@@ -8610,7 +8618,7 @@ static void term_show(struct app *a, bool focus)
     tp_place(a->tp, body_x(a), term_y(a) + 0, a->win.bw - body_x(a), term_h(a));
     if (!tp_start(a->tp, dir ? dir : home)) {
         term_hide(a);
-        msg(a, "Cannot start a shell: %s", strerror(errno));
+        msg(a, tr("Cannot start a shell: %s"), strerror(errno));
         return;
     }
     a->term_focus = focus;
@@ -8632,7 +8640,7 @@ static void term_zoom_step(struct app *a, int step)
     int z = step ? tp_zoom(a->tp) + 10 * step : 100;
     tp_set_zoom(a->tp, z);
     a->term_zoom = tp_zoom(a->tp) == 100 ? 0 : tp_zoom(a->tp);
-    msg(a, "Terminal text %d %%", tp_zoom(a->tp));
+    msg(a, tr("Terminal text %d %%"), tp_zoom(a->tp));
 }
 
 static void term_copy(struct app *a)
@@ -8711,7 +8719,7 @@ static bool term_button(struct app *a, uint32_t button, bool down)
     } else if (button == 273) {
         a->term_focus = true;
         a->menu_kind = 6;
-        wlwin_menu(&a->win, tp_has_selection(a->tp) ? "Copy\nPaste\nOpen a terminal window here\nHide the terminal" : "~Copy\nPaste\nOpen a terminal window here\nHide the terminal");
+        wlwin_menu(&a->win, tp_has_selection(a->tp) ? tr("Copy\nPaste\nOpen a terminal window here\nHide the terminal") : tr("~Copy\nPaste\nOpen a terminal window here\nHide the terminal"));
     }
     a->win.redraw = true;
     return true;
@@ -8777,13 +8785,13 @@ static void crumbs_of(const char *dir, struct navbar *nb)
     size_t at;
     if (is_net(dir)) {
         const char *prefix = !strncmp(dir, SFTP_PREFIX, strlen(SFTP_PREFIX)) ? SFTP_PREFIX : NET_PREFIX;
-        crumb_add(nb, "Network", 7, NET_PREFIX);
+        crumb_add(nb, tr("Network"), 7, NET_PREFIX);
         at = strlen(prefix);
     } else if (trash_files_dir(trash, sizeof(trash)) && path_inside(dir, trash)) {
-        crumb_add(nb, "Trash", 5, trash);
+        crumb_add(nb, tr("Trash"), 5, trash);
         at = strlen(trash);
     } else if (strcmp(home, "/") && path_inside(dir, home)) {
-        crumb_add(nb, "Home", 4, home);
+        crumb_add(nb, tr("Home"), 4, home);
         at = strlen(home);
     } else {
         crumb_add(nb, "/", 1, "/");
@@ -8810,12 +8818,12 @@ static void nav_layout(const struct app *a, struct navbar *nb)
     x += nb->back.w + 4;
     nb->fwd = (struct lm_rect){ .x = x, .y = y, .w = h + 4, .h = h };
     x += nb->fwd.w + 8;
-    int sw = lm_font_text_width("Split") + 40, pw = lm_font_text_width("Places") + 40;
+    int sw = lm_font_text_width(tr("Split")) + 40, pw = lm_font_text_width(tr("Places")) + 40;
     nb->split = (struct lm_rect){ .x = a->win.bw - 6 - sw, .y = y, .w = sw, .h = h };
     nb->places = (struct lm_rect){ .x = nb->split.x - 6 - pw, .y = y, .w = pw, .h = h };
-    int vw = lm_font_text_width("Icons") + 40;
+    int vw = lm_font_text_width(tr("Icons")) + 40;
     nb->view = (struct lm_rect){ .x = nb->places.x - 6 - vw, .y = y, .w = vw, .h = h };
-    int tw = lm_font_text_width("Terminal") + 40;
+    int tw = lm_font_text_width(tr("Terminal")) + 40;
     nb->term = (struct lm_rect){ .x = nb->view.x - 6 - tw, .y = y, .w = tw, .h = h };
     nb->search = (struct lm_rect){ .x = nb->term.x - 6 - (h + 10), .y = y, .w = h + 10, .h = h };
     nb->field = (struct lm_rect){ .x = x, .y = y - 1, .w = LM_MAX(nb->search.x - 8 - x, 40), .h = h + 2 };
@@ -8977,20 +8985,20 @@ static void paint_nav(struct wlwin *w, struct app *a)
     int cy = nb.places.y + nb.places.h / 2;
     wlrail_box(w, nb.places.x + 10, cy - 6, 16, 12, lm_theme.on_colour);
     wlwin_fill(w, nb.places.x + 15, cy - 6, 2, 12, lm_theme.on_colour);
-    wlwin_text(w, nb.places.x + 31, nb.places.y + (nb.places.h - LM_FONT_H) / 2, "Places", 1, lm_theme.on_colour, 0);
+    wlwin_text(w, nb.places.x + 31, nb.places.y + (nb.places.h - LM_FONT_H) / 2, tr("Places"), 1, lm_theme.on_colour, 0);
     wlrail_box(w, nb.split.x + 10, cy - 6, 16, 12, lm_theme.on_colour);
     wlwin_fill(w, nb.split.x + 17, cy - 6, 2, 12, lm_theme.on_colour);
-    wlwin_text(w, nb.split.x + 31, nb.split.y + (nb.split.h - LM_FONT_H) / 2, "Split", 1, lm_theme.on_colour, 0);
+    wlwin_text(w, nb.split.x + 31, nb.split.y + (nb.split.h - LM_FONT_H) / 2, tr("Split"), 1, lm_theme.on_colour, 0);
     bool icons = a->pane[a->act].view == VIEW_ICONS;
     nav_drop(w, &nb.view, a->hover == H_VIEW, false, icons ? lm_theme.btn_purple_lit : lm_theme.btn_purple, lm_theme.btn_purple_lit);
     for (int i = 0; i < 4; i++)                                         /* four small squares */
         wlwin_fill(w, nb.view.x + 11 + (i % 2) * 8, cy - 6 + (i / 2) * 7, 6, 5, lm_theme.on_colour);
-    wlwin_text(w, nb.view.x + 31, nb.view.y + (nb.view.h - LM_FONT_H) / 2, "Icons", 1, lm_theme.on_colour, 0);
+    wlwin_text(w, nb.view.x + 31, nb.view.y + (nb.view.h - LM_FONT_H) / 2, tr("Icons"), 1, lm_theme.on_colour, 0);
     nav_drop(w, &nb.term, a->hover == H_TERM, false, a->term_on ? lm_theme.btn_teal_lit : lm_theme.btn_teal, lm_theme.btn_teal_lit);
     wlrail_box(w, nb.term.x + 10, cy - 6, 16, 12, lm_theme.on_colour);
     chevron(w, nb.term.x + 15, cy - 1, 1, lm_theme.on_colour);
     wlwin_fill(w, nb.term.x + 19, cy + 2, 4, 2, lm_theme.on_colour);
-    wlwin_text(w, nb.term.x + 31, nb.term.y + (nb.term.h - LM_FONT_H) / 2, "Terminal", 1, lm_theme.on_colour, 0);
+    wlwin_text(w, nb.term.x + 31, nb.term.y + (nb.term.h - LM_FONT_H) / 2, tr("Terminal"), 1, lm_theme.on_colour, 0);
     bool looking = a->pane[a->act].found != NULL;
     uint32_t sc = looking ? lm_theme.btn_blue_lit : lm_theme.btn_blue;
     nav_drop(w, &nb.search, a->hover == H_SEARCH, false, sc, lm_theme.btn_blue_lit);
@@ -9035,7 +9043,7 @@ static void find_layout(const struct app *a, int i, struct findbar *fb)
     pane_rect(a, i, &x0, &pw);
     int y = TOOL_H + g_tabs_h + 3, h = FIND_H - 6;
     fb->narrow = pw < 330;
-    int hw = lm_font_text_width(fb->narrow ? "~" : "Home") + 16, cw = lm_font_text_width(fb->narrow ? "Txt" : "Contents") + 16;
+    int hw = lm_font_text_width(fb->narrow ? "~" : tr("Home")) + 16, cw = lm_font_text_width(fb->narrow ? tr("Txt") : tr("Contents")) + 16;
     fb->close = (struct lm_rect){ .x = x0 + pw - 5 - h, .y = y, .w = h, .h = h };
     fb->home = (struct lm_rect){ .x = fb->close.x - 4 - hw, .y = y, .w = hw, .h = h };
     fb->contents = (struct lm_rect){ .x = fb->home.x - 4 - cw, .y = y, .w = cw, .h = h };
@@ -9067,11 +9075,11 @@ static void paint_find(struct wlwin *w, struct app *a, int i)
     magnifier(w, fb.field.x + 12, fb.field.y + fb.field.h / 2 - 1, COL_DIM, COL_BG);
     int tx = fb.field.x + FIND_TEXT_X, ty = fb.field.y + (fb.field.h - LM_FONT_H) / 2, room = LM_MAX(fb.field.w - FIND_TEXT_X - 6, 1);
     if (!f->query[0] && !focus)
-        wlwin_text(w, tx, ty, "Search", 1, COL_DIM, room);
+        wlwin_text(w, tx, ty, tr("Search"), 1, COL_DIM, room);
     else
         wltext_paint(w, tx, ty, room, f->query, focus, COL_FG, lm_theme.button_hover, COL_FG);
-    find_button(w, a, &fb.contents, fb.narrow ? "Txt" : "Contents", f->contents);
-    find_button(w, a, &fb.home, fb.narrow ? "~" : "Home", f->home);
+    find_button(w, a, &fb.contents, fb.narrow ? tr("Txt") : tr("Contents"), f->contents);
+    find_button(w, a, &fb.home, fb.narrow ? "~" : tr("Home"), f->home);
     find_button(w, a, &fb.close, "x", false);
 }
 
@@ -9181,19 +9189,20 @@ static void status_summary(const struct app *a, char *out, size_t n)
                 msize += e->size;
         }
     }
-    int k = snprintf(out, n, "%d folder%s, %d file%s", dirs, dirs == 1 ? "" : "s", files, files == 1 ? "" : "s");
+    int k = snprintf(out, n, trn("%d folder, ", "%d folders, ", dirs), dirs);
+    k += snprintf(out + k, n - (size_t)k, trn("%d file", "%d files", files), files);
     if (p->found) {
         const struct found *f = p->found;
-        k = snprintf(out, n, "%d found%s", p->n, f->st.cut ? " (it stopped there)" : "");
+        k = snprintf(out, n, tr("%d found%s"), p->n, f->st.cut ? tr(" (it stopped there)") : "");
         if (f->run && k > 0 && (size_t)k < n)
-            k += snprintf(out + k, n - (size_t)k, "   searching: %ld folder%s", f->st.folders, f->st.folders == 1 ? "" : "s");
+            k += snprintf(out + k, n - (size_t)k, trn("   searching: %ld folder", "   searching: %ld folders", (long)f->st.folders), f->st.folders);
         else if (f->st.unread && k > 0 && (size_t)k < n)
-            k += snprintf(out + k, n - (size_t)k, "   %ld folder%s could not be read", f->st.unread, f->st.unread == 1 ? "" : "s");
+            k += snprintf(out + k, n - (size_t)k, trn("   %ld folder could not be read", "   %ld folders could not be read", (long)f->st.unread), f->st.unread);
     }
     if (marked && k > 0 && (size_t)k < n) {
         char sz[32];
         human_size((off_t)msize, sz, sizeof(sz));
-        k += snprintf(out + k, n - (size_t)k, ", %d marked (%s)", marked, sz);
+        k += snprintf(out + k, n - (size_t)k, tr(", %d marked (%s)"), marked, sz);
     }
     if (p->found)
         return;
@@ -9206,7 +9215,7 @@ static void status_summary(const struct app *a, char *out, size_t n)
         if (!is_net(p->cwd) && statvfs(p->cwd, &sv) == 0 && sv.f_blocks) {
             char sz[32];
             human_size((off_t)((long long)sv.f_bavail * (long long)sv.f_frsize), sz, sizeof(sz));
-            snprintf(free_text, sizeof(free_text), "   |   %s free", sz);
+            snprintf(free_text, sizeof(free_text), tr("   |   %s free"), sz);
         }
         snprintf(of, sizeof(of), "%s", p->cwd);
         at = lm_mono_ms();
@@ -9519,11 +9528,11 @@ static void paint_preview(struct wlwin *w, struct app *a, int idx)
         return;
     }
     if (pv->kind == PV_NONE) {
-        wlwin_text(w, x0 + 10, list_y + 6, "Nothing to show", 1, COL_DIM, pw - 20);
+        wlwin_text(w, x0 + 10, list_y + 6, tr("Nothing to show"), 1, COL_DIM, pw - 20);
         return;
     }
     if (pv->kind == PV_VIDEO_WAIT) {
-        wlwin_text(w, x0 + 10, list_y + 6, "Reading the video...", 1, COL_DIM, pw - 20);
+        wlwin_text(w, x0 + 10, list_y + 6, tr("Reading the video..."), 1, COL_DIM, pw - 20);
         return;
     }
     if (pv->kind == PV_AUDIO) {
@@ -9584,49 +9593,49 @@ static void paint_preview(struct wlwin *w, struct app *a, int idx)
             wlwin_text_cells(w, x0 + 8, list_y + 2 + r * LM_FONT_H, s, 1, col, pw - 16);
     }
     if (pv->nlines == 0)
-        wlwin_text(w, x0 + 10, list_y + 6, pv->kind == PV_DIR ? "An empty folder" : "An empty file", 1, COL_DIM, pw - 20);
+        wlwin_text(w, x0 + 10, list_y + 6, pv->kind == PV_DIR ? tr("An empty folder") : tr("An empty file"), 1, COL_DIM, pw - 20);
 }
 
 static void paint_help(struct wlwin *w)
 {
     static const char *const lines[] = {
-        "File manager keys",
+        N_("File manager keys"),
         "",
-        "Tab               the other pane",
-        "Enter / Right     open (a folder: go in); Backspace / Left: up",
-        "Insert / Space    mark a file, then move down",
-        "Ctrl+click        mark or unmark a file",
-        "Shift+click       mark a run of files (Shift+arrows too)",
-        "Ctrl+A, Esc       mark all, forget the marks",
-        "Drag              a frame around files (start beside the names; Ctrl adds)",
-        "F2                rename the file under the cursor",
-        "F3 / Ctrl+Q       preview of the file under the cursor in the other pane",
-        "F4                edit a text file, a picture or a drawing (SVG)",
-        "F5 / F6           copy / move to the other pane's folder (the name is editable)",
-        "F7                new folder",
-        "F8 / Delete       move to the trash (asks first); Shift+F8: delete for good",
-        "Ctrl+Z            undo the last copy, move, rename, new folder, delete to the trash or put back",
-        "Ctrl+Shift+Z / Ctrl+Y   redo what was undone (a delete for good cannot be undone)",
-        "Ctrl+B            open the trash; in it, Alt+R / Restore puts the marked files back",
-        "Ctrl+E / Empty    delete everything in the trash for good (asks first)",
-        "F9 / Ctrl+T       a terminal in this folder",
+        N_("Tab               the other pane"),
+        N_("Enter / Right     open (a folder: go in); Backspace / Left: up"),
+        N_("Insert / Space    mark a file, then move down"),
+        N_("Ctrl+click        mark or unmark a file"),
+        N_("Shift+click       mark a run of files (Shift+arrows too)"),
+        N_("Ctrl+A, Esc       mark all, forget the marks"),
+        N_("Drag              a frame around files (start beside the names; Ctrl adds)"),
+        N_("F2                rename the file under the cursor"),
+        N_("F3 / Ctrl+Q       preview of the file under the cursor in the other pane"),
+        N_("F4                edit a text file, a picture or a drawing (SVG)"),
+        N_("F5 / F6           copy / move to the other pane's folder (the name is editable)"),
+        N_("F7                new folder"),
+        N_("F8 / Delete       move to the trash (asks first); Shift+F8: delete for good"),
+        N_("Ctrl+Z            undo the last copy, move, rename, new folder, delete to the trash or put back"),
+        N_("Ctrl+Shift+Z / Ctrl+Y   redo what was undone (a delete for good cannot be undone)"),
+        N_("Ctrl+B            open the trash; in it, Alt+R / Restore puts the marked files back"),
+        N_("Ctrl+E / Empty    delete everything in the trash for good (asks first)"),
+        N_("F9 / Ctrl+T       a terminal in this folder"),
         "F10               quit",
         "",
-        "Copy, move and delete take the marked files, else the one under the cursor.",
-        "A file that exists is only replaced after asking (Enter replaces, S skips, Esc cancels). They run in the background: Esc cancels.",
-        "In the question of F5 / F6 / Ctrl+L, Tab completes the names.",
-        "Ctrl+H hidden files   Ctrl+R reread   Ctrl+L type a path",
-        "Alt+Left / Right  back / forward   Ctrl+S one or two panes   Ctrl+G Places",
-        "Ctrl+I            icons or list; their size: Ctrl+plus / minus / 0 or Ctrl+wheel",
-        "Ctrl+D            this folder into Places (a right click there takes places out)",
-        "F12               the terminal under the panes; Shift+F12 the keyboard to it and back",
-        "Ctrl+F            search here and below; Enter / Down: to the list; Ctrl+Enter: its folder; Esc: back",
-        "Ctrl+Shift+T      new tab; Ctrl+W close; Ctrl+Tab / Alt+1..9 switch; middle click: a folder in a tab",
-        "Ctrl+N / Network  network drives (smb:// and sftp://); Ctrl+K connect to a server",
-        "Ctrl+U            disk usage of this folder (mellagui-du)",
-        "Shift+Up / Down scrolls the preview   a letter jumps to a name",
+        N_("Copy, move and delete take the marked files, else the one under the cursor."),
+        N_("A file that exists is only replaced after asking (Enter replaces, S skips, Esc cancels). They run in the background: Esc cancels."),
+        N_("In the question of F5 / F6 / Ctrl+L, Tab completes the names."),
+        N_("Ctrl+H hidden files   Ctrl+R reread   Ctrl+L type a path"),
+        N_("Alt+Left / Right  back / forward   Ctrl+S one or two panes   Ctrl+G Places"),
+        N_("Ctrl+I            icons or list; their size: Ctrl+plus / minus / 0 or Ctrl+wheel"),
+        N_("Ctrl+D            this folder into Places (a right click there takes places out)"),
+        N_("F12               the terminal under the panes; Shift+F12 the keyboard to it and back"),
+        N_("Ctrl+F            search here and below; Enter / Down: to the list; Ctrl+Enter: its folder; Esc: back"),
+        N_("Ctrl+Shift+T      new tab; Ctrl+W close; Ctrl+Tab / Alt+1..9 switch; middle click: a folder in a tab"),
+        N_("Ctrl+N / Network  network drives (smb:// and sftp://); Ctrl+K connect to a server"),
+        N_("Ctrl+U            disk usage of this folder (mellagui-du)"),
+        N_("Shift+Up / Down scrolls the preview   a letter jumps to a name"),
         "",
-        "Any key or click closes this list",
+        N_("Any key or click closes this list"),
     };
     int n = (int)(sizeof(lines) / sizeof(lines[0])), cw = 0;
     for (int i = 0; i < n; i++)
@@ -9649,18 +9658,18 @@ static bool card_on(const struct app *a)
 static const char *card_title(enum prompt k)
 {
     switch (k) {
-    case P_GOTO: return "Go to a folder";
-    case P_COPY: return "Copy to";
-    case P_MOVE: return "Move to";
-    case P_MKDIR: return "New folder";
-    case P_RENAME: return "Rename";
-    case P_DELETE: return "Move to the trash";
-    case P_DELETE_HARD: return "Delete for good";
-    case P_EMPTY: return "Empty the trash";
-    case P_REPLACE: return "Replace files";
-    case P_CONNECT: return "Connect to a server";
-    case P_NETUSER: return "User name";
-    case P_NETPASS: return "Password";
+    case P_GOTO: return tr("Go to a folder");
+    case P_COPY: return tr("Copy to");
+    case P_MOVE: return tr("Move to");
+    case P_MKDIR: return tr("New folder");
+    case P_RENAME: return tr("Rename");
+    case P_DELETE: return tr("Move to the trash");
+    case P_DELETE_HARD: return tr("Delete for good");
+    case P_EMPTY: return tr("Empty the trash");
+    case P_REPLACE: return tr("Replace files");
+    case P_CONNECT: return tr("Connect to a server");
+    case P_NETUSER: return tr("User name");
+    case P_NETPASS: return tr("Password");
     default: return "";
     }
 }
@@ -9673,8 +9682,8 @@ static bool card_question(const struct app *a)
 /* The question of P_REPLACE (the card and the line say the same). */
 static void replace_text(const struct app *a, char *out, size_t n)
 {
-    snprintf(out, n, "%d file%s exist%s already (%.24s%s). Enter replaces, S skips, Esc cancels", a->rep_count, a->rep_count == 1 ? "" : "s",
-             a->rep_count == 1 ? "s" : "", a->rep_first, a->rep_count > 1 ? ", ..." : "");
+    snprintf(out, n, trn("%d file exists already (%.24s%s). Enter replaces, S skips, Esc cancels", "%d files exist already (%.24s%s). Enter replaces, S skips, Esc cancels", a->rep_count),
+             a->rep_count, a->rep_first, a->rep_count > 1 ? ", ..." : "");
 }
 
 /* What the card says above its field: the hint of the field, or the question itself. */
@@ -9687,22 +9696,30 @@ static void card_text(struct app *a, char *out, size_t n)
         cnt = op_targets(a, &names);
     }
     if (a->prompt == P_COPY || a->prompt == P_MOVE)
-        snprintf(out, n, "%d item%s%s%s%s", cnt, cnt == 1 ? "" : "s", cnt == 1 ? " (" : "", cnt == 1 ? names[0] : "", cnt == 1 ? ")" : "");
+        {
+        int o = snprintf(out, n, trn("%d item", "%d items", cnt), cnt);
+        if (cnt == 1)
+            snprintf(out + o, n - (size_t)o, " (%s)", names[0]);
+    }
     else if (a->prompt == P_DELETE || a->prompt == P_DELETE_HARD)
-        snprintf(out, n, "%s %d item%s%s%s%s%s", a->prompt == P_DELETE_HARD ? "Delete" : "Move", cnt, cnt == 1 ? "" : "s", cnt == 1 ? " (" : "",
-                 cnt == 1 ? names[0] : "", cnt == 1 ? ")" : "", a->prompt == P_DELETE_HARD ? " for good? This cannot be undone." : " to the trash?");
+    {
+        int o = snprintf(out, n, a->prompt == P_DELETE_HARD ? trn("Delete %d item", "Delete %d items", cnt) : trn("Move %d item", "Move %d items", cnt), cnt);
+        if (cnt == 1)
+            o += snprintf(out + o, n - (size_t)o, " (%s)", names[0]);
+        snprintf(out + o, n - (size_t)o, "%s", a->prompt == P_DELETE_HARD ? tr(" for good? This cannot be undone.") : tr(" to the trash?"));
+    }
     else if (a->prompt == P_REPLACE)
         replace_text(a, out, n);
     else if (a->prompt == P_EMPTY) {
         char t[PATH_MAX];
         int k = trash_files_dir(t, sizeof(t)) ? count_dir(t) : 0;
-        snprintf(out, n, "Empty the trash (%d item%s) for good? This cannot be undone.", k, k == 1 ? "" : "s");
+        snprintf(out, n, trn("Empty the trash (%d item) for good? This cannot be undone.", "Empty the trash (%d items) for good? This cannot be undone.", k), k);
     } else if (a->prompt == P_CONNECT)
-        snprintf(out, n, "A name, user@name or sftp://user@name");
+        snprintf(out, n, tr("A name, user@name or sftp://user@name"));
     else if (a->prompt == P_NETUSER)
-        snprintf(out, n, "Leave it empty to go in as a guest");
+        snprintf(out, n, tr("Leave it empty to go in as a guest"));
     else if (a->prompt == P_GOTO)
-        snprintf(out, n, "A folder path (Tab completes)");
+        snprintf(out, n, tr("A folder path (Tab completes)"));
     free_names(names, cnt);
 }
 
@@ -9721,21 +9738,21 @@ static void card_layout(const struct app *a, struct wlcard *c, int *tx, int *ty,
 
 static void card_buttons(const struct app *a, const char **labels, uint32_t *cols)
 {
-    labels[0] = "Cancel";
+    labels[0] = tr("Cancel");
     cols[0] = lm_theme.btn_slate;
     switch (a->prompt) {
-    case P_COPY: labels[1] = "Copy"; cols[1] = lm_theme.btn_green; break;
-    case P_MOVE: labels[1] = "Move"; cols[1] = lm_theme.btn_amber; break;
-    case P_MKDIR: labels[1] = "Create"; cols[1] = lm_theme.btn_teal; break;
-    case P_RENAME: labels[1] = "Rename"; cols[1] = lm_theme.btn_blue; break;
-    case P_DELETE: labels[1] = "Trash"; cols[1] = lm_theme.btn_orange; break;
-    case P_DELETE_HARD: labels[1] = "Delete"; cols[1] = lm_theme.btn_red; break;
-    case P_EMPTY: labels[1] = "Empty"; cols[1] = lm_theme.btn_red; break;
-    case P_REPLACE: labels[1] = "Replace"; cols[1] = lm_theme.btn_orange; break;
-    case P_CONNECT: labels[1] = "Connect"; cols[1] = lm_theme.btn_blue; break;
-    case P_NETUSER: labels[1] = "Next"; cols[1] = lm_theme.btn_blue; break;
-    case P_NETPASS: labels[1] = "Log in"; cols[1] = lm_theme.btn_green; break;
-    default: labels[1] = "Go"; cols[1] = lm_theme.btn_blue; break;
+    case P_COPY: labels[1] = tr("Copy"); cols[1] = lm_theme.btn_green; break;
+    case P_MOVE: labels[1] = tr("Move"); cols[1] = lm_theme.btn_amber; break;
+    case P_MKDIR: labels[1] = tr("Create"); cols[1] = lm_theme.btn_teal; break;
+    case P_RENAME: labels[1] = tr("Rename"); cols[1] = lm_theme.btn_blue; break;
+    case P_DELETE: labels[1] = tr("Trash"); cols[1] = lm_theme.btn_orange; break;
+    case P_DELETE_HARD: labels[1] = tr("Delete"); cols[1] = lm_theme.btn_red; break;
+    case P_EMPTY: labels[1] = tr("Empty"); cols[1] = lm_theme.btn_red; break;
+    case P_REPLACE: labels[1] = tr("Replace"); cols[1] = lm_theme.btn_orange; break;
+    case P_CONNECT: labels[1] = tr("Connect"); cols[1] = lm_theme.btn_blue; break;
+    case P_NETUSER: labels[1] = tr("Next"); cols[1] = lm_theme.btn_blue; break;
+    case P_NETPASS: labels[1] = tr("Log in"); cols[1] = lm_theme.btn_green; break;
+    default: labels[1] = tr("Go"); cols[1] = lm_theme.btn_blue; break;
     }
 }
 
@@ -9887,7 +9904,7 @@ static void paint(struct wlwin *w)
         for (char *t = odate; *t; t++)
             if (*t == 'T')
                 *t = ' ';
-        snprintf(status, sizeof(status), "%s  was in %s  (deleted %s)", e->name, origin, odate);
+        snprintf(status, sizeof(status), tr("%s  was in %s  (deleted %s)"), e->name, origin, odate);
     } else if (e && e->note) {                                          /* a hit in a file's contents: the line */
         snprintf(status, sizeof(status), "%.*s   %s", PATH_MAX / 2, base_of(e->name), e->note);
     } else if (e && a->dual) {
@@ -9897,11 +9914,17 @@ static void paint(struct wlwin *w)
         localtime_r(&e->mtime, &lt);
         strftime(tm, sizeof(tm), "%Y-%m-%d %H:%M", &lt);
         if (g_nav)                                                      /* (the numbers are at the right end) */
-            snprintf(status, sizeof(status), "%s  %s  %s", e->name, e->dir ? "folder" : sz, tm);
+            snprintf(status, sizeof(status), "%s  %s  %s", e->name, e->dir ? tr("folder") : sz, tm);
         else
-            snprintf(status, sizeof(status), "%s  %s  %s   (%d item%s)", e->name, e->dir ? "folder" : sz, tm, p->n, p->n == 1 ? "" : "s");
+            {
+            int o = snprintf(status, sizeof(status), "%s  %s  %s   (", e->name, e->dir ? tr("folder") : sz, tm);
+            snprintf(status + o, sizeof(status) - (size_t)o, trn("%d item)", "%d items)", p->n), p->n);
+        }
     } else {
-        snprintf(status, sizeof(status), "%d item%s%s", p->n, p->n == 1 ? "" : "s", a->show_hidden ? "  (hidden files shown)" : "");
+        {
+            int o = snprintf(status, sizeof(status), trn("%d item", "%d items", p->n), p->n);
+            snprintf(status + o, sizeof(status) - (size_t)o, "%s", a->show_hidden ? tr("  (hidden files shown)") : "");
+        }
     }
     if (a->job) {                                                       /* a copy / move / delete is running: a progress bar */
         struct job *j = a->job;
@@ -9916,10 +9939,10 @@ static void paint(struct wlwin *w)
             char d1[32], d2[32];
             human_size((off_t)done, d1, sizeof(d1));
             human_size((off_t)total, d2, sizeof(d2));
-            snprintf(amount, sizeof(amount), "  (%s of %s)", d1, d2);
+            snprintf(amount, sizeof(amount), tr("  (%s of %s)"), d1, d2);
         }
-        const char *verb = j->kind == J_COPY ? "Copying" : j->kind == J_MOVE ? "Moving" : j->kind == J_TRASH ? "Moving to the trash" : j->kind == J_RESTORE ? "Restoring" : "Deleting";
-        snprintf(line, sizeof(line), "%s %s  %d%%%s   -   Esc cancels", verb, cur_name, pct, amount);
+        const char *verb = j->kind == J_COPY ? tr("Copying") : j->kind == J_MOVE ? tr("Moving") : j->kind == J_TRASH ? tr("Moving to the trash") : j->kind == J_RESTORE ? tr("Restoring") : tr("Deleting");
+        snprintf(line, sizeof(line), tr("%s %s  %d%%%s   -   Esc cancels"), verb, cur_name, pct, amount);
         wlwin_text(w, 6, sy + 2, a->msg[0] && lm_mono_ms() < a->msg_until ? a->msg : line, 1, lm_theme.on_colour, w->bw - 12);
     } else {
         struct lm_rect zr;
@@ -9945,17 +9968,18 @@ static void paint(struct wlwin *w)
             char **names;
             int n = op_targets(a, &names);
             bool hard = a->prompt == P_DELETE_HARD;
-            snprintf(line, sizeof(line), "%s %d item%s%s%s%s %s", hard ? "Delete" : "Move", n, n == 1 ? "" : "s", n == 1 ? " (" : "",
-                     n == 1 ? names[0] : "", n == 1 ? ")" : "",
-                     hard ? "for good? This cannot be undone: Enter deletes, Esc cancels" : "to the trash? Enter moves, Esc cancels");
+            int o = snprintf(line, sizeof(line), hard ? trn("Delete %d item", "Delete %d items", n) : trn("Move %d item", "Move %d items", n), n);
+            if (n == 1)
+                o += snprintf(line + o, sizeof(line) - (size_t)o, " (%s)", names[0]);
+            snprintf(line + o, sizeof(line) - (size_t)o, " %s", hard ? tr("for good? This cannot be undone: Enter deletes, Esc cancels") : tr("to the trash? Enter moves, Esc cancels"));
             free_names(names, n);
         } else if (a->prompt == P_REPLACE) {
             replace_text(a, line, sizeof(line));
         } else if (a->prompt == P_EMPTY) {
             char t[PATH_MAX];
             int n = trash_files_dir(t, sizeof(t)) ? count_dir(t) : 0;
-            snprintf(line, sizeof(line), "Empty the trash (%d item%s) for good? This cannot be undone: Enter empties it, Esc cancels", n,
-                     n == 1 ? "" : "s");
+            snprintf(line, sizeof(line), trn("Empty the trash (%d item) for good? This cannot be undone: Enter empties it, Esc cancels",
+                     "Empty the trash (%d items) for good? This cannot be undone: Enter empties it, Esc cancels", n), n);
         } else {
             line[0] = 0;
         }
@@ -10006,19 +10030,19 @@ static void paint(struct wlwin *w)
 /* The rail for the present state: the toolbar's buttons at the left (item i = B_*). */
 static void files_rail(const struct app *a, struct wlrail *L)
 {
-    static const char *ltips[N_TOOL] = { "Up one folder", "Home folder", "Hidden files  Ctrl+H", "Terminal here  Ctrl+T", "Preview  F3", "Trash  Ctrl+B",
-                                         "Put back  Alt+R", "Empty the trash  Ctrl+E", "Network  Ctrl+N", "Undo  Ctrl+Z", "Redo  Ctrl+Shift+Z" };
+    static const char *ltips[N_TOOL] = { N_("Up one folder"), N_("Home folder"), N_("Hidden files  Ctrl+H"), N_("Terminal here  Ctrl+T"), N_("Preview  F3"), N_("Trash  Ctrl+B"),
+                                         N_("Put back  Alt+R"), N_("Empty the trash  Ctrl+E"), N_("Network  Ctrl+N"), N_("Undo  Ctrl+Z"), N_("Redo  Ctrl+Shift+Z") };
     static void (*const licons[N_TOOL])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_up, wlrail_ic_home, wlrail_ic_eye, wlrail_ic_term, wlrail_ic_panes,
                                                                                          wlrail_ic_trash, NULL, NULL, wlrail_ic_net, wlrail_ic_undo, wlrail_ic_redo };
-    static const char *const ltext[N_TOOL] = { NULL, NULL, NULL, NULL, NULL, NULL, "Re", "Em", NULL, NULL, NULL };
+    static const char *const ltext[N_TOOL] = { NULL, NULL, NULL, NULL, NULL, NULL, N_("Re"), N_("Em"), NULL, NULL, NULL };
     static char tip_hist[2][NAME_MAX + 80];                             /* "Undo move of a.txt  Ctrl+Z": the name says what it would do */
     for (int s = 0; s < 2; s++) {
         char lab[NAME_MAX + 40];
         if (a->nundo[s] > 0) {
             uact_label(a->undo[s][a->nundo[s] - 1], lab, sizeof(lab));
-            snprintf(tip_hist[s], sizeof(tip_hist[s]), "%s %s  %s", s ? "Redo" : "Undo", lab, s ? "Ctrl+Shift+Z" : "Ctrl+Z");
+            snprintf(tip_hist[s], sizeof(tip_hist[s]), "%s %s  %s", s ? tr("Redo") : tr("Undo"), lab, s ? tr("Ctrl+Shift+Z") : tr("Ctrl+Z"));
         } else {
-            snprintf(tip_hist[s], sizeof(tip_hist[s]), "Nothing to %s", s ? "redo" : "undo");
+            snprintf(tip_hist[s], sizeof(tip_hist[s]), "%s", s ? tr("Nothing to redo") : tr("Nothing to undo"));
         }
         ltips[B_UNDO + s] = tip_hist[s];
     }
@@ -10030,7 +10054,7 @@ static void files_rail(const struct app *a, struct wlrail *L)
     L->y1 = a->win.bh > 0 ? side_bottom(a) : 400;
     L->n = N_TOOL;
     for (int i = 0; i < N_TOOL; i++)
-        L->it[i] = (struct wlrail_item){ .tip = ltips[i], .text = ltext[i], .icon = licons[i], .base = tb[i].base, .lite = tb[i].hover, .show = tool_visible(a, i),
+        L->it[i] = (struct wlrail_item){ .tip = i == B_UNDO || i == B_REDO ? ltips[i] : tr(ltips[i]), .text = ltext[i] ? tr(ltext[i]) : NULL, .icon = licons[i], .base = tb[i].base, .lite = tb[i].hover, .show = tool_visible(a, i),
                                          .gap = i == B_UNDO, .idle = (i == B_UNDO || i == B_REDO) && a->nundo[i - B_UNDO] == 0 };
 }
 
@@ -10345,9 +10369,9 @@ static void start_file_drag(struct app *a)
         if (count == 1)
             snprintf(label, sizeof(label), "%s", base_of(first));
         else
-            snprintf(label, sizeof(label), "%d files", count);
+            snprintf(label, sizeof(label), trn("%d file", "%d files", count), count);
         if (!wlclip_drag_files(&a->clip, uris, text, label))
-            msg(a, "This screen cannot drag files");
+            msg(a, tr("This screen cannot drag files"));
     }
     free(uris);
     free(text);
@@ -10409,14 +10433,14 @@ static void drop_event(struct wlclip *c, char **paths, int n, double x, double y
             }
         }
         if (!added)
-            msg(a, "Only folders can be places");
+            msg(a, tr("Only folders can be places"));
         return;
     }
     int pane, row;
     if (!drop_target(a, x, y, &pane, &row))
         return;
     if (a->prompt != P_NONE || a->help || a->job) {
-        msg(a, a->job ? "Busy: Esc cancels the running operation first" : "Finish the question first, then drop the files");
+        msg(a, a->job ? tr("Busy: Esc cancels the running operation first") : tr("Finish the question first, then drop the files"));
         return;
     }
     struct pane *p = &a->pane[pane];
@@ -10426,7 +10450,7 @@ static void drop_event(struct wlclip *c, char **paths, int n, double x, double y
     else
         snprintf(target, sizeof(target), "%s", p->cwd);
     if (is_net(target) || in_trash(target)) {
-        msg(a, "Files cannot be dropped %s", is_net(target) ? "on a network place" : "into the trash");
+        msg(a, "%s", is_net(target) ? tr("Files cannot be dropped on a network place") : tr("Files cannot be dropped into the trash"));
         return;
     }
     rep_drop_free(a);
@@ -10550,7 +10574,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             } else if (a->prompt == P_NONE && !a->help && a->pv.kind == PV_MARKDOWN && a->pv.md && a->dual && pane_is_preview(a, pane_at(a, (int)a->px)) &&
                        a->py >= list_top() && a->py < w->bh - bottom_h(a) && a->px < w->bw - lm_metrics.scrollbar_width) {
                 a->menu_kind = 3;                                       /* the page: Copy / Select all */
-                wlwin_menu(w, md_sel_active(a->pv.md) ? "Copy\nSelect all" : "~Copy\nSelect all");
+                wlwin_menu(w, md_sel_active(a->pv.md) ? tr("Copy\nSelect all") : tr("~Copy\nSelect all"));
                 w->redraw = true;
             } else if (a->prompt == P_NONE && a->dual && !a->help && !a->job) {      /* a file's menu, or one for the empty part of the list */
                 bool in_list;
@@ -10563,31 +10587,31 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                         marks_clear(cur(a));
                     select_row(a, row);
                     a->menu_kind = 7;
-                    wlwin_menu(w, e->dir ? "Open\n~Edit\nShow in its folder\nRename...\nCopy...\nMove...\nDelete...\nCompress...\nOpen in new tab" :
-                                           "Open\nEdit\nShow in its folder\nRename...\nCopy...\nMove...\nDelete...\nCompress...");
+                    wlwin_menu(w, e->dir ? tr("Open\n~Edit\nShow in its folder\nRename...\nCopy...\nMove...\nDelete...\nCompress...\nOpen in new tab") :
+                                           tr("Open\nEdit\nShow in its folder\nRename...\nCopy...\nMove...\nDelete...\nCompress..."));
                 } else if (in_list && cur(a)->found) {
                     a->menu_kind = 9;
-                    wlwin_menu(w, "Search again\nIcons or list\nClose the search");
+                    wlwin_menu(w, tr("Search again\nIcons or list\nClose the search"));
                 } else if (e) {
                     if (!e->marked)
                         marks_clear(cur(a));                            /* (the menu is this file's, not the marked ones') */
                     select_row(a, row);
                     a->menu_kind = 1;
-                    wlwin_menu(w, e->dir && g_nav ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nAdd to Places\nOpen in new tab" :
-                                  e->dir ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
+                    wlwin_menu(w, e->dir && g_nav ? tr("Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nAdd to Places\nOpen in new tab") :
+                                  e->dir ? tr("Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...") :
                                   lm_video_name(e->name) && !is_net(cur(a)->cwd) ?
-                                           "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nShare (H.264)..." :
+                                           tr("Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nShare (H.264)...") :
                                   ext_is(e->name, "svg") || ext_is(e->name, "svgz") || ext_is(e->name, "ai") ?
-                                           "Open\nEdit in Draw\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
-                                           "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...");
+                                           tr("Open\nEdit in Draw\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...") :
+                                           tr("Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..."));
                 } else if (in_list) {
                     a->menu_kind = 2;                                   /* (Undo / Redo last: "~" greys out what there is not) */
                     char items[2 * NAME_MAX + 400], lab[2][NAME_MAX + 40];
                     for (int s = 0; s < 2; s++)
                         uact_label(a->nundo[s] ? a->undo[s][a->nundo[s] - 1] : NULL, lab[s], sizeof(lab[s]));
-                    snprintf(items, sizeof(items), "%s\n%sUndo%s%s\n%sRedo%s%s",
-                             g_nav ? "New folder...\nTerminal here\nRead the folder again\nIcons or list\nAdd this folder to Places\nNew tab" :
-                                     "New folder...\nTerminal here\nRead the folder again\nIcons or list",
+                    snprintf(items, sizeof(items), tr("%s\n%sUndo%s%s\n%sRedo%s%s"),
+                             g_nav ? tr("New folder...\nTerminal here\nRead the folder again\nIcons or list\nAdd this folder to Places\nNew tab") :
+                                     tr("New folder...\nTerminal here\nRead the folder again\nIcons or list"),
                              a->nundo[0] ? "" : "~", a->nundo[0] ? " " : "", a->nundo[0] ? lab[0] : "",
                              a->nundo[1] ? "" : "~", a->nundo[1] ? " " : "", a->nundo[1] ? lab[1] : "");
                     wlwin_menu(w, items);
@@ -10664,7 +10688,7 @@ static void compress_selected(struct app *a)
 {
     struct pane *p = cur(a);
     if (is_net(p->cwd)) {
-        msg(a, "Compress works on files of this computer");
+        msg(a, tr("Compress works on files of this computer"));
         return;
     }
     char **argv = calloc((size_t)p->n + 4, sizeof(char *));
@@ -10704,7 +10728,7 @@ static void compress_selected(struct app *a)
             execvp(prog, argv);
             _exit(127);
         }
-        msg(a, pid > 0 ? "Opened the archiver with %d item%s" : "cannot start the archiver", n - first, n - first == 1 ? "" : "s");
+        msg(a, pid > 0 ? trn("Opened the archiver with %d item", "Opened the archiver with %d items", n - first) : tr("cannot start the archiver"), n - first);
     }
     for (int i = first; i < n; i++)
         free(argv[i]);
@@ -10720,12 +10744,12 @@ static void share_selected(struct app *a)
     if (!e || e->dir || is_net(cur(a)->cwd))
         return;
     if (!ffpipe_available()) {
-        msg(a, "Share needs ffmpeg with libx264");
+        msg(a, tr("Share needs ffmpeg with libx264"));
         return;
     }
     join_path(cur(a)->cwd, e->name, full, sizeof(full));
     if (!ffpipe_share_name(full, out, sizeof(out))) {
-        msg(a, "no name for the copy");
+        msg(a, tr("no name for the copy"));
         return;
     }
     sibling("mellagui-view", prog, sizeof(prog));
@@ -10743,7 +10767,7 @@ static void share_selected(struct app *a)
         _exit(127);
     }
     const char *slash = strrchr(out, '/');
-    msg(a, pid > 0 ? "Making %s for sharing (H.264) - it appears here when it is ready" : "cannot start the converter (%s)", slash ? slash + 1 : out);
+    msg(a, pid > 0 ? tr("Making %s for sharing (H.264) - it appears here when it is ready") : tr("cannot start the converter (%s)"), slash ? slash + 1 : out);
 }
 
 static void menu_event(struct wlwin *w, int index)
@@ -12318,6 +12342,13 @@ static void term_tick(struct app *a)
     }
 }
 
+/* The language or the theme changed: the title is made again. */
+static void look_event(struct wlwin *w)
+{
+    reread(w->data);                                                    /* (the "Connect to a server..." row is stored translated) */
+    set_title(w->data);
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();                      /* draws through the wlwin_* calls only: sharp on a scaled screen */
@@ -12481,10 +12512,10 @@ int main(int argc, char **argv)
     a.no_places = fs.no_places;
     if (fs.isize)
         a.isize = fs.isize;
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .look = look_event };
     if (wlwin_connect(&a.win, "mellagui-files", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Files", "mellagui.files", g_nav ? 1040 : 880, g_nav ? 560 : 460, 640, 240) < 0)
+    if (wlwin_open(&a.win, N_("Files"), "mellagui.files", g_nav ? 1040 : 880, g_nav ? 560 : 460, 640, 240) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     wlclip_accept_drops(&a.clip, drop_event, &a);
@@ -12568,7 +12599,7 @@ int main(int argc, char **argv)
     if (strcmp(a.pane[0].cwd, start) != 0)
         msg(&a, "Could not open %s", start);
     else
-        msg(&a, "F1 shows the keys: Tab switches panes, F3 previews, F5 copies, F6 moves, F8 deletes");
+        msg(&a, "%s", tr("F1 shows the keys: Tab switches panes, F3 previews, F5 copies, F6 moves, F8 deletes"));
     while (a.win.running) {
         int timeout = 250;
         if (a.rep_code) {

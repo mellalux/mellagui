@@ -75,6 +75,7 @@
 #include "wltrash.h"
 #include "wlwin.h"
 #include "mediakeys.h"
+#include "../src/lang.h"
 
 #define BAR_H 24
 #define BG (lm_theme.card)
@@ -554,7 +555,7 @@ static double fit_zoom(const struct app *a)
 static void set_title(struct app *a)
 {
     char t[300];
-    snprintf(t, sizeof(t), "%s - Images", a->n ? a->names[a->cur] : "no image");
+    snprintf(t, sizeof(t), tr("%s - Images"), a->n ? a->names[a->cur] : tr("no image"));
     WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
 }
 
@@ -591,7 +592,7 @@ static void show_h264(struct app *a, uint32_t f)
         free(au);
         if (rc < 0) {
             a->hdone = ~0u;
-            snprintf(a->err, sizeof(a->err), "picture %u: %s", (unsigned)k + 1, err[0] ? err : "cannot read it");
+            snprintf(a->err, sizeof(a->err), tr("picture %u: %s"), (unsigned)k + 1, err[0] ? err : tr("cannot read it"));
             a->playing = false;
             a->win.redraw = true;
             return;
@@ -615,7 +616,8 @@ static void show_frame(struct app *a, uint32_t f)
     size_t len = 0;
     uint8_t *jpg = lm_mp4r_sample(a->vid, f, &len);
     struct lm_image img = { 0 };
-    char err[160] = "cannot read the picture";
+    char err[160];
+    snprintf(err, sizeof(err), "%s", tr("cannot read the picture"));
     if (jpg && lm_jpeg_decode(jpg, len, &img, err, sizeof(err)) == 0) {
         lm_img_free(&a->img);
         a->img = img;
@@ -624,7 +626,7 @@ static void show_frame(struct app *a, uint32_t f)
         a->vframe = f;
         a->err[0] = 0;
     } else {
-        snprintf(a->err, sizeof(a->err), "picture %u: %s", (unsigned)f + 1, err);
+        snprintf(a->err, sizeof(a->err), tr("picture %u: %s"), (unsigned)f + 1, err);
         a->playing = false;
     }
     free(jpg);
@@ -1138,7 +1140,7 @@ static void load_current(struct app *a)
                     a->vid = NULL;
                 }
             } else if (a->vid && !a->vid->mjpeg) {
-                snprintf(why, sizeof(why), "This video is %s (%dx%d)", a->vid->codec, a->vid->w, a->vid->h);
+                snprintf(why, sizeof(why), tr("This video is %s (%dx%d)"), a->vid->codec, a->vid->w, a->vid->h);
                 lm_mp4r_close(a->vid);
                 a->vid = NULL;
             }
@@ -1184,10 +1186,10 @@ static void load_current(struct app *a)
                         lm_img_free(&a->img);
                         free(a->fbuf);
                         a->fbuf = NULL;
-                        snprintf(why, sizeof(why), "%s", a->err[0] ? a->err : "cannot play it");
+                        snprintf(why, sizeof(why), "%s", a->err[0] ? a->err : tr("cannot play it"));
                     }
                 } else if (!ffpipe_ffmpeg_path()) {
-                    snprintf(a->err, sizeof(a->err), "%s%sSound-free Motion JPEG plays by itself; for this one install ffmpeg", why, why[0] ? ": " : "");
+                    snprintf(a->err, sizeof(a->err), tr("%s%sSound-free Motion JPEG plays by itself; for this one install ffmpeg"), why, why[0] ? ": " : "");
                     why[0] = 0;
                 } else {
                     snprintf(why, sizeof(why), "%s", ferr);
@@ -1353,7 +1355,7 @@ static void paint_audio(struct app *a, struct wlwin *w, int vw, int vh, char *st
     char tech[120];
     char rate[24] = "", ch[24] = "", kb[24] = "";
     if (ai->rate)
-        snprintf(rate, sizeof(rate), "  %d Hz", ai->rate);
+        snprintf(rate, sizeof(rate), tr("  %d Hz"), ai->rate);
     if (ai->channels[0])
         snprintf(ch, sizeof(ch), "  %s", ai->channels);
     if (ai->kbps)
@@ -1365,10 +1367,10 @@ static void paint_audio(struct app *a, struct wlwin *w, int vw, int vh, char *st
     fmt_time(t2, sizeof(t2), video_len(a));
     char snd[40] = "";
     if (ffaudio_players() == 0 || a->aud_dead)
-        snprintf(snd, sizeof(snd), "   no sound player");
+        snprintf(snd, sizeof(snd), tr("   no sound player"));
     else if (a->mute)
-        snprintf(snd, sizeof(snd), "   sound off (M)");
-    snprintf(status, status_n, "%s   %s / %s   %s%s   %d/%d", a->names[a->cur], t1, t2, a->playing ? "playing" : "paused", snd, a->cur + 1, a->n);
+        snprintf(snd, sizeof(snd), tr("   sound off (M)"));
+    snprintf(status, status_n, "%s   %s / %s   %s%s   %d/%d", a->names[a->cur], t1, t2, a->playing ? tr("playing") : tr("paused"), snd, a->cur + 1, a->n);
 }
 
 /* ---- what is shown: a file (its folder, starting at it) or a folder (its newest picture) ---------------------------------------------------- */
@@ -1493,13 +1495,13 @@ static void card_accept(struct app *a)
         return;
     }
     if (!a->pbuf[0]) {
-        snprintf(a->perr, sizeof(a->perr), "Type a folder or a picture");
+        snprintf(a->perr, sizeof(a->perr), tr("Type a folder or a picture"));
         return;
     }
     lm_resolve_path(base, a->pbuf, path, sizeof(path));
     struct stat st;
     if (stat(path, &st) < 0) {
-        snprintf(a->perr, sizeof(a->perr), "No such folder or file");
+        snprintf(a->perr, sizeof(a->perr), tr("No such folder or file"));
         return;
     }
     set_target(a, path, true);
@@ -1605,8 +1607,8 @@ static void paint_card(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     card_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Open a folder or a picture", lm_theme.accent, BG, lm_theme.text_bright);
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 42, "Pick a folder below (Open shows it) or a picture, or type a path (Tab completes)", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    wlcard_frame(w, &c, c.w, c.h, tr("Open a folder or a picture"), lm_theme.accent, BG, lm_theme.text_bright);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 42, tr("Pick a folder below (Open shows it) or a picture, or type a path (Tab completes)"), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     int fy = card_field_y(&c), rows = card_rows(a);
     wlwin_round_fill(w, c.x + WLCARD_PAD, fy, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
     wltext_paint(w, c.x + WLCARD_PAD + 8, fy + 5, c.w - 2 * WLCARD_PAD - 16, a->pbuf, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
@@ -1616,7 +1618,7 @@ static void paint_card(struct app *a)
         wlpicker_paint(w, &a->pk, base, a->pbuf, c.x + WLCARD_PAD, card_list_y(&c), c.w - 2 * WLCARD_PAD, rows, a->px, a->py, a->has_pointer);
     if (a->perr[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 22, a->perr, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
-    const char *labels[2] = { "Cancel", "Open" };
+    const char *labels[2] = { tr("Cancel"), tr("Open") };
     const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
     wlcard_buttons(w, &c, labels, 2, cols, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -1635,7 +1637,7 @@ static void paint_strip(struct app *a, struct wlwin *w)
     int bx, by, bw, bh;
     if (open_btn_rect(a, &bx, &by, &bw, &bh)) {
         wlwin_drop(w, bx, by, bw, bh, lm_button_radius(bh / 2), a->open_hover ? lm_theme.btn_teal_lit : lm_theme.btn_teal);
-        wlwin_text(w, bx + (bw - lm_font_text_width("Open...")) / 2, by + (bh - LM_FONT_H) / 2, "Open...", 1, lm_theme.on_colour, 0);
+        wlwin_text(w, bx + (bw - lm_font_text_width(tr("Open..."))) / 2, by + (bh - LM_FONT_H) / 2, tr("Open..."), 1, lm_theme.on_colour, 0);
     }
     int clip_x = TS_X0 - 4, clip_w = w->bw - clip_x;
     for (int i = LM_MAX((int)(a->strip_x / TS_PITCH), 0); i < a->n; i++) {
@@ -1695,12 +1697,12 @@ static void paint_rename(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     ren_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Rename", lm_theme.accent, BG, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, tr("Rename"), lm_theme.accent, BG, lm_theme.text_bright);
     wlwin_round_fill(w, c.x + WLCARD_PAD, c.y + 44, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
     wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 49, c.w - 2 * WLCARD_PAD - 16, a->rbuf, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
     if (a->ren_err[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 76, a->ren_err, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
-    const char *labels[2] = { "Cancel", "Rename" };
+    const char *labels[2] = { tr("Cancel"), tr("Rename") };
     const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
     wlcard_buttons(w, &c, labels, 2, cols, a->r_hover, a->r_down, lm_theme.on_colour);
 }
@@ -1819,25 +1821,25 @@ static void paint(struct wlwin *w)
             char sndtxt[48] = "";
             if (a->has_audio) {
                 if (a->mute)
-                    snprintf(sndtxt, sizeof(sndtxt), "   sound off (M)");
+                    snprintf(sndtxt, sizeof(sndtxt), tr("   sound off (M)"));
                 else if (ffaudio_players() == 0 || a->aud_dead)
-                    snprintf(sndtxt, sizeof(sndtxt), "   no sound player");
+                    snprintf(sndtxt, sizeof(sndtxt), tr("   no sound player"));
                 else
-                    snprintf(sndtxt, sizeof(sndtxt), "   sound %+d ms ([ ])", audio_lead(a));
+                    snprintf(sndtxt, sizeof(sndtxt), tr("   sound %+d ms ([ ])"), audio_lead(a));
             }
             snprintf(status, sizeof(status), "%s   %dx%d   %s / %s   %s%s   %d%%   %d/%d", a->names[a->cur], a->vmode == 2 ? a->tw : a->img.w,
-                     a->vmode == 2 ? a->th : a->img.h, t1, t2, a->playing ? "playing" : "paused",
+                     a->vmode == 2 ? a->th : a->img.h, t1, t2, a->playing ? tr("playing") : tr("paused"),
                      sndtxt, (int)(zs * 100 + 0.5), a->cur + 1, a->n);
         } else {
             snprintf(status, sizeof(status), "%s   %dx%d   %d%%%s   %d/%d%s", a->names[a->cur], a->img.w, a->img.h,
-                     (int)(z * 100 + 0.5), a->fit ? " (fit)" : "", a->cur + 1, a->n, a->nexif ? "   I: EXIF data" : "");
+                     (int)(z * 100 + 0.5), a->fit ? " (fit)" : "", a->cur + 1, a->n, a->nexif ? tr("   I: EXIF data") : "");
         }
     } else if (a->n) {
         snprintf(status, sizeof(status), "%s: %s   %d/%d", a->names[a->cur], a->err, a->cur + 1, a->n);
         wlwin_text(w, 16, 16, a->err, 1, lm_theme.error, vw - 32);
     } else {
-        snprintf(status, sizeof(status), "no images in %.300s", a->dir);
-        wlwin_text(w, 16, 16, "No images or videos here. Press Print to take a screenshot, R to look again.", 1, BAR_FG, vw - 32);
+        snprintf(status, sizeof(status), tr("no images in %.300s"), a->dir);
+        wlwin_text(w, 16, 16, tr("No images or videos here. Press Print to take a screenshot, R to look again."), 1, BAR_FG, vw - 32);
     }
     if (a->note[0])
         snprintf(status, sizeof(status), "%s", a->note);
@@ -1873,7 +1875,7 @@ static void item_menu(struct app *a, int i)
     struct lm_exif ex;
     bool info = pic && lm_exif_read_file(path, &ex);
     char entries[256];
-    snprintf(entries, sizeof(entries), "Show\n%sEdit in Paint\nCopy path\n%sSet as wallpaper\n%sInformation\nShow in Files\nRename...\nMove to Trash", pic ? "" : "~",
+    snprintf(entries, sizeof(entries), tr("Show\n%sEdit in Paint\nCopy path\n%sSet as wallpaper\n%sInformation\nShow in Files\nRename...\nMove to Trash"), pic ? "" : "~",
              pic ? "" : "~", info ? "" : "~");
     snprintf(a->menu_name, sizeof(a->menu_name), "%s", a->names[i]);
     wlwin_menu(&a->win, entries);
@@ -1993,7 +1995,7 @@ static void ren_accept(struct app *a)
     }
     a->win.redraw = true;
     if (!a->rbuf[0] || strchr(a->rbuf, '/') || !strcmp(a->rbuf, ".") || !strcmp(a->rbuf, "..")) {
-        snprintf(a->ren_err, sizeof(a->ren_err), "That is not a file name");
+        snprintf(a->ren_err, sizeof(a->ren_err), tr("That is not a file name"));
         return;
     }
     char from[PATH_MAX], to[PATH_MAX + NAME_MAX + 2];
@@ -2001,11 +2003,11 @@ static void ren_accept(struct app *a)
     snprintf(to, sizeof(to), "%.*s/%s", (int)(strrchr(from, '/') - from), from, a->rbuf);
     struct stat st;
     if (lstat(to, &st) == 0) {
-        snprintf(a->ren_err, sizeof(a->ren_err), "There is a file with that name already");
+        snprintf(a->ren_err, sizeof(a->ren_err), tr("There is a file with that name already"));
         return;
     }
     if (rename(from, to) < 0) {
-        snprintf(a->ren_err, sizeof(a->ren_err), "Cannot rename: %s", strerror(errno));
+        snprintf(a->ren_err, sizeof(a->ren_err), tr("Cannot rename: %s"), strerror(errno));
         return;
     }
     for (int k = 0; k < a->nonly; k++)                      /* (a viewer of marked files only: the new name is one of them) */
@@ -2588,7 +2590,7 @@ static int own_video_frame(const char *in, int frame, struct lm_image *img, char
         for (uint32_t k = from; hd && rc == 0 && k <= (uint32_t)frame; k++) {
             size_t len = 0;
             uint8_t *au = lm_mp4r_sample(r, k, &len);
-            rc = au ? lm_h264dec_decode(hd, au, len, err, errsz) : (snprintf(err, errsz, "cannot read the picture"), -1);
+            rc = au ? lm_h264dec_decode(hd, au, len, err, errsz) : (snprintf(err, errsz, tr("cannot read the picture")), -1);
             free(au);
         }
         if (rc == 0) {
@@ -2598,13 +2600,13 @@ static int own_video_frame(const char *in, int frame, struct lm_image *img, char
             if (img->px)
                 lm_h264dec_xrgb(hd, img->px, (size_t)img->w);
             else
-                rc = (snprintf(err, errsz, "out of memory"), -1);
+                rc = (snprintf(err, errsz, tr("out of memory")), -1);
         }
         lm_h264dec_free(hd);
     } else {
         size_t len = 0;
         uint8_t *jpg = r && r->mjpeg && frame >= 0 && (uint32_t)frame < r->n ? lm_mp4r_sample(r, (uint32_t)frame, &len) : NULL;
-        rc = !r ? -1 : !jpg ? (snprintf(err, errsz, "no such picture, or not Motion JPEG or H.264"), -1) : lm_jpeg_decode(jpg, len, img, err, errsz);
+        rc = !r ? -1 : !jpg ? (snprintf(err, errsz, tr("no such picture, or not Motion JPEG or H.264")), -1) : lm_jpeg_decode(jpg, len, img, err, errsz);
         free(jpg);
     }
     lm_mp4r_close(r);
@@ -2832,6 +2834,12 @@ static int share_cmd(const char *src, const char *out)
     return 0;
 }
 
+/* The language or the theme changed: the title is made again. */
+static void look_event(struct wlwin *w)
+{
+    set_title(w->data);
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();                      /* draws through the wlwin_* calls only: sharp on a scaled screen */
@@ -2871,10 +2879,10 @@ int main(int argc, char **argv)
     a.pk.multi = true;
     set_target(&a, arg, false);
 
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .watch = watch_event, .menu = menu_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .watch = watch_event, .menu = menu_event, .look = look_event };
     if (wlwin_connect(&a.win, "mellagui-view", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Images", "mellagui.view", 860, 520, 240, 160) < 0)
+    if (wlwin_open(&a.win, N_("Images"), "mellagui.view", 860, 520, 240, 160) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     watch_folder(&a);

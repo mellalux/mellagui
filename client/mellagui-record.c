@@ -65,6 +65,7 @@
 #include "util.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_OUTPUTS 8
 #define MAX_WORKERS 4                   /* encoder threads: one fewer than the processors, at most this many */
@@ -329,7 +330,7 @@ static bool create_file(struct app *a, int w, int h, bool native, struct lm_mp4 
     char dirbuf[512];
     const char *dir = record_dir(a, dirbuf, sizeof(dirbuf));
     if (mkdir(dir, 0755) < 0 && errno != EEXIST) {
-        set_msg(a, "cannot create %s: %s", dir, strerror(errno));
+        set_msg(a, tr("cannot create %s: %s"), dir, strerror(errno));
         return false;
     }
     char stamp[32];
@@ -357,11 +358,11 @@ static bool create_file(struct app *a, int w, int h, bool native, struct lm_mp4 
         if (ok)
             return true;
         if (errno != EEXIST || (a->name && *a->name)) {
-            set_msg(a, "cannot write %s: %s", a->path, strerror(errno));
+            set_msg(a, tr("cannot write %s: %s"), a->path, strerror(errno));
             return false;
         }
     }
-    set_msg(a, "no free file name in %s", dir);
+    set_msg(a, tr("no free file name in %s"), dir);
     return false;
 }
 
@@ -575,7 +576,7 @@ static void tray_start(struct app *a)
     if (a->tray_ver >= 3)                       /* (its place in the user's order of the panel) */
         WLC_SEND(a->win.c, a->tray_item, LM_MELLAGUI_TRAY_ITEM_V1_REQ_SET_NAME, { .s = "record" });
     if (a->tray_ver >= 4)
-        WLC_SEND(a->win.c, a->tray_item, LM_MELLAGUI_TRAY_ITEM_V1_REQ_SET_TOOLTIP, { .s = "Recording the screen\nClick: stop" });
+        WLC_SEND(a->win.c, a->tray_item, LM_MELLAGUI_TRAY_ITEM_V1_REQ_SET_TOOLTIP, { .s = tr("Recording the screen\nClick: stop") });
     a->tray_phase = -1;
     a->tray_sec = UINT64_MAX;
 }
@@ -623,11 +624,11 @@ static bool start_recording(struct app *a)
     if (a->rec)
         return true;
     if (!a->capture) {
-        set_msg(a, "the compositor does not offer screen capture to this program");
+        set_msg(a, tr("the compositor does not offer screen capture to this program"));
         return false;
     }
     if (a->out_sel < 0 || a->out_sel >= a->nouts) {
-        set_msg(a, "no such output");
+        set_msg(a, tr("no such output"));
         return false;
     }
     const struct output *o = &a->outs[a->out_sel];
@@ -647,7 +648,7 @@ static bool start_recording(struct app *a)
     bool use_ff = a->codec_opt == 2 || (a->codec_opt == 0 && ffpipe_available());
     bool use_h264 = a->codec_opt == 3 || (a->codec_opt == 0 && !use_ff);        /* auto: x264 through ffmpeg when it is there, else our own H.264 */
     if (use_ff && !ffpipe_available()) {
-        set_msg(a, "ffmpeg with libx264 is not installed (--codec h264 and --codec mjpeg work without it)");
+        set_msg(a, tr("ffmpeg with libx264 is not installed (--codec h264 and --codec mjpeg work without it)"));
         return false;
     }
     int workers = use_ff || use_h264 ? 1 : (int)(cpus < 2 ? 1 : cpus - 1 > MAX_WORKERS ? MAX_WORKERS : cpus - 1);
@@ -671,7 +672,7 @@ static bool start_recording(struct app *a)
     if (use_h264) {
         a->h264 = lm_h264enc_create(a->rw, a->rh, LM_CLAMP((int)(46 - a->quality * 0.25 + 0.5), 10, 40));
         if (!a->h264) {
-            set_msg(a, "cannot start the H.264 encoder (a picture of %dx%d?)", a->rw, a->rh);
+            set_msg(a, tr("cannot start the H.264 encoder (a picture of %dx%d?)"), a->rw, a->rh);
             munmap(a->map, a->map_size);
             a->map = NULL;
             close(fd);
@@ -719,7 +720,7 @@ static bool start_recording(struct app *a)
         if (!lm_h264enc_headers(a->h264, &sps, &sn, &pps, &pn) || lm_mp4_set_h264(a->mp4, sps, sn, pps, pn) < 0) {
             free(sps);
             free(pps);
-            set_msg(a, "cannot start the H.264 encoder");
+            set_msg(a, tr("cannot start the H.264 encoder"));
             lm_mp4_close(a->mp4, 0);
             a->mp4 = NULL;
             lm_h264enc_free(a->h264);
@@ -738,7 +739,7 @@ static bool start_recording(struct app *a)
         if (!a->ff_last && a->ff) {
             ffpipe_finish(a->ff);
             a->ff = NULL;
-            snprintf(why, sizeof(why), "out of memory");
+            snprintf(why, sizeof(why), tr("out of memory"));
         }
         if (!a->ff) {
             set_msg(a, "%s", why);
@@ -753,7 +754,7 @@ static bool start_recording(struct app *a)
         if (pthread_create(&a->threads[a->nthreads], NULL, use_ff ? ff_writer_main : use_h264 ? h264_writer_main : encoder_main, a) == 0)
             a->nthreads++;
     if (a->nthreads == 0) {
-        set_msg(a, "cannot start the encoder thread");
+        set_msg(a, tr("cannot start the encoder thread"));
         if (a->ff) {
             ffpipe_finish(a->ff);
             a->ff = NULL;
@@ -849,19 +850,19 @@ static void stop_recording(struct app *a, bool by_user)
     a->grabbing = -1;
     if (rc < 0) {
         if (frames == 0)
-            set_msg(a, "nothing was captured%s%s", a->fail_reason[0] ? ": " : "", a->fail_reason);
+            set_msg(a, tr("nothing was captured%s%s"), a->fail_reason[0] ? ": " : "", a->fail_reason);
         else
-            set_msg(a, "writing %s failed%s", a->path, bad ? " (disk full?)" : "");
-        notify(a, "Recording failed", a->msg);
+            set_msg(a, tr("writing %s failed%s"), a->path, bad ? tr(" (disk full?)") : "");
+        notify(a, tr("Recording failed"), a->msg);
     } else {
         snprintf(a->saved, sizeof(a->saved), "%s", a->path);
         fprintf(stderr, "mellagui-record: saved %s (%u pictures, %u unchanged skipped, %.1f MB, %.1f s)\n", a->path, frames, a->n_dup,
                 (double)bytes / 1048576.0, (double)end / 1000.0);
         printf("%s\n", a->path);
         fflush(stdout);
-        notify(a, "Recording saved", a->path);
+        notify(a, tr("Recording saved"), a->path);
         if (bad)
-            set_msg(a, "some pictures could not be written");
+            set_msg(a, tr("some pictures could not be written"));
         else if (by_user && a->open_after)
             spawn_detached("MELLAGUI_RECORD_VIEWER", "mellagui-view", a->saved);
     }
@@ -918,7 +919,7 @@ static void tick(struct app *a)
     pthread_mutex_unlock(&a->lock);
     if (err || (a->duration > 0 && (double)(now - a->t0) >= a->duration * 1000.0)) {
         if (err)
-            set_msg(a, "writing the file failed");
+            set_msg(a, tr("writing the file failed"));
         stop_recording(a, false);
         if (a->duration > 0)
             a->quit = true;
@@ -1015,7 +1016,7 @@ static void capture_event(struct wlc *c, uint32_t id, uint32_t op, const union l
         a->n_fail++;
         snprintf(a->fail_reason, sizeof(a->fail_reason), "%s", why);
         if (!strcmp(why, "size") || !strcmp(why, "no-output")) {
-            set_msg(a, "the output changed, the recording ended");
+            set_msg(a, tr("the output changed, the recording ended"));
             stop_recording(a, true);
             if (a->duration > 0)
                 a->quit = true;
@@ -1055,7 +1056,7 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 #define ROW_PITCH 38
 #define LABEL_W 92
 
-static const char *const ROW_LABELS[] = { "Screen", "Frames / s", "Sound", "When done" };
+static const char *const ROW_LABELS[] = { N_("Screen"), N_("Frames / s"), N_("Sound"), N_("When done") };
 #define N_ROWS ((int)(sizeof(ROW_LABELS) / sizeof(ROW_LABELS[0])))
 
 static void add_button(struct app *a, int id, int x, int y, int w, int h)
@@ -1112,11 +1113,11 @@ static void button_label(const struct app *a, const struct button *b, char *out,
 {
     int id = b->id;
     if (id == B_RECORD) {
-        snprintf(out, n, "%s", a->rec ? "Stop" : "Record");
+        snprintf(out, n, "%s", a->rec ? tr("Stop") : trc("record", "Record"));
     } else if (id >= B_OUTPUT && id < B_OUTPUT + MAX_OUTPUTS) {
         int i = id - B_OUTPUT;
         if (i >= a->nouts) {
-            snprintf(out, n, "no screen");
+            snprintf(out, n, tr("no screen"));
             return;
         }
         snprintf(out, n, "%s  %dx%d", a->outs[i].name, a->outs[i].w, a->outs[i].h);
@@ -1125,11 +1126,11 @@ static void button_label(const struct app *a, const struct button *b, char *out,
     } else if (id >= B_FPS && id < B_FPS + N_FPS) {
         snprintf(out, n, "%d", FPS_CHOICES[id - B_FPS]);
     } else if (id == B_SYSTEM) {
-        snprintf(out, n, "%s", "Computer");
+        snprintf(out, n, "%s", tr("Computer"));
     } else if (id == B_MIC) {
-        snprintf(out, n, "%s", "Microphone");
+        snprintf(out, n, "%s", tr("Microphone"));
     } else {
-        snprintf(out, n, "%s", a->open_after ? "Open the video" : "Only save it");
+        snprintf(out, n, "%s", a->open_after ? tr("Open the video") : tr("Only save it"));
     }
 }
 
@@ -1181,9 +1182,9 @@ static void record_rail(const struct app *a, struct wlrail *L)
     L->y0 = 0;
     L->y1 = a->win.bh > 0 ? a->win.bh - FOOT_H : DEF_H - FOOT_H;
     L->n = R_N;
-    L->it[R_PLAY] = (struct wlrail_item){ .tip = "Open the last recording  P", .icon = ic_play, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit,
+    L->it[R_PLAY] = (struct wlrail_item){ .tip = tr("Open the last recording  P"), .icon = ic_play, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit,
                                           .show = true, .idle = !a->saved[0] };
-    L->it[R_FOLDER] = (struct wlrail_item){ .tip = "Show the folder  D", .icon = wlrail_ic_open, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit,
+    L->it[R_FOLDER] = (struct wlrail_item){ .tip = tr("Show the folder  D"), .icon = wlrail_ic_open, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit,
                                             .show = true };
 }
 
@@ -1243,22 +1244,22 @@ static void paint(struct wlwin *w)
         uint64_t s = (lm_now_ms() - a->t0) / 1000;
         if (s % 2 == 0)
             wlwin_round_fill(w, PAD, 15, 14, 14, 7, lm_theme.alert);
-        snprintf(line, sizeof(line), "Recording  %02u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+        snprintf(line, sizeof(line), tr("Recording  %02u:%02u"), (unsigned)(s / 60), (unsigned)(s % 60));
         wlwin_text(w, PAD + 22, 6, line, 2, lm_theme.accent, w->bw - 2 * PAD - 22);
         pthread_mutex_lock(&a->lock);
         uint32_t frames = a->enc_frames;
         uint64_t bytes = a->enc_bytes;
         pthread_mutex_unlock(&a->lock);
-        snprintf(line, sizeof(line), "%dx%d  %u pictures  %.1f MB%s", a->rw, a->rh, frames, (double)bytes / 1048576.0, a->snd_rec ? "  with sound" : "");
+        snprintf(line, sizeof(line), tr("%dx%d  %u pictures  %.1f MB%s"), a->rw, a->rh, frames, (double)bytes / 1048576.0, a->snd_rec ? tr("  with sound") : "");
         wlwin_text(w, PAD, 40, line, 1, lm_theme.text_dim, w->bw - 2 * PAD);
     } else {
-        wlwin_text(w, PAD, 6, a->msg[0] ? "Not recorded" : a->saved[0] ? "Saved" : "Ready", 2, lm_theme.accent, w->bw - 2 * PAD);
+        wlwin_text(w, PAD, 6, a->msg[0] ? tr("Not recorded") : a->saved[0] ? tr("Saved") : tr("Ready"), 2, lm_theme.accent, w->bw - 2 * PAD);
         bool snd_ok = (ffpipe_available() && a->codec_opt != 1 && a->codec_opt != 3) || audiocap_available();     /* ffmpeg reads the sound itself, else parec does */
         const char *base = strrchr(a->saved, '/');
         const char *info = a->saved[0] ? (base ? base + 1 : a->saved) :
-                           !a->capture ? "Screen capture is not available" :
-                           (a->snd_system || a->snd_mic) && !snd_ok ? "No sound: it needs ffmpeg or parec (neither was found)" :
-                           (a->snd_system || a->snd_mic) ? "Records one screen and its sound into an MP4 file" : "Records one screen into an MP4 file";
+                           !a->capture ? tr("Screen capture is not available") :
+                           (a->snd_system || a->snd_mic) && !snd_ok ? tr("No sound: it needs ffmpeg or parec (neither was found)") :
+                           (a->snd_system || a->snd_mic) ? tr("Records one screen and its sound into an MP4 file") : tr("Records one screen into an MP4 file");
         wlwin_text(w, PAD, 40, info, 1, lm_theme.text_dim, w->bw - 2 * PAD);
     }
 
@@ -1266,7 +1267,7 @@ static void paint(struct wlwin *w)
     wlwin_round_fill(w, PAD - 1, HEAD_H - 1, w->bw - 2 * PAD + 2, ch + 2, 9, lm_theme.border);
     wlwin_round_fill(w, PAD, HEAD_H, w->bw - 2 * PAD, ch, 8, lm_theme.card);
     for (int i = 0; i < N_ROWS; i++)
-        wlwin_text(w, PAD + 12, HEAD_H + 10 + i * ROW_PITCH + (ROW_H - LM_FONT_H) / 2, ROW_LABELS[i], 1, lm_theme.text, LABEL_W - 4);
+        wlwin_text(w, PAD + 12, HEAD_H + 10 + i * ROW_PITCH + (ROW_H - LM_FONT_H) / 2, tr(ROW_LABELS[i]), 1, lm_theme.text, LABEL_W - 4);
     for (int i = 0; i < a->nbtn; i++)
         draw_button(a, &a->btn[i]);
 
@@ -1276,7 +1277,7 @@ static void paint(struct wlwin *w)
         wlwin_text(w, PAD, sy + 7, a->msg, 1, lm_theme.error, w->bw - 2 * PAD);
     } else {
         char dirbuf[512];
-        snprintf(line, sizeof(line), "Into %s", record_dir(a, dirbuf, sizeof(dirbuf)));
+        snprintf(line, sizeof(line), tr("Into %s"), record_dir(a, dirbuf, sizeof(dirbuf)));
         wlwin_text(w, PAD, sy + 7, line, 1, lm_theme.text_dim, w->bw - 2 * PAD);
     }
 
@@ -1759,7 +1760,7 @@ int main(int argc, char **argv)
     }
     wlrail_init(&a.ran);
     wlwin_set_inset(&a.win, WLRAIL_W);                  /* (after the connect, which clears the window; before the open: it makes room) */
-    if (wlwin_open(&a.win, "Screen recorder", "mellagui.record", DEF_W, DEF_H, DEF_W, DEF_H) < 0) {
+    if (wlwin_open(&a.win, N_("Screen recorder"), "mellagui.record", DEF_W, DEF_H, DEF_W, DEF_H) < 0) {
         wlwin_destroy(&a.win);
         return 1;
     }

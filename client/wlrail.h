@@ -14,6 +14,7 @@
 #ifndef MELLAGUI_WLRAIL_H
 #define MELLAGUI_WLRAIL_H
 
+#include "../src/lang.h"
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -504,7 +505,7 @@ static inline void wlrail_paint(struct wlwin *w, const struct wlrail *r, const s
             hy = y[i];
     }
     if (hover >= 0 && hy >= 0 && r->it[hover].tip) {                    /* the name of the button under the pointer, beside it */
-        const char *name = r->it[hover].tip;
+        const char *name = tr(r->it[hover].tip);
         int tw = wlcard_text_w(name) + 16;
         int tx = r->x == 0 ? WLRAIL_W + 3 : r->x - 3 - (tw + 2);
         wlwin_round_fill(w, tx, hy + 3, tw + 2, 26, 13, tip_rim);

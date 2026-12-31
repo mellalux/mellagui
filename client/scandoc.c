@@ -1,4 +1,5 @@
 #include "scandoc.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <stdlib.h>

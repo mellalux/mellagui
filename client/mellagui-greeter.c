@@ -32,6 +32,7 @@
 #include "util.h"
 #include "wlc.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_USERS 64
 #define MAX_SESS 32
@@ -175,7 +176,7 @@ static void begin_login(struct app *a)
 {
     const char *u = current_user(a);
     if (!u[0]) {
-        set_msg(a, true, "Who are you? Type your user name");
+        set_msg(a, true, tr("Who are you? Type your user name"));
         a->focus = F_NAME;
         return;
     }
@@ -187,7 +188,7 @@ static void begin_login(struct app *a)
             splash_begin(a);
             set_msg(a, false, "(demo) Welcome, %s", u);
         } else {
-            set_msg(a, true, "Login incorrect (the demo password is \"demo\")");
+            set_msg(a, true, tr("Login incorrect (the demo password is \"demo\")"));
         }
         clear_secret(a);
         return;
@@ -208,6 +209,12 @@ static void answer_prompt(struct app *a)
     a->phase = PH_WAIT;
     a->prompt[0] = 0;
 }
+
+/* what mellagui-greetd says goes over the socket in English and is translated here, as it is shown */
+static const char *const DAEMON_TEXTS[] __attribute__((unused)) = {
+    N_("Password: "), N_("Login incorrect"), N_("The login service is not available"), N_("No such session"),
+    N_("PAM could not open the session"), N_("Cannot start the session"),
+};
 
 static void handle_line(struct app *a, char *l)
 {
@@ -259,32 +266,32 @@ static void handle_line(struct app *a, char *l)
             answer_prompt(a);
         } else {
             const char *t = strchr(l + 7, ' ');
-            snprintf(a->prompt, sizeof(a->prompt), "%s", t ? t + 1 : "");
+            snprintf(a->prompt, sizeof(a->prompt), "%s", t ? tr(t + 1) : "");
             a->phase = PH_ANSWER;
             a->focus = F_PASS;
             clear_secret(a);
         }
     } else if (!strncmp(l, "info ", 5)) {
-        set_msg(a, false, "%s", l + 5);
+        set_msg(a, false, "%s", tr(l + 5));
     } else if (!strncmp(l, "error ", 6)) {
-        set_msg(a, true, "%s", l + 6);
+        set_msg(a, true, "%s", tr(l + 6));
     } else if (!strcmp(l, "ok")) {
         if (a->phase == PH_WAIT && a->nsess > 0) {
             send_line(a, "start %s", a->sess[a->ssel].id);
             a->phase = PH_STARTING;
             splash_begin(a);
-            set_msg(a, false, "Starting %s ...", a->sess[a->ssel].name);
+            set_msg(a, false, tr("Starting %s ..."), a->sess[a->ssel].name);
         }
     } else if (!strncmp(l, "fail", 4)) {
         a->phase = PH_IDLE;
         a->prompt[0] = 0;
         clear_secret(a);
-        set_msg(a, true, "%s", l[4] == ' ' ? l + 5 : "Login incorrect");
+        set_msg(a, true, "%s", l[4] == ' ' ? tr(l + 5) : tr("Login incorrect"));
         a->focus = F_PASS;
     } else if (!strcmp(l, "started")) {
         a->phase = PH_DONE;
         splash_begin(a);
-        set_msg(a, false, "Starting ...");
+        set_msg(a, false, tr("Starting ..."));
     } else if (!strncmp(l, "err ", 4)) {
         set_msg(a, true, "%s", l + 4);
     }
@@ -318,7 +325,7 @@ static void net_poll(struct app *a)
             a->sock = -1;
             if (a->phase != PH_DONE && a->phase != PH_STARTING) {
                 a->phase = PH_IDLE;
-                set_msg(a, true, "The login service went away");
+                set_msg(a, true, tr("The login service went away"));
             }
             return;
         }
@@ -526,18 +533,18 @@ static void paint_splash(struct app *a)
     initial_of(disp, ini);
     text_c(w, lm_rect_make(ax, ay, d, d), ini, 2, lm_theme.on_colour, true);
     char line[200];
-    snprintf(line, sizeof(line), "Welcome, %s", disp);
+    snprintf(line, sizeof(line), tr("Welcome, %s"), disp);
     char fit[200];
     fit_text(line, card.w - 40, fit, sizeof(fit));
     text_c(w, lm_rect_make(card.x, ay + d + 12, card.w, LM_FONT_H + 6), fit, 1, lm_theme.text_bright, true);
     if (a->demo && a->demo_over) {
-        text_c(w, lm_rect_make(card.x + 16, ay + d + 40, card.w - 32, LM_FONT_H), "This was only the demo: no session was started.", 1, lm_theme.text_dim, false);
+        text_c(w, lm_rect_make(card.x + 16, ay + d + 40, card.w - 32, LM_FONT_H), tr("This was only the demo: no session was started."), 1, lm_theme.text_dim, false);
         bool hot = in_rect(back, a->px, a->py);
         wlwin_drop(w, back.x, back.y, back.w, back.h, lm_button_radius(back.h / 2), hot ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
-        text_c(w, back, "Back to the login screen", 1, lm_theme.on_colour, true);
+        text_c(w, back, tr("Back to the login screen"), 1, lm_theme.on_colour, true);
         return;
     }
-    snprintf(line, sizeof(line), "Starting %s ...", a->nsess ? a->sess[a->ssel].name : "the session");
+    snprintf(line, sizeof(line), tr("Starting %s ..."), a->nsess ? a->sess[a->ssel].name : tr("the session"));
     fit_text(line, card.w - 32, fit, sizeof(fit));
     text_c(w, lm_rect_make(card.x + 16, ay + d + 40, card.w - 32, LM_FONT_H), fit, 1, lm_theme.text_dim, false);
     int cx = card.x + card.w / 2, cy = card.y + card.h - 40, ph = (int)((lm_mono_ms() - a->splash_t0) / 90) % 12;      /* a ring of dots, one bright and a tail */
@@ -615,7 +622,7 @@ static void paint(struct wlwin *w)
         int idx = a->ofs + i;
         bool other = idx >= a->nusers, chosen = idx == a->sel;
         struct lm_rect r = L.tile[i];
-        const char *label = other ? "Other..." : a->users[idx].display;
+        const char *label = other ? tr("Other...") : a->users[idx].display;
         uint32_t col = other ? lm_theme.control : avatar_color(a->users[idx].name);
         if (chosen)
             wlwin_round_fill(w, r.x - 4, r.y - 4, r.w + 8, r.h + 8, (r.w + 8) / 2, lm_theme.accent);
@@ -637,12 +644,12 @@ static void paint(struct wlwin *w)
     }
     bool busy = a->phase == PH_WAIT || a->phase == PH_STARTING || a->phase == PH_DONE || a->phase == PH_LOADING;
     if (is_other(a))
-        paint_field(a, L.name, a->focus == F_NAME && !busy, "User name", a->name, false, a->namen);
-    paint_field(a, L.pass, a->focus == F_PASS && !busy, a->prompt[0] ? a->prompt : "Password", NULL, true, a->pwn);
+        paint_field(a, L.name, a->focus == F_NAME && !busy, tr("User name"), a->name, false, a->namen);
+    paint_field(a, L.pass, a->focus == F_PASS && !busy, a->prompt[0] ? a->prompt : tr("Password"), NULL, true, a->pwn);
     /* the button */
     bool hot = in_rect(L.login, a->px, a->py) && !busy;
     wlwin_drop(w, L.login.x, L.login.y, L.login.w, L.login.h, lm_button_radius(L.login.h / 2), busy ? lm_theme.control_idle : hot ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
-    text_c(w, L.login, a->phase == PH_ANSWER ? "Answer" : busy ? "..." : "Log in", 1, busy ? lm_theme.title_text_idle : lm_theme.on_colour, true);
+    text_c(w, L.login, a->phase == PH_ANSWER ? tr("Answer") : busy ? "..." : tr("Log in"), 1, busy ? lm_theme.title_text_idle : lm_theme.on_colour, true);
     if (a->msg[0]) {
         char fit[200];
         fit_text(a->msg, w->bw - 40, fit, sizeof(fit));
@@ -661,13 +668,13 @@ static void paint(struct wlwin *w)
         }
     }
     /* power and the host */
-    static const char *const names[3] = { "Sleep", "Restart", "Shut down" };
+    static const char *const names[3] = { N_("Sleep"), N_("Restart"), N_("Shut down") };
     for (int i = 0; i < 3; i++) {
         bool armed = a->armed == i + 1;
         bool h = in_rect(L.power[i], a->px, a->py);
         uint32_t col = armed ? lm_theme.btn_red : h ? lm_theme.button_hover : lm_theme.button;
         wlwin_drop(w, L.power[i].x, L.power[i].y, L.power[i].w, L.power[i].h, lm_button_radius(L.power[i].h / 2), col);
-        text_c(w, L.power[i], armed ? "Sure?" : names[i], 1, armed ? lm_theme.on_colour : lm_theme.text, false);
+        text_c(w, L.power[i], armed ? tr("Sure?") : tr(names[i]), 1, armed ? lm_theme.on_colour : lm_theme.text, false);
     }
     wlwin_text(w, 14, w->bh - 36, a->host, 1, lm_theme.text_dim, w->bw / 3);
     if (a->splash_t0)
@@ -1006,7 +1013,7 @@ int main(int argc, char **argv)
     if (wlwin_connect(&a.win, "mellagui-greeter", &ops, &a) < 0)
         return 1;
     a.win.want_fullscreen = !windowed;
-    if (wlwin_open(&a.win, "Login", "mellagui.greeter", 900, 640, 640, 480) < 0)
+    if (wlwin_open(&a.win, N_("Login"), "mellagui.greeter", 900, 640, 640, 480) < 0)
         return 1;
     while (a.win.running) {
         if (!wlwin_step(&a.win, 50))

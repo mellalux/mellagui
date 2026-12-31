@@ -55,6 +55,7 @@
 #include "wltext.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define PAD 10
 #define ROW_H 18
@@ -650,7 +651,7 @@ static void read_services(struct app *a)
     if (rc != 0 || !out) {
         char why[160];
         first_line(out ? out : "", why, sizeof(why));
-        msg(a, "systemctl: %s", why[0] ? why : rc < 0 ? "no answer (is systemd running?)" : "failed");
+        msg(a, "systemctl: %s", why[0] ? why : rc < 0 ? tr("no answer (is systemd running?)") : "failed");
         free(out);
         rebuild_svcs(a, false);
         return;
@@ -683,7 +684,7 @@ static bool need_selection(struct app *a)
 {
     if (a->tab == T_PROCS ? selected_proc(a) != NULL : selected_svc(a) != NULL)
         return true;
-    msg(a, a->tab == T_PROCS ? "Select a process first" : "Select a service first");
+    msg(a, a->tab == T_PROCS ? tr("Select a process first") : tr("Select a service first"));
     return false;
 }
 
@@ -713,7 +714,7 @@ static void svc_action(struct app *a, const char *verb)
     if (rc == 0)
         msg(a, "%s %s: done", verb, unit);
     else
-        msg(a, "%s %s: %s", verb, unit, why[0] ? why : rc < 0 ? "no answer" : "refused");
+        msg(a, "%s %s: %s", verb, unit, why[0] ? why : rc < 0 ? tr("no answer") : "refused");
     read_services(a);
 }
 
@@ -791,7 +792,7 @@ static void read_desk_log(struct app *a, bool to_end)
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     struct stat st;
     if (fd < 0 || fstat(fd, &st) < 0) {
-        a->log[a->nlog++] = strdup(a->prev_run ? "(no log of an earlier run)" : "(no log yet: a session on the screen writes one, from its next start)");
+        a->log[a->nlog++] = strdup(a->prev_run ? tr("(no log of an earlier run)") : tr("(no log yet: a session on the screen writes one, from its next start)"));
         if (fd >= 0)
             close(fd);
         a->logtop = 0;
@@ -880,7 +881,7 @@ static void read_log(struct app *a)
         }
     }
     if (rc < 0 && a->nlog == 0)
-        a->log[a->nlog++] = strdup("(journalctl gave no answer)");
+        a->log[a->nlog++] = strdup(tr("(journalctl gave no answer)"));
     free(out);
     a->logtop = LM_MAX(a->nlog - 1, 0);                                 /* the end: the newest lines */
     a->logx = 0;
@@ -914,15 +915,15 @@ static void send_signal(struct app *a, int sig, const char *what)
         return;
     }
     if (p->pid == getpid()) {
-        msg(a, "That is this program");
+        msg(a, tr("That is this program"));
         return;
     }
     if ((sig == SIGSTOP || sig == SIGTSTP) && keeps_running(p)) {
-        msg(a, "%s (%d) is not paused: the screen would freeze and nothing could tell it to go on", p->name, p->pid);
+        msg(a, tr("%s (%d) is not paused: the screen would freeze and nothing could tell it to go on"), p->name, p->pid);
         return;
     }
     if (kill(p->pid, sig) < 0)
-        msg(a, "%s %s (%d): %s", what, p->name, p->pid, errno == EPERM ? "not permitted (it belongs to another user)" : strerror(errno));
+        msg(a, "%s %s (%d): %s", what, p->name, p->pid, errno == EPERM ? tr("not permitted (it belongs to another user)") : strerror(errno));
     else
         msg(a, "%s %s (%d)", what, p->name, p->pid);
     a->next_refresh = lm_mono_ms() + 300;                                   /* show the result soon */
@@ -937,9 +938,9 @@ static void renice(struct app *a, int delta)
     }
     int nv = LM_CLAMP(p->nice + delta, -20, 19);
     if (setpriority(PRIO_PROCESS, (id_t)p->pid, nv) < 0)
-        msg(a, "nice %s (%d): %s", p->name, p->pid, errno == EACCES || errno == EPERM ? "only root may raise the priority or change another user's process" : strerror(errno));
+        msg(a, tr("nice %s (%d): %s"), p->name, p->pid, errno == EACCES || errno == EPERM ? tr("only root may raise the priority or change another user's process") : strerror(errno));
     else
-        msg(a, "%s (%d) now has nice %d", p->name, p->pid, nv);
+        msg(a, tr("%s (%d) now has nice %d"), p->name, p->pid, nv);
     a->next_refresh = lm_mono_ms() + 300;
 }
 
@@ -957,9 +958,9 @@ static void do_confirmed(struct app *a)
     enum confirm c = a->confirm;
     a->confirm = C_NONE;
     if (c == C_TERM)
-        send_signal(a, SIGTERM, "Asked to end");
+        send_signal(a, SIGTERM, tr("Asked to end"));
     else if (c == C_KILL)
-        send_signal(a, SIGKILL, "Killed");
+        send_signal(a, SIGKILL, tr("Killed"));
     else if (c == C_SVC_STOP)
         svc_action(a, "stop");
     a->win.redraw = true;
@@ -1009,7 +1010,7 @@ static void set_sort(struct app *a, enum sortkey k)
 static void copy_text(struct app *a, const char *what, const char *text)
 {
     wlclip_copy(&a->clip, text);
-    msg(a, "Copied %s", what);
+    msg(a, tr("Copied %s"), what);
 }
 
 static void copy_log(struct app *a)
@@ -1025,7 +1026,7 @@ static void copy_log(struct app *a)
         *d++ = '\n';
     }
     *d = 0;
-    copy_text(a, "the lines", t);
+    copy_text(a, tr("the lines"), t);
     free(t);
 }
 
@@ -1048,29 +1049,29 @@ static int build_buttons(const struct app *a, struct btn *b)
     struct def defs[16];
     int nd = 0;
     bool procs = a->tab == T_PROCS, has = procs ? selected_proc(a) != NULL : selected_svc(a) != NULL;
-    defs[nd++] = (struct def){ B_TAB_PROCS, "Processes", lm_theme.btn_blue, lm_theme.btn_blue_lit, procs, true };
-    defs[nd++] = (struct def){ B_TAB_SVCS, "Services", lm_theme.btn_blue, lm_theme.btn_blue_lit, a->tab == T_SVCS, true };
-    defs[nd++] = (struct def){ B_TAB_LOGS, "Logs", lm_theme.btn_blue, lm_theme.btn_blue_lit, a->tab == T_LOGS, true };
+    defs[nd++] = (struct def){ B_TAB_PROCS, tr("Processes"), lm_theme.btn_blue, lm_theme.btn_blue_lit, procs, true };
+    defs[nd++] = (struct def){ B_TAB_SVCS, tr("Services"), lm_theme.btn_blue, lm_theme.btn_blue_lit, a->tab == T_SVCS, true };
+    defs[nd++] = (struct def){ B_TAB_LOGS, tr("Logs"), lm_theme.btn_blue, lm_theme.btn_blue_lit, a->tab == T_LOGS, true };
     if (a->tab == T_LOGS) {
-        defs[nd++] = (struct def){ B_ERRORS, "Errors", lm_theme.btn_amber, lm_theme.btn_amber_lit, a->errors_only, true };
-        defs[nd++] = (struct def){ B_PREV, "Last run", lm_theme.btn_purple, lm_theme.btn_purple_lit, a->prev_run, true };
-        defs[nd++] = (struct def){ B_COPY, "Copy", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, a->nlog > 0 };
+        defs[nd++] = (struct def){ B_ERRORS, tr("Errors"), lm_theme.btn_amber, lm_theme.btn_amber_lit, a->errors_only, true };
+        defs[nd++] = (struct def){ B_PREV, tr("Last run"), lm_theme.btn_purple, lm_theme.btn_purple_lit, a->prev_run, true };
+        defs[nd++] = (struct def){ B_COPY, tr("Copy"), lm_theme.btn_teal, lm_theme.btn_teal_lit, false, a->nlog > 0 };
     } else if (a->logview) {
-        defs[nd++] = (struct def){ B_BACK, "Back", lm_theme.btn_grey, lm_theme.btn_grey_lit, false, true };
-        defs[nd++] = (struct def){ B_RELOAD, "Reload", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, true };
+        defs[nd++] = (struct def){ B_BACK, tr("Back"), lm_theme.btn_grey, lm_theme.btn_grey_lit, false, true };
+        defs[nd++] = (struct def){ B_RELOAD, tr("Reload"), lm_theme.btn_teal, lm_theme.btn_teal_lit, false, true };
     } else if (procs) {
-        defs[nd++] = (struct def){ B_END, "End", lm_theme.btn_amber, lm_theme.btn_amber_lit, false, has };
-        defs[nd++] = (struct def){ B_KILL, "Kill", lm_theme.btn_red, lm_theme.btn_red_lit, false, has };
-        defs[nd++] = (struct def){ B_PAUSE, "Pause", lm_theme.btn_purple, lm_theme.btn_purple_lit, false, has };
-        defs[nd++] = (struct def){ B_GO, "Go on", lm_theme.btn_green, lm_theme.btn_green_lit, false, has };
-        defs[nd++] = (struct def){ B_MINE, "Mine", lm_theme.btn_teal, lm_theme.btn_teal_lit, a->mine, true };
+        defs[nd++] = (struct def){ B_END, trc("rail", "End"), lm_theme.btn_amber, lm_theme.btn_amber_lit, false, has };
+        defs[nd++] = (struct def){ B_KILL, tr("Kill"), lm_theme.btn_red, lm_theme.btn_red_lit, false, has };
+        defs[nd++] = (struct def){ B_PAUSE, tr("Pause"), lm_theme.btn_purple, lm_theme.btn_purple_lit, false, has };
+        defs[nd++] = (struct def){ B_GO, tr("Go on"), lm_theme.btn_green, lm_theme.btn_green_lit, false, has };
+        defs[nd++] = (struct def){ B_MINE, tr("Mine"), lm_theme.btn_teal, lm_theme.btn_teal_lit, a->mine, true };
     } else {
-        defs[nd++] = (struct def){ B_START, "Start", lm_theme.btn_green, lm_theme.btn_green_lit, false, has };
-        defs[nd++] = (struct def){ B_STOP, "Stop", lm_theme.btn_red, lm_theme.btn_red_lit, false, has };
-        defs[nd++] = (struct def){ B_RESTART, "Restart", lm_theme.btn_amber, lm_theme.btn_amber_lit, false, has };
-        defs[nd++] = (struct def){ B_LOG, "Journal", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, has };
-        defs[nd++] = (struct def){ B_SCOPE, a->user_scope ? "User" : "System", lm_theme.btn_purple, lm_theme.btn_purple_lit, a->user_scope, true };
-        defs[nd++] = (struct def){ B_RELOAD, "Reload", lm_theme.btn_grey, lm_theme.btn_grey_lit, false, true };
+        defs[nd++] = (struct def){ B_START, tr("Start"), lm_theme.btn_green, lm_theme.btn_green_lit, false, has };
+        defs[nd++] = (struct def){ B_STOP, tr("Stop"), lm_theme.btn_red, lm_theme.btn_red_lit, false, has };
+        defs[nd++] = (struct def){ B_RESTART, tr("Restart"), lm_theme.btn_amber, lm_theme.btn_amber_lit, false, has };
+        defs[nd++] = (struct def){ B_LOG, tr("Journal"), lm_theme.btn_teal, lm_theme.btn_teal_lit, false, has };
+        defs[nd++] = (struct def){ B_SCOPE, a->user_scope ? tr("User") : tr("System"), lm_theme.btn_purple, lm_theme.btn_purple_lit, a->user_scope, true };
+        defs[nd++] = (struct def){ B_RELOAD, tr("Reload"), lm_theme.btn_grey, lm_theme.btn_grey_lit, false, true };
     }
     for (int i = 0; i < nd; i++) {
         b[n].id = defs[i].id;
@@ -1118,8 +1119,8 @@ static void press_button(struct app *a, enum btn_id id)
     case B_COPY: copy_log(a); break;
     case B_END: ask(a, C_TERM); break;
     case B_KILL: ask(a, C_KILL); break;
-    case B_PAUSE: send_signal(a, SIGSTOP, "Paused"); break;
-    case B_GO: send_signal(a, SIGCONT, "Continued"); break;
+    case B_PAUSE: send_signal(a, SIGSTOP, tr("Paused")); break;
+    case B_GO: send_signal(a, SIGCONT, tr("Continued")); break;
     case B_MINE: a->mine = !a->mine; rebuild_procs(a, true); break;
     case B_START: svc_action(a, "start"); break;
     case B_STOP: ask(a, C_SVC_STOP); break;
@@ -1161,20 +1162,20 @@ static void paint_head(struct app *a, struct wlwin *w)
     wlwin_fill(w, 0, 0, w->bw, HEAD_H, COL_BG);
     int lw = 40, bx = PAD + lw, bw = LM_CLAMP(w->bw / 4, 110, 200);
     char t[96];
-    wlwin_text(w, PAD, 6, "CPU", 1, COL_DIM, 0);
+    wlwin_text(w, PAD, 6, tr("CPU"), 1, COL_DIM, 0);
     draw_bar(w, bx, 8, bw, 10, a->cpu_pct, load_colour(a->cpu_pct));
-    snprintf(t, sizeof(t), "%d%%  %d cores", a->cpu_pct, a->ncores);
+    snprintf(t, sizeof(t), tr("%d%%  %d cores"), a->cpu_pct, a->ncores);
     wlwin_text(w, bx + bw + 8, 6, t, 1, COL_TEXT, 0);
     int mp = a->mem_total_kb ? (int)(100 * (a->mem_total_kb - a->mem_avail_kb) / a->mem_total_kb) : 0;
     char u[16], tt[16];
-    wlwin_text(w, PAD, 24, "Mem", 1, COL_DIM, 0);
+    wlwin_text(w, PAD, 24, tr("Mem"), 1, COL_DIM, 0);
     draw_bar(w, bx, 26, bw, 10, mp, load_colour(mp));
     human_kb(a->mem_total_kb - a->mem_avail_kb, u, sizeof(u));
     human_kb(a->mem_total_kb, tt, sizeof(tt));
     snprintf(t, sizeof(t), "%d%%  %s / %s", mp, u, tt);
     wlwin_text(w, bx + bw + 8, 24, t, 1, COL_TEXT, 0);
     int sp = a->swap_total_kb ? (int)(100 * (a->swap_total_kb - a->swap_free_kb) / a->swap_total_kb) : 0;
-    wlwin_text(w, PAD, 42, "Swap", 1, COL_DIM, 0);
+    wlwin_text(w, PAD, 42, tr("Swap"), 1, COL_DIM, 0);
     draw_bar(w, bx, 44, bw, 10, sp, load_colour(sp));
     human_kb(a->swap_total_kb - a->swap_free_kb, u, sizeof(u));
     human_kb(a->swap_total_kb, tt, sizeof(tt));
@@ -1195,7 +1196,7 @@ static void paint_head(struct app *a, struct wlwin *w)
         }
         char info[96], up[24];
         lm_sysinfo_format_uptime(a->uptime_s, up, sizeof(up));
-        snprintf(info, sizeof(info), "load %.2f  up %s  %d tasks, %d running", a->load1, up, a->np, a->nrunning);
+        snprintf(info, sizeof(info), tr("load %.2f  up %s  %d tasks, %d running"), a->load1, up, a->np, a->nrunning);
         wlwin_text(w, gx + 4, 8, info, 1, COL_DIM, gw - 8);
     }
 }
@@ -1310,15 +1311,15 @@ static void paint_svcs(struct app *a, struct wlwin *w)
     int y = HEAD_H + TOOL_H;
     wlwin_fill(w, 0, y, w->bw, COLH_H, COL_BAR);
     int xu = PAD, xa = PAD + 34 * LM_FONT_W, xs = xa + 10 * LM_FONT_W, xd = xs + 10 * LM_FONT_W;
-    wlwin_text(w, xu, y + 2, "SERVICE", 1, COL_TEXT, 0);
-    wlwin_text(w, xa, y + 2, "STATE", 1, COL_TEXT, 0);
-    wlwin_text(w, xs, y + 2, "SUB", 1, COL_TEXT, 0);
-    wlwin_text(w, xd, y + 2, "DESCRIPTION", 1, COL_TEXT, 0);
+    wlwin_text(w, xu, y + 2, tr("SERVICE"), 1, COL_TEXT, 0);
+    wlwin_text(w, xa, y + 2, tr("STATE"), 1, COL_TEXT, 0);
+    wlwin_text(w, xs, y + 2, tr("SUB"), 1, COL_TEXT, 0);
+    wlwin_text(w, xd, y + 2, tr("DESCRIPTION"), 1, COL_TEXT, 0);
     y += COLH_H;
     int rows = list_rows(a), sbw = a->nsshown > rows ? lm_metrics.scrollbar_width : 0;
     wlwin_fill(w, 0, y, w->bw, rows * ROW_H, COL_FIELD);
     if (!a->ns)
-        wlwin_text(w, PAD, y + 4, "No services listed (is systemd running? see the message below)", 1, COL_DIM, w->bw - 2 * PAD);
+        wlwin_text(w, PAD, y + 4, tr("No services listed (is systemd running? see the message below)"), 1, COL_DIM, w->bw - 2 * PAD);
     for (int r = 0; r < rows && a->sv.top + r < a->nsshown; r++) {
         int i = a->sv.top + r;
         const struct svc *s = &a->s[a->sshown[i]];
@@ -1340,10 +1341,10 @@ static void paint_log(struct app *a, struct wlwin *w)
     char t[300];
     wlwin_fill(w, 0, y, w->bw, COLH_H, COL_BAR);
     if (a->tab == T_LOGS)
-        snprintf(t, sizeof(t), "%s%s   (%d lines; E errors only, L last run, C copy, / filter)",
-                 a->prev_run ? "The run before this one" : "This run", a->errors_only ? ", warnings and errors" : "", a->nlog);
+        snprintf(t, sizeof(t), tr("%s%s   (%d lines; E errors only, L last run, C copy, / filter)"),
+                 a->prev_run ? tr("The run before this one") : tr("This run"), a->errors_only ? tr(", warnings and errors") : "", a->nlog);
     else
-        snprintf(t, sizeof(t), "Journal of %s%s   (%d lines; Up / Down / PgUp / PgDn, Left / Right, R reads again, Esc goes back)", a->log_unit,
+        snprintf(t, sizeof(t), tr("Journal of %s%s   (%d lines; Up / Down / PgUp / PgDn, Left / Right, R reads again, Esc goes back)"), a->log_unit,
                  a->user_scope ? " (user)" : "", a->nlog);
     wlwin_text(w, PAD, y + 2, t, 1, COL_TEXT, w->bw - 2 * PAD);
     y += COLH_H;
@@ -1373,24 +1374,24 @@ static void top_rail(const struct app *a, struct wlrail *L)
     for (int i = 0; i < L->n; i++) {
         const char *t = "";
         switch (b[i].id) {
-        case B_TAB_PROCS: t = "Pr"; break;
-        case B_TAB_SVCS: t = "Sv"; break;
-        case B_TAB_LOGS: t = "Lo"; break;
-        case B_ERRORS: t = "Er"; break;
-        case B_PREV: t = "Pv"; break;
-        case B_COPY: t = "Cp"; break;
+        case B_TAB_PROCS: t = tr("Pr"); break;
+        case B_TAB_SVCS: t = tr("Sv"); break;
+        case B_TAB_LOGS: t = tr("Lo"); break;
+        case B_ERRORS: t = tr("Er"); break;
+        case B_PREV: t = tr("Pv"); break;
+        case B_COPY: t = tr("Cp"); break;
         case B_BACK: t = "<"; break;
-        case B_RELOAD: t = "Rl"; break;
-        case B_END: t = "End"; break;
-        case B_KILL: t = "Kl"; break;
+        case B_RELOAD: t = tr("Rl"); break;
+        case B_END: t = trc("rail", "End"); break;
+        case B_KILL: t = tr("Kl"); break;
         case B_PAUSE: t = "||"; break;
         case B_GO: t = ">"; break;
-        case B_MINE: t = "Me"; break;
+        case B_MINE: t = tr("Me"); break;
         case B_START: t = ">"; break;
-        case B_STOP: t = "St"; break;
-        case B_RESTART: t = "Rs"; break;
-        case B_LOG: t = "Lg"; break;
-        case B_SCOPE: t = b[i].label[0] == 'U' ? "Us" : "Sy"; break;
+        case B_STOP: t = tr("St"); break;
+        case B_RESTART: t = tr("Rs"); break;
+        case B_LOG: t = tr("Lg"); break;
+        case B_SCOPE: t = b[i].label[0] == 'U' ? tr("Us") : tr("Sy"); break;
         default: break;
         }
         L->it[i] = (struct wlrail_item){ .tip = b[i].label, .text = t, .base = b[i].base, .lite = b[i].hover, .show = true, .idle = !b[i].enabled, .gap = i == 3 };
@@ -1414,19 +1415,19 @@ static void paint_confirm(struct app *a, struct wlwin *w)
     const struct svc *s = selected_svc(a);
     bool kill_it = a->confirm == C_KILL, svc = a->confirm == C_SVC_STOP;
     uint32_t accent = kill_it ? lm_theme.error : lm_theme.warn;
-    wlcard_frame(w, &c, c.w, c.h, svc ? "Stop service" : kill_it ? "Kill process" : "End process", accent, lm_theme.bar, accent);
+    wlcard_frame(w, &c, c.w, c.h, svc ? tr("Stop service") : kill_it ? tr("Kill process") : tr("End process"), accent, lm_theme.bar, accent);
     char line[320];
     int tx = c.x + WLCARD_PAD, tw = c.w - 2 * WLCARD_PAD, ty = c.y + WLCARD_TITLE_H + 6;
     if (svc)
-        snprintf(line, sizeof(line), "Stop %s?", s ? s->unit : "?");
+        snprintf(line, sizeof(line), tr("Stop %s?"), s ? s->unit : "?");
     else
-        snprintf(line, sizeof(line), "%s %s (pid %d)?", kill_it ? "Kill" : "End", p ? p->name : "?", p ? p->pid : 0);
+        snprintf(line, sizeof(line), "%s %s (pid %d)?", kill_it ? tr("Kill") : tr("End"), p ? p->name : "?", p ? p->pid : 0);
     wlwin_text(w, tx, ty, line, 1, lm_theme.text, tw);
-    const char *note = svc ? "It stops now; it stays enabled for the next start." : kill_it ? "It stops at once and loses what it has not saved." : "It is asked to end and may save its work first.";
+    const char *note = svc ? tr("It stops now; it stays enabled for the next start.") : kill_it ? tr("It stops at once and loses what it has not saved.") : tr("It is asked to end and may save its work first.");
     wlwin_text(w, tx, ty + 22, note, 1, lm_theme.text_dim, tw);
     if (!svc && p && !strcmp(p->name, "mellagui"))
-        wlwin_text(w, tx, ty + 44, "This is the desktop: everything in it closes.", 1, lm_theme.caution, tw);
-    const char *labels[2] = { "Cancel", svc ? "Stop" : kill_it ? "Kill" : "End" };
+        wlwin_text(w, tx, ty + 44, tr("This is the desktop: everything in it closes."), 1, lm_theme.caution, tw);
+    const char *labels[2] = { N_("Cancel"), svc ? N_("Stop") : kill_it ? N_("Kill") : N_("End") };
     uint32_t cols[2] = { lm_theme.btn_slate, kill_it ? lm_theme.btn_red : lm_theme.btn_amber };
     wlcard_buttons(w, &c, labels, 2, cols, a->chover, -1, lm_theme.on_colour);
     const char *dump = getenv("MELLAGUI_TOP_DUMP");                      /* the tests: where the card and its buttons are (window pixels) */
@@ -1464,22 +1465,22 @@ static void paint(struct wlwin *w)
     wlwin_fill(w, 0, sy, w->bw, STATUS_H, COL_BAR);
     char line[400];
     if (a->ffocus || a->filter[0]) {
-        wlwin_text(w, PAD, sy + 4, "Filter: ", 1, COL_DIM, 0);
+        wlwin_text(w, PAD, sy + 4, tr("Filter: "), 1, COL_DIM, 0);
         wltext_paint(w, PAD + 8 * LM_FONT_W, sy + 4, w->bw - 2 * PAD - 8 * LM_FONT_W, a->filter, a->ffocus, COL_TEXT, lm_theme.button_hover, COL_TEXT);
     } else if (a->msg[0] && lm_mono_ms() < a->msg_until) {
         wlwin_text(w, PAD, sy + 4, a->msg, 1, lm_theme.caution, w->bw - 2 * PAD);
     } else if (a->tab == T_PROCS) {
-        snprintf(line, sizeof(line), "%d of %d processes%s%s   / filters   T end   K kill   S pause   R go on   U mine   C M P N sort   Tab services",
-                 a->nshown, a->np, a->mine ? " (yours)" : "", a->paused ? "   REFRESH STOPPED (Space)" : "");
+        snprintf(line, sizeof(line), tr("%d of %d processes%s%s   / filters   T end   K kill   S pause   R go on   U mine   C M P N sort   Tab services"),
+                 a->nshown, a->np, a->mine ? " (yours)" : "", a->paused ? tr("   REFRESH STOPPED (Space)") : "");
         wlwin_text(w, PAD, sy + 4, line, 1, COL_DIM, w->bw - 2 * PAD);
     } else if (a->tab == T_LOGS) {
         char path[1040];
         desk_log_path(a, path, sizeof(path));
-        snprintf(line, sizeof(line), "%.360s   Tab processes", path);
+        snprintf(line, sizeof(line), tr("%.360s   Tab processes"), path);
         wlwin_text(w, PAD, sy + 4, line, 1, COL_DIM, w->bw - 2 * PAD);
     } else {
-        snprintf(line, sizeof(line), "%d of %d services%s   S start   X stop   R restart   E enable   D disable   Enter log   U %s   Tab logs", a->nsshown,
-                 a->ns, a->user_scope ? " (user session)" : "", a->user_scope ? "system" : "user");
+        snprintf(line, sizeof(line), tr("%d of %d services%s   S start   X stop   R restart   E enable   D disable   Enter log   U %s   Tab logs"), a->nsshown,
+                 a->ns, a->user_scope ? tr(" (user session)") : "", a->user_scope ? "system" : "user");
         wlwin_text(w, PAD, sy + 4, line, 1, COL_DIM, w->bw - 2 * PAD);
     }
     if (g_rail) {
@@ -1545,12 +1546,12 @@ static void open_menu(struct app *a)
         if (!selected_proc(a))
             return;
         a->menu_kind = 1;
-        wlwin_menu(&a->win, "Terminate\nKill\nPause\nContinue\nRenice +5 (lower priority)\nRenice -5 (higher priority)\nCopy command\nCopy PID");
+        wlwin_menu(&a->win, tr("Terminate\nKill\nPause\nContinue\nRenice +5 (lower priority)\nRenice -5 (higher priority)\nCopy command\nCopy PID"));
     } else {
         if (!selected_svc(a))
             return;
         a->menu_kind = 2;
-        wlwin_menu(&a->win, "Start\nStop\nRestart\nEnable\nDisable\nShow log\nCopy name");
+        wlwin_menu(&a->win, tr("Start\nStop\nRestart\nEnable\nDisable\nShow log\nCopy name"));
     }
 }
 
@@ -1566,12 +1567,12 @@ static void menu_event(struct wlwin *w, int index)
         switch (index) {
         case 0: ask(a, C_TERM); break;
         case 1: ask(a, C_KILL); break;
-        case 2: send_signal(a, SIGSTOP, "Paused"); break;
-        case 3: send_signal(a, SIGCONT, "Continued"); break;
+        case 2: send_signal(a, SIGSTOP, tr("Paused")); break;
+        case 3: send_signal(a, SIGCONT, tr("Continued")); break;
         case 4: renice(a, 5); break;
         case 5: renice(a, -5); break;
-        case 6: if (p) copy_text(a, "the command", p->cmd); break;
-        case 7: if (p) { char t[16]; snprintf(t, sizeof(t), "%d", p->pid); copy_text(a, "the PID", t); } break;
+        case 6: if (p) copy_text(a, tr("the command"), p->cmd); break;
+        case 7: if (p) { char t[16]; snprintf(t, sizeof(t), "%d", p->pid); copy_text(a, tr("the PID"), t); } break;
         }
     } else if (kind == 2) {
         const struct svc *s = selected_svc(a);
@@ -1582,7 +1583,7 @@ static void menu_event(struct wlwin *w, int index)
         case 3: svc_action(a, "enable"); break;
         case 4: svc_action(a, "disable"); break;
         case 5: open_log(a); break;
-        case 6: if (s) copy_text(a, "the name", s->unit); break;
+        case 6: if (s) copy_text(a, tr("the name"), s->unit); break;
         }
     }
     w->redraw = true;
@@ -1894,8 +1895,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         case 'u': case 'U': a->mine = !a->mine; rebuild_procs(a, true); break;
         case 't': case 'T': ask(a, C_TERM); break;
         case 'k': case 'K': ask(a, C_KILL); break;
-        case 's': case 'S': send_signal(a, SIGSTOP, "Paused"); break;
-        case 'r': case 'R': send_signal(a, SIGCONT, "Continued"); break;
+        case 's': case 'S': send_signal(a, SIGSTOP, tr("Paused")); break;
+        case 'r': case 'R': send_signal(a, SIGCONT, tr("Continued")); break;
         case '+': case '=': renice(a, 5); break;
         case '-': case '_': renice(a, -5); break;
         }
@@ -2044,7 +2045,7 @@ int main(int argc, char **argv)
     wlrail_init(&a.ran);
     if (g_rail)
         wlwin_set_inset(&a.win, WLRAIL_W);                              /* (after the connect, which clears the window; before the open: it makes room) */
-    if (wlwin_open(&a.win, "Processes", "mellagui.top", 860, 560, 560, 320) < 0)
+    if (wlwin_open(&a.win, N_("Processes"), "mellagui.top", 860, 560, 560, 320) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     refresh(&a);

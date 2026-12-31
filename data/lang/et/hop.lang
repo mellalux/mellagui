@@ -106,3 +106,6 @@
 "'%c' at column %d, row %d" = "„%c“ veerus %d, reas %d"
 "The whole house is safe! Tom has %d life left." "The whole house is safe! Tom has %d lives left." = "Kogu maja on päästetud! Tomil on alles %d elu." "Kogu maja on päästetud! Tomil on alles %d elu."
 "Tom made it in %d:%02d with %d life left." "Tom made it in %d:%02d with %d lives left." = "Tom sai läbi ajaga %d:%02d, alles %d elu." "Tom sai läbi ajaga %d:%02d, alles %d elu."
+"a level has at most %d lines, this one has %d" = "tasemel on kuni %d rida, sellel on %d"
+"a line is wider than %d tiles" = "rida on laiem kui %d ruutu"
+"this is not a level: '%c' is not a tile" = "see pole tase: „%c“ pole ruut"

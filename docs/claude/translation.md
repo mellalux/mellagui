@@ -25,9 +25,10 @@ lower-case or all-capitals word that is not passed straight to a drawing functio
 desktop's own programs: quick settings, calendar, notifications, status icons, Run, desktop icons, the gadget cards and
 their switches, shortcuts list, timer, screenshot (`SCOPE` in `tools/i18n.py`; add a program there once its texts are
 marked). Of the applications: the file manager (with the network drives), editor, viewer, archiver, disk usage, terminal,
-and the games solitaire, mahjong, sokoban, reversi, tetris, Nine Lives, Rooftop Tom, chess, draughts, gomoku. Still
-English: mail, Paint, Draw, the server settings, cameras, TV, music, photos, smart home, synth, blocks, the cellar and
-the other applications not named here. What is sent to Claude by the games (the prompts) stays English: not on screen. Left English on
+and the games solitaire, mahjong, sokoban, reversi, tetris, Nine Lives, Rooftop Tom, chess, draughts, gomoku. Also the PDF viewer, scanning,
+screen recorder, camera, Bluetooth, monitor, processes and services, login screen, weather, stocks, music, photos and
+equalizer. Still English: mail, Paint, Draw, the server settings, network cameras (cctv), TV, smart home, synth, blocks,
+the cellar. What is sent to Claude by the games (the prompts) stays English: not on screen. Left English on
 purpose: logs, `--help` and other command line output, the control socket, protocol errors, comments written into
 configuration files; also not marked: the error texts of the file format readers (`NOT_GUI` in `tools/i18n.py`), and
 messages that come from other programs (lpstat, CUPS).
@@ -43,3 +44,11 @@ gaze button label) is stored in English. A plural is `trn()`, never an "%s" for 
 A window title that stays goes into `wlwin.title_key` after `wlwin_open` (it follows a change of language); any other
 kept translated string is redone in `wlwin_ops.look`. The program selftests compare English: run them with
 `MELLAGUI_LANG=en` inside a session that uses another language.
+
+## Where a table's text gets translated
+
+`wlcard_buttons`, the rail's tooltip (`wlrail.h`) and the help pages (`wlhelp.h`: title and lines) call `tr()` on what
+they are given, so a `N_()` table may be passed to them as it is. Everything a program draws itself needs `tr()` where
+it is drawn. A program loads the language with the config: `lm_theme_load_env()` in `main` (without it it stays English).
+Text that is data is not marked: PDF names, ID3 genres, device option values, what `mellagui-greetd` sends over its
+socket (the greeter translates it as it shows it).

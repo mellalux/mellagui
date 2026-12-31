@@ -1,6 +1,7 @@
 #include "pdfread.h"
 
 #include "../src/img.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -1869,7 +1870,7 @@ int pdf_text(const char *path, int max_pages, size_t max_chars, struct pdf_info 
     scan_objects(&pdf, objstms, &nobjstm, 512);
     trailers(&pdf);
     if (pdf.encrypted) {
-        seterr(err, errn, "An encrypted PDF: its text is not shown.");
+        seterr(err, errn, tr("An encrypted PDF: its text is not shown."));
         goto done;
     }
     for (int i = 0; i < nobjstm; i++)
@@ -1906,7 +1907,7 @@ int pdf_text(const char *path, int max_pages, size_t max_chars, struct pdf_info 
             }
     }
     if (np == 0) {
-        seterr(err, errn, "A PDF in which no pages were found.");
+        seterr(err, errn, tr("A PDF in which no pages were found."));
         goto done;
     }
     info->pages = np;
@@ -1954,12 +1955,12 @@ int pdf_text(const char *path, int max_pages, size_t max_chars, struct pdf_info 
         page_text(&pdf, &in, &pages[i]);
         clean_text(&page);
         char head[48];
-        snprintf(head, sizeof(head), "%s=== Page %d ===\n", out.n ? "\n" : "", i + 1);
+        snprintf(head, sizeof(head), tr("%s=== Page %d ===\n"), out.n ? "\n" : "", i + 1);
         sb_add(&out, head, strlen(head));
         if (page.n)
             sb_add(&out, page.s, page.n);
         else
-            sb_add(&out, "(no text on this page)", 22);
+            sb_add(&out, tr("(no text on this page)"), 22);
         sb_add(&out, "\n", 1);
         total_missing += in.missing;
         total_shown += in.shown;
@@ -1967,7 +1968,7 @@ int pdf_text(const char *path, int max_pages, size_t max_chars, struct pdf_info 
         free(page.s);
     }
     if (total_shown == 0 && total_missing > 0)
-        sb_add(&out, "\n(the fonts of this PDF have no text map: its letters cannot be shown)\n", 70);
+        sb_add(&out, tr("\n(the fonts of this PDF have no text map: its letters cannot be shown)\n"), 70);
     *text = out.s ? out.s : strdup("");
     out.s = NULL;
     result = 0;

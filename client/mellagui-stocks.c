@@ -39,6 +39,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define STAT_H 28
 #define PAD 16
@@ -327,7 +328,7 @@ static struct box total_box(const struct app *a)
     if (!any)
         return (struct box){ 0, 0, 0, 0 };
     char head[64];
-    snprintf(head, sizeof(head), "Watchlist  %d", s->n);
+    snprintf(head, sizeof(head), tr("Watchlist  %d"), s->n);
     int x0 = list_x() + 4 + lm_font_text_width(head) + 24, right = list_x() + list_w(a) - 6;
     if (right - x0 < 70)
         return (struct box){ 0, 0, 0, 0 };
@@ -340,7 +341,7 @@ static void paint_list(struct app *a)
     const struct stocks *s = &a->st;
     int x0 = list_x(), right = list_right(a);
     char head[64];
-    snprintf(head, sizeof(head), "Watchlist  %d", s->n);
+    snprintf(head, sizeof(head), tr("Watchlist  %d"), s->n);
     wlwin_text_bold(w, x0 + 4, (HEAD_H - LM_FONT_H) / 2 + 2, head, 1, lm_theme.text_bright, 0);
     struct box tb = total_box(a);                                       /* what all you hold is worth, in euros: a click opens the Holdings view */
     if (tb.w) {
@@ -350,14 +351,14 @@ static void paint_list(struct app *a)
         snprintf(t, sizeof(t), "%s%s", wo.known < wo.held ? "~" : "", v);
         bool hot = a->prompt == P_NONE && a->has_pointer && in_box(tb, a->px, a->py);
         wlwin_text_bold(w, tb.x + tb.w - lm_font_text_width(t), tb.y + 2, t, 1, hot ? lm_theme.accent : lm_theme.text_bright, 0);
-        if (tb.w > lm_font_text_width(t) + lm_font_text_width("Worth") + 8)
-            wlwin_text(w, tb.x, tb.y + 2, "Worth", 1, lm_theme.text_dim, 0);
+        if (tb.w > lm_font_text_width(t) + lm_font_text_width(tr("Worth")) + 8)
+            wlwin_text(w, tb.x, tb.y + 2, tr("Worth"), 1, lm_theme.text_dim, 0);
     }
     int rows = list_rows(a);
     a->ltop = LM_CLAMP(a->ltop, 0, LM_MAX(0, s->n - rows));
     if (!s->n) {
-        wlwin_text(w, x0 + 4, list_y() + 10, "Nothing in the list yet.", 1, lm_theme.text, right - x0 - 8);
-        wlwin_text(w, x0 + 4, list_y() + 34, "Press A to add a share, a fund or a coin.", 1, lm_theme.text_dim, right - x0 - 8);
+        wlwin_text(w, x0 + 4, list_y() + 10, tr("Nothing in the list yet."), 1, lm_theme.text, right - x0 - 8);
+        wlwin_text(w, x0 + 4, list_y() + 34, tr("Press A to add a share, a fund or a coin."), 1, lm_theme.text_dim, right - x0 - 8);
         return;
     }
     for (int r = 0; r < rows && a->ltop + r < s->n; r++) {
@@ -403,8 +404,8 @@ static void time_label(time_t t, int range, char *out, size_t n)
 {
     struct tm tm;
     localtime_r(&t, &tm);
-    static const char *const MON[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    static const char *const WD[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    static const char *const MON[12] = { N_("Jan"), N_("Feb"), N_("Mar"), N_("Apr"), N_("May"), N_("Jun"), N_("Jul"), N_("Aug"), N_("Sep"), N_("Oct"), N_("Nov"), N_("Dec") };
+    static const char *const WD[7] = { N_("Sun"), N_("Mon"), N_("Tue"), N_("Wed"), N_("Thu"), N_("Fri"), N_("Sat") };
     switch (range) {
     case ST_1D: snprintf(out, n, "%02d:%02d", tm.tm_hour, tm.tm_min); break;
     case ST_5D: snprintf(out, n, "%s %02d:%02d", WD[tm.tm_wday], tm.tm_hour, tm.tm_min); break;
@@ -424,7 +425,7 @@ static void paint_chart(struct app *a, struct box b)
     wlwin_round_fill(w, b.x, b.y, b.w, b.h, 10, lm_mix_rgb(lm_theme.background, lm_theme.card, 0.6));
     bool ours = sym && !strcmp(c->sym, sym) && c->range == a->range;
     if (!ours || !c->ok || c->n < 2) {
-        const char *t = !ours || !c->ok ? (st_busy(&a->st) ? "Fetching the chart..." : "No chart yet") : "Too few prices for a chart in this range";
+        const char *t = !ours || !c->ok ? (st_busy(&a->st) ? tr("Fetching the chart...") : tr("No chart yet")) : tr("Too few prices for a chart in this range");
         wlwin_text(w, b.x + (b.w - lm_font_text_width(t)) / 2, b.y + b.h / 2 - LM_FONT_H / 2, t, 1, lm_theme.text_dim, 0);
         a->chart_hover = -1;
         return;
@@ -538,19 +539,19 @@ static void paint_detail(struct app *a)
     const struct st_meta *m = st_meta_of(s, sym);
     int y = 14;
     /* the buttons, at the top right beside the name */
-    const char *labels[3] = { it->qty > 0.0 ? "Holding...  H" : "I have some...  H", "Remove  Del", "Alerts...  B" };
+    const char *labels[3] = { it->qty > 0.0 ? N_("Holding...  H") : N_("I have some...  H"), N_("Remove  Del"), N_("Alerts...  B") };
     bool compact = cw < 660;                                            /* narrow: round buttons with pictures */
     int bx2 = right;
     static const int ORDER[3] = { 1, 0, 2 };                            /* (from the right: Remove, Holding..., Alerts...) */
     for (int o = 0; o < 3; o++) {
         int k = ORDER[o];
-        int bw = compact ? 26 : lm_font_text_width(labels[k]) + 24;
+        int bw = compact ? 26 : lm_font_text_width(tr(labels[k])) + 24;
         bx2 -= bw;
         a->dbtn[k] = (struct box){ bx2, y, bw, 26 };
         bool hot = a->prompt == P_NONE && a->has_pointer && in_box(a->dbtn[k], a->px, a->py);
         uint32_t fill = k == 1 ? lm_theme.btn_grey : k == 2 ? lm_theme.btn_amber : lm_theme.btn_blue;
         if (!compact) {
-            wlcard_drop(w, bx2, y, bw, 26, fill, hot, false, labels[k], lm_theme.on_colour);
+            wlcard_drop(w, bx2, y, bw, 26, fill, hot, false, tr(labels[k]), lm_theme.on_colour);
         } else {
             wlwin_round_fill(w, bx2, y, 26, 26, 13, hot ? lm_mix_rgb(fill, 0xffffff, 0.2) : fill);
             int cx = bx2 + 13, cy = y + 13;
@@ -571,7 +572,7 @@ static void paint_detail(struct app *a)
     char line[200];
     int open = st_open(s, sym, time(NULL));
     snprintf(line, sizeof(line), "%s%s%s%s%s%s", sym, m && m->exchange[0] ? "   " : "", m ? m->exchange : "", m && m->currency[0] ? "   " : "",
-             m ? m->currency : "", open == 1 ? "   Market open" : open == 0 ? "   Market closed" : "");
+             m ? m->currency : "", open == 1 ? tr("   Market open") : open == 0 ? tr("   Market closed") : "");
     if (it->above > 0.0 || it->below > 0.0 || it->move > 0.0) {      /* the alerts that wait */
         char al[120] = "", v[40];
         size_t o = 0;
@@ -589,10 +590,10 @@ static void paint_detail(struct app *a)
         }
         size_t l = strlen(line);
         if (al[0] && l < sizeof(line))
-            snprintf(line + l, sizeof(line) - l, "   Alert %s", al);
+            snprintf(line + l, sizeof(line) - l, tr("   Alert %s"), al);
     }
     if (m && !m->name[0] && !m->currency[0])
-        snprintf(line, sizeof(line), "%s   Yahoo Finance does not know this symbol", sym);
+        snprintf(line, sizeof(line), tr("%s   Yahoo Finance does not know this symbol"), sym);
     wlwin_text(w, x, y, line, 1, lm_theme.text_dim, cw);
     y += LM_FONT_H + 12;
     /* the price, big, and the day's change */
@@ -605,7 +606,7 @@ static void paint_detail(struct app *a)
     char dtxt[40];
     st_price_text(s, sym, fabs(d), dtxt, sizeof(dtxt));
     pct_text(isfinite(prev) && prev != 0.0 ? d / prev * 100.0 : NAN, pct, sizeof(pct));
-    snprintf(chg, sizeof(chg), "%s%s  (%s)  today", isfinite(d) ? (d < 0 ? "-" : "+") : "", isfinite(d) ? dtxt : "-", pct);
+    snprintf(chg, sizeof(chg), tr("%s%s  (%s)  today"), isfinite(d) ? (d < 0 ? "-" : "+") : "", isfinite(d) ? dtxt : "-", pct);
     wlwin_text_bold(w, bx, y + (int)(LM_FONT_H * big) - LM_FONT_H - 6 * big / 2.2, chg, 1, change_colour(d), right - bx);
     y += (int)(LM_FONT_H * big) + 14;
     /* the ranges and the change over the one shown */
@@ -666,10 +667,10 @@ static void paint_detail(struct app *a)
         snprintf(v4, sizeof(v4), "%.0f", vol);
     if (!show_facts)
         goto holding;
-    detail_stat(w, FX(0), FY(0), col - 10, "Day's range", v1);
-    detail_stat(w, FX(1), FY(1), col - 10, "52 weeks", v2);
-    detail_stat(w, FX(2), FY(2), col - 10, "Previous close", v3);
-    detail_stat(w, FX(3), FY(3), col - 10, "Volume", v4);
+    detail_stat(w, FX(0), FY(0), col - 10, tr("Day's range"), v1);
+    detail_stat(w, FX(1), FY(1), col - 10, tr("52 weeks"), v2);
+    detail_stat(w, FX(2), FY(2), col - 10, tr("Previous close"), v3);
+    detail_stat(w, FX(3), FY(3), col - 10, trc("stocks", "Volume"), v4);
     y += lines * fact_h + 4;
 holding:
     /* the holding */
@@ -690,18 +691,18 @@ holding:
                 money_text(st_total_sign(s), g, true, ge, sizeof(ge));
                 snprintf(a4, sizeof(a4), "%s  %s", ge, gp);
             } else {
-                snprintf(a4, sizeof(a4), "no price paid");
+                snprintf(a4, sizeof(a4), tr("no price paid"));
             }
         } else {
             snprintf(a2, sizeof(a2), "-");
             snprintf(a3, sizeof(a3), "-");
             snprintf(a4, sizeof(a4), "-");
         }
-        detail_stat(w, FX(0), FY(0), col - 10, "You have", a1);
-        detail_stat(w, FX(1), FY(1), col - 10, "Worth", a2);
-        wlwin_text(w, FX(2), FY(2), "Today", 1, lm_theme.text_dim, col - 10);
+        detail_stat(w, FX(0), FY(0), col - 10, tr("You have"), a1);
+        detail_stat(w, FX(1), FY(1), col - 10, tr("Worth"), a2);
+        wlwin_text(w, FX(2), FY(2), tr("Today"), 1, lm_theme.text_dim, col - 10);
         wlwin_text(w, FX(2), FY(2) + LM_FONT_H + 4, a3, 1, change_colour(holding_eur(s, it, &v, &dd, &g) ? dd : NAN), col - 10);
-        wlwin_text(w, FX(3), FY(3), "Gain", 1, lm_theme.text_dim, col - 10);
+        wlwin_text(w, FX(3), FY(3), tr("Gain"), 1, lm_theme.text_dim, col - 10);
         wlwin_text(w, FX(3), FY(3) + LM_FONT_H + 4, a4, 1, change_colour(isfinite(g) ? g : NAN), col - 10);
 #undef FX
 #undef FY
@@ -742,7 +743,7 @@ static void paint_port(struct app *a)
     struct wlwin *w = &a->win;
     const struct stocks *s = &a->st;
     int x = list_x() + 4, right = w->bw - PAD, cw = right - x;
-    wlwin_text_bold(w, x, (HEAD_H - LM_FONT_H) / 2 + 2, "Holdings", 1, lm_theme.text_bright, 0);
+    wlwin_text_bold(w, x, (HEAD_H - LM_FONT_H) / 2 + 2, tr("Holdings"), 1, lm_theme.text_bright, 0);
     {                                                                   /* the currency of the totals: EUR | USD */
         static const char *const CUR[2] = { "EUR", "USD" };
         int bx = right;
@@ -756,12 +757,12 @@ static void paint_port(struct app *a)
             wlwin_text(w, bx + 10, a->curbtn[k].y + (24 - LM_FONT_H) / 2, CUR[k], 1, on ? lm_theme.on_colour : lm_theme.text, 0);
             bx -= 4;
         }
-        wlwin_text(w, bx - lm_font_text_width("Show in") - 6, (HEAD_H - LM_FONT_H) / 2 + 2, "Show in", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, bx - lm_font_text_width(tr("Show in")) - 6, (HEAD_H - LM_FONT_H) / 2 + 2, tr("Show in"), 1, lm_theme.text_dim, 0);
     }
     struct worth wo = worth_of(s);
     int idx[ST_MAX], n = held(a, idx, ST_MAX);
     if (!n) {
-        wlwin_text(w, x, HEAD_H + 16, "No holdings yet. Choose a stock in the list and press H to say how many you have and what you paid.", 1,
+        wlwin_text(w, x, HEAD_H + 16, tr("No holdings yet. Choose a stock in the list and press H to say how many you have and what you paid."), 1,
                    lm_theme.text_dim, cw);
         return;
     }
@@ -773,18 +774,18 @@ static void paint_port(struct app *a)
     pct_text(wo.value - wo.day > 0.0 ? wo.day / (wo.value - wo.day) * 100.0 : NAN, dp, sizeof(dp));
     pct_text(wo.paid > 0.0 ? wo.gain / wo.paid * 100.0 : NAN, gp, sizeof(gp));
     int ty = HEAD_H + 4;
-    wlwin_text(w, x, ty, "Worth", 1, lm_theme.text_dim, 0);
+    wlwin_text(w, x, ty, tr("Worth"), 1, lm_theme.text_dim, 0);
     wlwin_text_sized(w, x, ty + LM_FONT_H + 4, v, 1.8, true, lm_theme.text_bright, cw / 3);
     int c2 = x + cw / 3, c3 = x + 2 * cw / 3;
-    wlwin_text(w, c2, ty, "Today", 1, lm_theme.text_dim, 0);
+    wlwin_text(w, c2, ty, tr("Today"), 1, lm_theme.text_dim, 0);
     char line[100];
     snprintf(line, sizeof(line), "%s  %s", d, dp);
     wlwin_text_bold(w, c2, ty + LM_FONT_H + 10, line, 1, change_colour(wo.day), cw / 3 - 10);
-    wlwin_text(w, c3, ty, "Gain on the price paid", 1, lm_theme.text_dim, 0);
+    wlwin_text(w, c3, ty, tr("Gain on the price paid"), 1, lm_theme.text_dim, 0);
     snprintf(line, sizeof(line), "%s  %s", wo.paid > 0.0 ? g : "-", wo.paid > 0.0 ? gp : "");
     wlwin_text_bold(w, c3, ty + LM_FONT_H + 10, line, 1, change_colour(wo.paid > 0.0 ? wo.gain : NAN), cw / 3 - 10);
     if (wo.known < wo.held) {
-        snprintf(line, sizeof(line), "%d of %d without a price or a rate yet", wo.held - wo.known, wo.held);
+        snprintf(line, sizeof(line), tr("%d of %d without a price or a rate yet"), wo.held - wo.known, wo.held);
         wlwin_text(w, x, ty + LM_FONT_H * 3 + 6, line, 1, lm_theme.text_dim, cw);
     }
     /* the share of each: a bar of colours */
@@ -803,9 +804,9 @@ static void paint_port(struct app *a)
     }
     /* the table */
     int y0 = port_y(), cols[7] = { x, x + cw * 30 / 100, x + cw * 42 / 100, x + cw * 54 / 100, x + cw * 66 / 100, x + cw * 79 / 100, x + cw * 90 / 100 };
-    static const char *const HEADS[7] = { "", "Quantity", "Paid", "Price", "Worth", "Today", "Gain" };
+    static const char *const HEADS[7] = { "", N_("Quantity"), N_("Paid"), N_("Price"), N_("Worth"), N_("Today"), N_("Gain") };
     for (int k = 1; k < 7; k++)
-        wlwin_text(w, cols[k], y0 + 6, HEADS[k], 1, lm_theme.text_dim, 0);
+        wlwin_text(w, cols[k], y0 + 6, tr(HEADS[k]), 1, lm_theme.text_dim, 0);
     wlwin_fill(w, x, y0 + 26, cw, 1, lm_mix_rgb(lm_theme.background, lm_theme.text_dim, 0.3));
     int rows = port_rows(a);
     a->ptop = LM_CLAMP(a->ptop, 0, LM_MAX(0, n - rows));
@@ -852,10 +853,10 @@ static void stat_line(struct app *a)
     if (latest > 0) {
         struct tm tm;
         localtime_r(&latest, &tm);
-        snprintf(when, sizeof(when), "   Prices of %02d:%02d", tm.tm_hour, tm.tm_min);
+        snprintf(when, sizeof(when), tr("   Prices of %02d:%02d"), tm.tm_hour, tm.tm_min);
     }
-    snprintf(line, sizeof(line), "Yahoo Finance%s%s%s   Delayed prices, not advice", when, a->st.failed ? "   The last fetch failed" : "",
-             st_busy(&a->st) ? "   Fetching..." : "");
+    snprintf(line, sizeof(line), tr("Yahoo Finance%s%s%s   Delayed prices, not advice"), when, a->st.failed ? tr("   The last fetch failed") : "",
+             st_busy(&a->st) ? tr("   Fetching...") : "");
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, lm_theme.text_soft, w->bw - WLRAIL_W - 24);
 }
 
@@ -900,7 +901,7 @@ static void ic_card(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Watchlist  1", "Holdings  2", "Add a stock  A", "Card on the desktop  C", "Fetch again  F5", "Help  F1" };
+    static const char *const tips[B_COUNT] = { N_("Watchlist  1"), N_("Holdings  2"), N_("Add a stock  A"), N_("Card on the desktop  C"), N_("Fetch again  F5"), N_("Help  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_list, ic_pie, ic_add, ic_card, wlrail_ic_reload, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_purple, lm_theme.btn_green, lm_theme.btn_teal, lm_theme.btn_slate, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_green_lit, lm_theme.btn_teal_lit, lm_theme.btn_slate_lit,
@@ -958,21 +959,21 @@ static void paint_add(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     add_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Add a stock, a fund or a coin", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 38, "A name or a symbol: Apple, LHV, SAP.DE, bitcoin", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    wlcard_frame(w, &c, c.w, c.h, tr("Add a stock, a fund or a coin"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 38, tr("A name or a symbol: Apple, LHV, SAP.DE, bitcoin"), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     paint_field(w, field_box(&c), a->query, true);
     const struct stocks *s = &a->st;
     int rows = found_rows(&c), y0 = found_y(&c), rw = c.w - 2 * WLCARD_PAD - wlsbar_w() - 4;
     a->ftop = LM_CLAMP(a->ftop, 0, LM_MAX(0, s->nfound - rows));
     bool current = !strcmp(s->query, a->query) && a->query[0];
     if (!a->query[0]) {
-        wlwin_text(w, c.x + WLCARD_PAD, y0 + 8, "USA: AAPL, NVDA   Tallinn: LHV1T.TL, TAL1T.TL   Germany: SAP.DE   Helsinki: NOKIA.HE   Crypto: BTC-USD", 1,
+        wlwin_text(w, c.x + WLCARD_PAD, y0 + 8, tr("USA: AAPL, NVDA   Tallinn: LHV1T.TL, TAL1T.TL   Germany: SAP.DE   Helsinki: NOKIA.HE   Crypto: BTC-USD"), 1,
                    lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     } else if (!current || a->query_ms) {
-        wlwin_text(w, c.x + WLCARD_PAD, y0 + 8, "Searching...", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, c.x + WLCARD_PAD, y0 + 8, tr("Searching..."), 1, lm_theme.text_dim, 0);
     } else if (!s->nfound) {
-        wlwin_text(w, c.x + WLCARD_PAD, y0 + 8, s->search_failed ? "The search did not answer. Enter adds the text as a symbol." :
-                                                                 "Nothing found. Enter adds the text as a symbol.", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+        wlwin_text(w, c.x + WLCARD_PAD, y0 + 8, s->search_failed ? tr("The search did not answer. Enter adds the text as a symbol.") :
+                                                                 tr("Nothing found. Enter adds the text as a symbol."), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     }
     for (int r = 0; current && !a->query_ms && r < rows && a->ftop + r < s->nfound; r++) {
         int k = a->ftop + r, y = y0 + r * FOUND_H;
@@ -983,13 +984,13 @@ static void paint_add(struct app *a)
         wlwin_text_bold(w, c.x + WLCARD_PAD, y + 4, f->sym, 1, lm_theme.text_bright, 150);
         wlwin_text(w, c.x + WLCARD_PAD + 160, y + 4, f->name, 1, lm_theme.text, rw - 170);
         char sub[80];
-        snprintf(sub, sizeof(sub), "%s%s%s%s", f->exchange, f->type[0] ? "   " : "", f->type, there ? "   already in the list" : "");
+        snprintf(sub, sizeof(sub), "%s%s%s%s", f->exchange, f->type[0] ? "   " : "", f->type, there ? tr("   already in the list") : "");
         wlwin_text(w, c.x + WLCARD_PAD + 160, y + 4 + LM_FONT_H + 2, sub, 1, lm_theme.text_dim, rw - 170);
     }
     struct wlsbar sb;
     found_sbar(a, &c, &sb);
     wlsbar_paint(w, &sb, a->fsb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
-    const char *labels[2] = { "Add", "Close" };
+    const char *labels[2] = { N_("Add"), N_("Close") };
     uint32_t cols[2] = { lm_theme.btn_green, lm_theme.btn_grey };
     wlcard_buttons(w, &c, labels, 2, cols, a->fc_hover, a->fc_down, lm_theme.on_colour);
 }
@@ -1015,18 +1016,18 @@ static void paint_hold(struct app *a)
     hold_rect(a, &c);
     const char *sym = sel_sym(a);
     char title[80];
-    snprintf(title, sizeof(title), "Your holding of %s", sym ? sym : "?");
+    snprintf(title, sizeof(title), tr("Your holding of %s"), sym ? sym : "?");
     wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     const struct st_meta *m = sym ? st_meta_of(&a->st, sym) : NULL;
     char l2[80];
-    snprintf(l2, sizeof(l2), "Price paid a piece, the mean if you bought more than once (%s)", m && m->currency[0] ? m->currency : "its currency");
-    const char *labels[2] = { "How many", l2 };
+    snprintf(l2, sizeof(l2), tr("Price paid a piece, the mean if you bought more than once (%s)"), m && m->currency[0] ? m->currency : tr("its currency"));
+    const char *labels[2] = { N_("How many"), l2 };
     for (int k = 0; k < 2; k++) {
         struct box b = hold_field(&c, k);
         wlwin_text(w, b.x, b.y - LM_FONT_H - 6, labels[k], 1, lm_theme.text_dim, b.w);
         paint_field(w, b, k ? a->cost : a->qty, a->focus == k);
     }
-    const char *bl[3] = { "Save", "No holding", "Cancel" };
+    const char *bl[3] = { N_("Save"), N_("No holding"), N_("Cancel") };
     uint32_t cols[3] = { lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_grey };
     wlcard_buttons(w, &c, bl, 3, cols, a->hc_hover, a->hc_down, lm_theme.on_colour);
 }
@@ -1052,34 +1053,34 @@ static void paint_alert(struct app *a)
     alert_rect(a, &c);
     const char *sym = sel_sym(a);
     char title[80];
-    snprintf(title, sizeof(title), "Price alerts of %s", sym ? sym : "?");
+    snprintf(title, sizeof(title), tr("Price alerts of %s"), sym ? sym : "?");
     wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     if (!sym)
         return;
     const struct st_meta *m = st_meta_of(&a->st, sym);
     const struct st_quote *q = st_quote_of(&a->st, sym);
-    const char *cur = m && m->currency[0] ? m->currency : "its currency";
+    const char *cur = m && m->currency[0] ? m->currency : tr("its currency");
     char now[200], price[40], pct[24];
     st_price_text(&a->st, sym, q ? q->price : NAN, price, sizeof(price));
     pct_text(q && isfinite(q->prev) && q->prev != 0.0 ? (q->price - q->prev) / q->prev * 100.0 : NAN, pct, sizeof(pct));
-    snprintf(now, sizeof(now), "Now %s %s, today %s. A notification comes once; empty = no alert.", price, m && m->currency[0] ? m->currency : "", pct);
+    snprintf(now, sizeof(now), tr("Now %s %s, today %s. A notification comes once; empty = no alert."), price, m && m->currency[0] ? m->currency : "", pct);
     wlwin_text(w, c.x + WLCARD_PAD, c.y + 40, now, 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     for (int k = 0; k < ST_ALERTS; k++) {
         struct box b = alert_field(&c, k);
         char label[120];
         if (k == ST_MOVE)
-            snprintf(label, sizeof(label), "When today's change is at least (per cent, up or down)");
+            snprintf(label, sizeof(label), tr("When today's change is at least (per cent, up or down)"));
         else
-            snprintf(label, sizeof(label), "When the price is at or %s (%s)", k == ST_ABOVE ? "above" : "below", cur);
+            snprintf(label, sizeof(label), tr("When the price is at or %s (%s)"), k == ST_ABOVE ? "above" : "below", cur);
         bool fired = st_alert_fired(&a->st, a->sel, k, time(NULL));
         wlwin_text(w, b.x, b.y - LM_FONT_H - 6, label, 1, lm_theme.text_dim, b.w - (fired ? 130 : 0));
         if (fired) {                                                    /* (saved again with the same level it stays fired) */
-            const char *t = k == ST_MOVE ? "Fired today" : "Fired";
+            const char *t = k == ST_MOVE ? tr("Fired today") : tr("Fired");
             wlwin_text(w, b.x + b.w - lm_font_text_width(t), b.y - LM_FONT_H - 6, t, 1, lm_theme.btn_amber_lit, 0);
         }
         paint_field(w, b, a->al[k], a->afocus == k);
     }
-    const char *bl[3] = { "Save", "No alerts", "Cancel" };
+    const char *bl[3] = { N_("Save"), N_("No alerts"), N_("Cancel") };
     uint32_t cols[3] = { lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_grey };
     wlcard_buttons(w, &c, bl, 3, cols, a->ac_hover, a->ac_down, lm_theme.on_colour);
 }
@@ -1088,58 +1089,58 @@ static void paint_alert(struct app *a)
 
 static const char *const HP_WELCOME[] = {
     "# Stocks",
-    "The shares, funds and coins you follow, with today's price and curve, a chart of one of them from a day to five years, and what your holdings are "
-    "worth in euros.",
+    N_("The shares, funds and coins you follow, with today's price and curve, a chart of one of them from a day to five years, and what your holdings are "
+    "worth in euros."),
     "",
-    "- Watchlist: every symbol you added, its price, today's change and today's curve (the dashed line is yesterday's close). Click one to see its chart.",
-    "- Holdings: the ones you have some of, what they are worth today in euros, today's change and your gain on what you paid.",
-    "- A dot after a symbol in the list means you have some.",
+    N_("- Watchlist: every symbol you added, its price, today's change and today's curve (the dashed line is yesterday's close). Click one to see its chart."),
+    N_("- Holdings: the ones you have some of, what they are worth today in euros, today's change and your gain on what you paid."),
+    N_("- A dot after a symbol in the list means you have some."),
     "",
-    "The prices come from Yahoo Finance without a key; most markets' prices are 15 minutes or more late. This is not advice to buy or sell.",
+    N_("The prices come from Yahoo Finance without a key; most markets' prices are 15 minutes or more late. This is not advice to buy or sell."),
 };
 static const char *const HP_KEYS[] = {
     "# Keys",
     "|1|Watchlist",
     "|2|Holdings",
-    "|A  Ctrl+F|Add a stock, a fund or a coin",
-    "|H|Say how many of the chosen one you have and what you paid",
-    "|B|Price alerts of the chosen one",
-    "|Delete|Remove the chosen one from the list",
-    "|Ctrl+Z|Put back the one just removed",
-    "|Up  Down|Choose another",
-    "|Ctrl+Up  Ctrl+Down|Move the chosen one in the list (or drag its row)",
-    "|Drag the divider|The list wider or narrower (a double click puts it back)",
-    "|Left  Right|The chart's range: 1D 5D 1M 6M 1Y 5Y",
-    "|C|Put the stocks card on the desktop, or take it away",
-    "|F5  Ctrl+R|Fetch the prices again",
-    "|F1|This help",
-    "|Ctrl+Q|Quit",
+    N_("|A  Ctrl+F|Add a stock, a fund or a coin"),
+    N_("|H|Say how many of the chosen one you have and what you paid"),
+    N_("|B|Price alerts of the chosen one"),
+    N_("|Delete|Remove the chosen one from the list"),
+    N_("|Ctrl+Z|Put back the one just removed"),
+    N_("|Up  Down|Choose another"),
+    N_("|Ctrl+Up  Ctrl+Down|Move the chosen one in the list (or drag its row)"),
+    N_("|Drag the divider|The list wider or narrower (a double click puts it back)"),
+    N_("|Left  Right|The chart's range: 1D 5D 1M 6M 1Y 5Y"),
+    N_("|C|Put the stocks card on the desktop, or take it away"),
+    N_("|F5  Ctrl+R|Fetch the prices again"),
+    N_("|F1|This help"),
+    N_("|Ctrl+Q|Quit"),
 };
 static const char *const HP_MORE[] = {
     "# Symbols",
-    "The symbols are Yahoo Finance's: AAPL or NVDA on the American markets, SAP.DE on Xetra, NOKIA.HE in Helsinki, LHV1T.TL or TAL1T.TL on the Tallinn "
-    "exchange, BTC-USD or ETH-EUR for coins. A search by name finds them: A, then type.",
+    N_("The symbols are Yahoo Finance's: AAPL or NVDA on the American markets, SAP.DE on Xetra, NOKIA.HE in Helsinki, LHV1T.TL or TAL1T.TL on the Tallinn "
+    "exchange, BTC-USD or ETH-EUR for coins. A search by name finds them: A, then type."),
     "# Price alerts",
-    "B (or the bell button) sets up to three alerts for the chosen one: when the price is at or above a level, when it is at or below one, and when "
+    N_("B (or the bell button) sets up to three alerts for the chosen one: when the price is at or above a level, when it is at or below one, and when "
     "today's change from the last close is at least so many per cent, up or down. A notification card comes once for a level (change the level and it "
-    "is armed again); the change alert once a day. A bell after a symbol in the list says it has alerts: bright while one waits.",
-    "The alerts are watched by a small process without a window (mellagui-stocks --alerts) that this window starts and that goes on after the window is "
+    "is armed again); the change alert once a day. A bell after a symbol in the list says it has alerts: bright while one waits."),
+    N_("The alerts are watched by a small process without a window (mellagui-stocks --alerts) that this window starts and that goes on after the window is "
     "closed; it stops by itself when no alert waits. After MellaGUI starts again it is started by this window or by the stocks card on the desktop: "
-    "put the card on the desktop (C) and the alerts are watched from the start of the session. Only prices of the last 15 minutes count.",
+    "put the card on the desktop (C) and the alerts are watched from the start of the session. Only prices of the last 15 minutes count."),
     "# Holdings in euros",
-    "A holding is worth the price times how many you have, turned into euros at today's rate of its currency (fetched with the prices). The gain is "
-    "counted from the price you paid, also at today's rate.",
+    N_("A holding is worth the price times how many you have, turned into euros at today's rate of its currency (fetched with the prices). The gain is "
+    "counted from the price you paid, also at today's rate."),
     "# The desktop card",
-    "C puts a card on the desktop with the first symbols of the list, their prices and curves, and today's change of your holdings; it stays there when "
-    "MellaGUI starts again. A double click on it opens this window.",
+    N_("C puts a card on the desktop with the first symbols of the list, their prices and curves, and today's change of your holdings; it stays there when "
+    "MellaGUI starts again. A double click on it opens this window."),
     "# Where it is kept",
-    "The list and the holdings: stocks.conf in the config folder (~/.config/mellagui). The prices: the cache folder (~/.cache/mellagui/stocks), shared "
-    "with the card. The prices are fetched every minute while the window is open, the card's every two minutes.",
+    N_("The list and the holdings: stocks.conf in the config folder (~/.config/mellagui). The prices: the cache folder (~/.cache/mellagui/stocks), shared "
+    "with the card. The prices are fetched every minute while the window is open, the card's every two minutes."),
 };
 static const struct wlhelp_page HELP[] = {
-    { "Stocks", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-    { "Keys", HP_KEYS, WLHELP_N(HP_KEYS) },
-    { "More", HP_MORE, WLHELP_N(HP_MORE) },
+    { N_("Stocks"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { N_("Keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
+    { N_("More"), HP_MORE, WLHELP_N(HP_MORE) },
 };
 
 static void help_rect(const struct app *a, struct wlcard *c)
@@ -1153,9 +1154,9 @@ static void paint_help(struct app *a)
 {
     struct wlcard c;
     help_rect(a, &c);
-    wlcard_frame(&a->win, &c, c.w, c.h, "Stocks - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(&a->win, &c, c.w, c.h, tr("Stocks - help"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     wlhelp_paint(&a->help, &a->win, &c, a->px, a->py, a->has_pointer);
-    const char *label[1] = { "Close" };
+    const char *label[1] = { N_("Close") };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(&a->win, &c, label, 1, colour, a->help_hover, a->help_down, lm_theme.on_colour);
 }
@@ -1326,7 +1327,7 @@ static void card_toggle(struct app *a)
 {
     int r = deskcard_toggle("stocks", "300x230", "The stocks you watch, on the desktop; written by mellagui-stocks");
     a->card_on = r != 0;
-    say(a, r == 0 ? "The stocks card is off the desktop" : r == 1 ? "The stocks are now a card on the desktop" : "The card shows now, but could not be saved for the next time");
+    say(a, r == 0 ? tr("The stocks card is off the desktop") : r == 1 ? tr("The stocks are now a card on the desktop") : tr("The card shows now, but could not be saved for the next time"));
 }
 
 static void open_add(struct app *a)
@@ -1348,17 +1349,17 @@ static void add_symbol(struct app *a, const char *sym)
         a->prompt = P_NONE;
         a->view = V_LIST;
         choose(a, there);
-        say(a, "%s is in the list already", sym);
+        say(a, tr("%s is in the list already"), sym);
         return;
     }
     if (!st_add(&a->st, sym)) {
-        say(a, a->st.n >= ST_MAX ? "The list is full (%d)" : "\"%s\" is not a symbol", a->st.n >= ST_MAX ? ST_MAX : 0, sym);
+        say(a, a->st.n >= ST_MAX ? tr("The list is full (%d)") : tr("\"%s\" is not a symbol"), a->st.n >= ST_MAX ? ST_MAX : 0, sym);
         if (a->st.n < ST_MAX)
-            say(a, "\"%s\" is not a symbol", sym);
+            say(a, tr("\"%s\" is not a symbol"), sym);
         return;
     }
     if (!st_save(&a->st))
-        say(a, "The list could not be saved");
+        say(a, tr("The list could not be saved"));
     else
         say(a, "%s added", a->st.item[a->st.n - 1].sym);
     a->prompt = P_NONE;
@@ -1426,14 +1427,14 @@ static void hold_save(struct app *a, bool clear)
     } else {
         double q = read_number(a->qty), c = read_number(a->cost);
         if (isnan(q) || isnan(c)) {
-            say(a, "Write numbers: 12 or 3.5 (a comma works too)");
+            say(a, tr("Write numbers: 12 or 3.5 (a comma works too)"));
             return;
         }
         it->qty = q;
         it->cost = q > 0.0 ? c : 0.0;
     }
     a->prompt = P_NONE;
-    say(a, st_save(&a->st) ? (it->qty > 0.0 ? "The holding of %s is kept" : "No holding of %s") : "The list could not be saved", it->sym);
+    say(a, st_save(&a->st) ? (it->qty > 0.0 ? tr("The holding of %s is kept") : tr("No holding of %s")) : tr("The list could not be saved"), it->sym);
 }
 
 static void open_alert(struct app *a)
@@ -1465,12 +1466,12 @@ static void alert_save(struct app *a, bool clear)
         for (int k = 0; k < ST_ALERTS; k++) {
             v[k] = read_number(a->al[k]);
             if (isnan(v[k])) {
-                say(a, "Write numbers: 210 or 3.5 (a comma works too)");
+                say(a, tr("Write numbers: 210 or 3.5 (a comma works too)"));
                 return;
             }
         }
     if (!clear && v[ST_ABOVE] > 0.0 && v[ST_BELOW] > 0.0 && v[ST_BELOW] >= v[ST_ABOVE]) {
-        say(a, "The lower price has to be below the higher one");
+        say(a, tr("The lower price has to be below the higher one"));
         return;
     }
     it->above = v[ST_ABOVE];
@@ -1478,13 +1479,13 @@ static void alert_save(struct app *a, bool clear)
     it->move = v[ST_MOVE];
     a->prompt = P_NONE;
     if (!st_save(&a->st)) {
-        say(a, "The list could not be saved");
+        say(a, tr("The list could not be saved"));
         return;
     }
     bool any = it->above > 0.0 || it->below > 0.0 || it->move > 0.0;
     if (st_alerts_armed(&a->st, time(NULL)))
         st_alerts_spawn();
-    say(a, any ? "The alerts of %s are kept: a notification comes when one is reached" : "No alerts of %s", it->sym);
+    say(a, any ? tr("The alerts of %s are kept: a notification comes when one is reached") : tr("No alerts of %s"), it->sym);
 }
 
 static void remove_chosen(struct app *a)
@@ -1495,7 +1496,7 @@ static void remove_chosen(struct app *a)
     a->removed_at = a->sel;
     st_remove(&a->st, a->sel);
     st_save(&a->st);
-    say(a, "%s removed. Ctrl+Z puts it back", a->removed.sym);
+    say(a, tr("%s removed. Ctrl+Z puts it back"), a->removed.sym);
     choose(a, LM_MIN(a->sel, a->st.n - 1));
 }
 
@@ -1508,7 +1509,7 @@ static void undo_remove(struct app *a)
     a->st.item[at] = a->removed;
     a->st.n++;
     st_save(&a->st);
-    say(a, "%s is back", a->removed.sym);
+    say(a, tr("%s is back"), a->removed.sym);
     a->removed.sym[0] = 0;
     choose(a, at);
 }
@@ -1516,7 +1517,7 @@ static void undo_remove(struct app *a)
 static void refresh(struct app *a)
 {
     st_refresh(&a->st);
-    say(a, "Fetching the prices again...");
+    say(a, tr("Fetching the prices again..."));
 }
 
 static void press_button(struct app *a, int i)
@@ -1862,7 +1863,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
         if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u == 0) {
             if (a->rdrag_moved && !st_save(&a->st))
-                say(a, "The list could not be saved");
+                say(a, tr("The list could not be saved"));
             a->rdrag = -1;
             w->redraw = true;
             return;
@@ -1912,7 +1913,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         for (int k = 0; k < 2; k++)
             if (in_box(a->curbtn[k], a->px, a->py)) {
                 if (!st_total_set(&a->st, k ? "USD" : "EUR"))
-                    say(a, "The choice could not be kept");
+                    say(a, tr("The choice could not be kept"));
                 a->win.redraw = true;
                 return;
             }
@@ -2175,7 +2176,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .global = global_event };
     if (wlwin_connect(&a.win, "mellagui-stocks", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Stocks", "mellagui.stocks", win_w, win_h, 640, 420) < 0)
+    if (wlwin_open(&a.win, N_("Stocks"), "mellagui.stocks", win_w, win_h, 640, 420) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     choose(&a, 0);

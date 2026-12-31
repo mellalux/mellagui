@@ -10,6 +10,7 @@
 #ifndef MELLAGUI_WLCARD_H
 #define MELLAGUI_WLCARD_H
 
+#include "../src/lang.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -144,7 +145,7 @@ static inline void wlcard_buttons(struct wlwin *w, const struct wlcard *c, const
     for (int k = 0; k < n; k++) {
         int x, y, bw, bh;
         wlcard_button_rect(c, k, n, &x, &y, &bw, &bh);
-        wlcard_drop(w, x, y, bw, bh, colours[k], hot == k, down == k, labels[k], ink);
+        wlcard_drop(w, x, y, bw, bh, colours[k], hot == k, down == k, tr(labels[k]), ink);
     }
 }
 

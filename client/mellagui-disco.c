@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../src/lang.h"
 #include "eq.h"
 #include "eqspec.h"
 #include "protocol.h"
@@ -558,7 +559,7 @@ int main(int argc, char **argv)
     lm_theme_load_env();
     if (wlwin_connect(&a.win, "mellagui-disco", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Disco ball", "mellagui.disco", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
+    if (wlwin_open(&a.win, N_("Disco ball"), "mellagui.disco", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
         return 1;
     {                                                                /* only the ball takes the pointer (its right button: a menu in the compositor); a ring of strips */
         int rects[64][4], n = 0;

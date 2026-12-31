@@ -28,12 +28,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "theme.h"
 #include "meow.h"
 #include "wlwin.h"
 #include "../src/protocol.h"
 #include "../src/util.h"
 #include "../src/wlc.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define W LM_MOUSE_W
 #define H LM_MOUSE_H
@@ -1050,7 +1052,7 @@ static int run_hole(void)
 		return 1;
 	}
 	wlc_roundtrip(a.win.c);
-	if (wlwin_open(&a.win, "Mouse hole", "mellagui.mousehole", HOLE_W, HOLE_H, HOLE_W, HOLE_H) < 0)
+	if (wlwin_open(&a.win, tr("Mouse hole"), "mellagui.mousehole", HOLE_W, HOLE_H, HOLE_W, HOLE_H) < 0)
 		return 1;
 	wlwin_input_through(&a.win);
 	struct sigaction sa = { .sa_handler = on_end };
@@ -1086,7 +1088,7 @@ static int run(uint32_t seed)
 		return 1;
 	}
 	wlc_roundtrip(a.win.c);
-	if (wlwin_open(&a.win, "Mouse", "mellagui.mouse", W, H, W, H) < 0)
+	if (wlwin_open(&a.win, tr("Mouse"), "mellagui.mouse", W, H, W, H) < 0)
 		return 1;
 	a.t0 = a.last = cli_now_s();
 	struct sigaction sa = { .sa_handler = on_end };
@@ -1422,6 +1424,7 @@ static int selftest(void)
 
 int main(int argc, char **argv)
 {
+	lm_theme_load_env();                    /* the look and the language of the config */
 	uint32_t seed = (uint32_t)time(NULL) ^ (uint32_t)getpid() << 12;
 	seed = (seed ^ seed >> 16) * 0x85ebca6bu;
 	seed = (seed ^ seed >> 13) * 0xc2b2ae35u;

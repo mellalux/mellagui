@@ -71,6 +71,7 @@
 #include "wltext.h"
 #include "wlwin.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define BAR_H 92                        /* the player at the bottom */
 #define HEAD_H 52                       /* the search field and the view's title */
@@ -539,9 +540,9 @@ static void lib_group(struct library *l)
             al->ms += s->ms;
         }
         if (!art)
-            art = same ? f->artist : "Various artists";
+            art = same ? f->artist : tr("Various artists");
         if (!art[0])
-            art = "Unknown artist";
+            art = tr("Unknown artist");
         al->artist = dupe(art);
         l->na++;
         i = j;
@@ -934,7 +935,7 @@ static bool folder_picture(const char *song_path, struct lm_image *img)
 {
     char dir[PATH_MAX], p[PATH_MAX + 300];
     folder_of(song_path, dir, sizeof(dir));
-    static const char *const names[] = { "cover", "folder", "front", "album", "Cover", "Folder", "Front", "AlbumArt" };
+    static const char *const names[] = { "cover", "folder", "front", "album", "Cover", N_("Folder"), "Front", "AlbumArt" };
     static const char *const ext[] = { "jpg", "jpeg", "png" };
     char err[128];
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
@@ -1188,7 +1189,7 @@ static void *net_thread(void *ud)
             if (code != SMBFS_OK) {
                 if (top || code == SMBFS_NET || code == SMBFS_NOLIB) {   /* (a folder inside that is gone or shut is left out; a lost server is not) */
                     j->code[k] = code;
-                    snprintf(j->why[k], sizeof(j->why[k]), "%s", dir ? err : "Out of memory");
+                    snprintf(j->why[k], sizeof(j->why[k]), "%s", dir ? err : tr("Out of memory"));
                 }
                 free(dir);
                 if (top || code == SMBFS_NET || code == SMBFS_NOLIB)
@@ -1437,7 +1438,7 @@ static void stream_begin(struct app *a)
     snprintf(p->path, sizeof(p->path), "%s", a->net_for);
     if (!smbfs_split(p->path, &p->where)) {
         free(p);
-        say(a, "Not an address of a network drive");
+        say(a, tr("Not an address of a network drive"));
         return;
     }
     snprintf(p->conn.host, sizeof(p->conn.host), "%s", p->where.host);
@@ -1678,7 +1679,7 @@ static void start_at(struct app *a, double at)
     char err[256];
     a->pl = tvplay_open(&r, err, sizeof(err));
     if (!a->pl)
-        say(a, "Cannot play: %s", err);
+        say(a, tr("Cannot play: %s"), err);
     now_cover(a);
     a->win.redraw = true;
 }
@@ -2322,10 +2323,10 @@ static void paint_head(struct app *a, const char *title, const char *sub)
     if (on)
         wltext_paint(w, fx + 32, fy + 6, fw - 44, a->filter, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
     else
-        wlwin_text(w, fx + 32, fy + 6, a->filter[0] ? a->filter : "Search", 1, a->filter[0] ? lm_theme.text : lm_theme.text_dim, fw - 44);
+        wlwin_text(w, fx + 32, fy + 6, a->filter[0] ? a->filter : tr("Search"), 1, a->filter[0] ? lm_theme.text : lm_theme.text_dim, fw - 44);
     if (a->scan.on) {
         char s[80];
-        snprintf(s, sizeof(s), "Reading the folders: %d", a->scan.files);
+        snprintf(s, sizeof(s), tr("Reading the folders: %d"), a->scan.files);
         text_right(w, fx - 14, fy + 6, s, lm_theme.text_dim);
     }
 }
@@ -2343,7 +2344,7 @@ static void paint_grid(struct app *a)
     struct wlwin *w = &a->win;
     char sub[200];
     if (a->artist_only[0])
-        snprintf(sub, sizeof(sub), "%.150s  -  %d   (Esc: all)", a->artist_only, a->nrows);
+        snprintf(sub, sizeof(sub), tr("%.150s  -  %d   (Esc: all)"), a->artist_only, a->nrows);
     else
         snprintf(sub, sizeof(sub), "%d", a->nrows);
     int x, y, bw, bh;
@@ -2370,9 +2371,9 @@ static void paint_grid(struct app *a)
         wlwin_text(w, tx, ty + TILE + 6 + LM_FONT_H + 3, al->artist, 1, lm_theme.text_dim, TILE);
     }
     wlwin_fill(w, x, y - 8, bw, 8, lm_theme.background);                /* (the tiles' top edge under the title) */
-    paint_head(a, "Albums", sub);
+    paint_head(a, tr("Albums"), sub);
     if (!a->nrows) {
-        const char *s = a->lib.n ? "No album matches the search." : a->scan.on ? "Reading the folders..." : "No music was found. Folders (L) says where to look.";
+        const char *s = a->lib.n ? tr("No album matches the search.") : a->scan.on ? tr("Reading the folders...") : tr("No music was found. Folders (L) says where to look.");
         wlwin_text(w, x, y + 20, s, 1, lm_theme.text_dim, bw);
     }
     if (more)
@@ -2395,15 +2396,15 @@ static void song_cols(const struct app *a, struct col *c, bool album_col)
     c[0] = (struct col){ "#", x + 6, 34 };
     int rest = w - 40 - tw - 10;
     if (album_col) {
-        c[1] = (struct col){ "Title", x + 40, rest * 40 / 100 };
-        c[2] = (struct col){ "Artist", c[1].x + c[1].w + 10, rest * 27 / 100 - 10 };
-        c[3] = (struct col){ "Album", c[2].x + c[2].w + 10, rest * 33 / 100 - 20 };
+        c[1] = (struct col){ tr("Title"), x + 40, rest * 40 / 100 };
+        c[2] = (struct col){ tr("Artist"), c[1].x + c[1].w + 10, rest * 27 / 100 - 10 };
+        c[3] = (struct col){ tr("Album"), c[2].x + c[2].w + 10, rest * 33 / 100 - 20 };
     } else {
-        c[1] = (struct col){ "Title", x + 40, rest * 60 / 100 };
-        c[2] = (struct col){ "Artist", c[1].x + c[1].w + 10, rest * 40 / 100 - 10 };
+        c[1] = (struct col){ tr("Title"), x + 40, rest * 60 / 100 };
+        c[2] = (struct col){ tr("Artist"), c[1].x + c[1].w + 10, rest * 40 / 100 - 10 };
         c[3] = (struct col){ "", c[2].x + c[2].w, 0 };
     }
-    c[4] = (struct col){ "Time", x + w - tw - 6, tw };
+    c[4] = (struct col){ tr("Time"), x + w - tw - 6, tw };
 }
 
 static void paint_song_row(struct app *a, int k, int ry, const char *num, const char *title, const char *artist, const char *album, uint32_t ms, bool playing, bool album_col)
@@ -2478,9 +2479,9 @@ static void paint_songs(struct app *a)
     }
     char sub[40];
     snprintf(sub, sizeof(sub), "%d", a->nrows);
-    paint_head(a, "Songs", sub);
+    paint_head(a, tr("Songs"), sub);
     if (!a->nrows)
-        wlwin_text(w, cx0(), y0 + 20, a->lib.n ? "No song matches the search." : "No music was found. Folders (L) says where to look.", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, cx0(), y0 + 20, a->lib.n ? tr("No song matches the search.") : tr("No music was found. Folders (L) says where to look."), 1, lm_theme.text_dim, 0);
     paint_sbar(a);
 }
 
@@ -2537,12 +2538,12 @@ static void paint_album(struct app *a)
     fmt_time(al->ms / 1000.0, t, sizeof(t));
     snprintf(l2, sizeof(l2), "%s", al->artist);
     if (al->year)
-        snprintf(l3, sizeof(l3), "%d  -  %d song%s, %s", al->year, al->n, al->n == 1 ? "" : "s", t);
+        snprintf(l3, sizeof(l3), trn("%d  -  %d song, %s", "%d  -  %d songs, %s", al->n), al->year, al->n, t);
     else
-        snprintf(l3, sizeof(l3), "%d song%s, %s", al->n, al->n == 1 ? "" : "s", t);
-    paint_head(a, "Albums", "");
-    big_head(a, al->thumb_state == 1 ? &al->thumb : NULL, al->name, "Album   (Esc: back)", al->name, l2, l3);
-    paint_head_buttons(a, "Play", "Add");
+        snprintf(l3, sizeof(l3), trn("%d song, %s", "%d songs, %s", al->n), al->n, t);
+    paint_head(a, tr("Albums"), "");
+    big_head(a, al->thumb_state == 1 ? &al->thumb : NULL, al->name, tr("Album   (Esc: back)"), al->name, l2, l3);
+    paint_head_buttons(a, tr("Play"), tr("Add"));
     paint_sbar(a);
 }
 
@@ -2560,13 +2561,16 @@ static void paint_artists(struct app *a)
         wlwin_round_fill(w, x, ry, bw - wlsbar_w() - 2, ROW_H - 2, 6, k == a->sel ? lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.25) : hot ? lm_theme.button_hover : lm_theme.background);
         wlwin_text(w, x + 10, ry + (ROW_H - 2 - LM_FONT_H) / 2, ar->name, 1, lm_theme.text, bw - 260);
         char s[64];
-        snprintf(s, sizeof(s), "%d album%s, %d song%s", ar->nalbums, ar->nalbums == 1 ? "" : "s", ar->nsongs, ar->nsongs == 1 ? "" : "s");
+        {
+            int k = snprintf(s, sizeof(s), trn("%d album, ", "%d albums, ", ar->nalbums), ar->nalbums);
+            snprintf(s + k, sizeof(s) - (size_t)k, trn("%d song", "%d songs", ar->nsongs), ar->nsongs);
+        }
         text_right(w, x + bw - wlsbar_w() - 12, ry + (ROW_H - 2 - LM_FONT_H) / 2, s, lm_theme.text_dim);
     }
     wlwin_fill(w, cx0(), 0, w->bw - cx0(), y0, lm_theme.background);
     char sub[40];
     snprintf(sub, sizeof(sub), "%d", a->nrows);
-    paint_head(a, "Artists", sub);
+    paint_head(a, tr("Artists"), sub);
     paint_sbar(a);
 }
 
@@ -2591,11 +2595,11 @@ static void paint_queue(struct app *a)
     char l2[300], l3[120], t[16];
     fmt_time(total / 1000.0, t, sizeof(t));
     const struct qitem *c = a->qcur >= 0 ? &a->q[a->qcur] : NULL;
-    snprintf(l2, sizeof(l2), "%s%s%s", c ? c->artist : "Nothing is playing.", c && c->album[0] ? "  -  " : "", c ? c->album : "");
-    snprintf(l3, sizeof(l3), "%d song%s in the queue, %s", a->nq, a->nq == 1 ? "" : "s", t);
-    paint_head(a, "Queue", "");
-    big_head(a, a->now_cover.px ? &a->now_cover : NULL, c ? c->album : "queue", "Playing now   (Ctrl+S: save as a playlist)", c ? c->title : "The queue", l2, l3);
-    paint_head_buttons(a, a->pl && !a->paused ? "Pause" : "Play", "Clear");
+    snprintf(l2, sizeof(l2), "%s%s%s", c ? c->artist : tr("Nothing is playing."), c && c->album[0] ? "  -  " : "", c ? c->album : "");
+    snprintf(l3, sizeof(l3), trn("%d song in the queue, %s", "%d songs in the queue, %s", a->nq), a->nq, t);
+    paint_head(a, tr("Queue"), "");
+    big_head(a, a->now_cover.px ? &a->now_cover : NULL, c ? c->album : "queue", tr("Playing now   (Ctrl+S: save as a playlist)"), c ? c->title : tr("The queue"), l2, l3);
+    paint_head_buttons(a, a->pl && !a->paused ? tr("Pause") : tr("Play"), tr("Clear"));
     paint_sbar(a);
 }
 
@@ -2620,10 +2624,10 @@ static void paint_lists(struct app *a)
         wlwin_fill(w, cx0(), 0, w->bw - cx0(), y0, lm_theme.background);
         char l3[120], t[16];
         fmt_time(total / 1000.0, t, sizeof(t));
-        snprintf(l3, sizeof(l3), "%d song%s, %s", a->nlsongs, a->nlsongs == 1 ? "" : "s", t);
-        paint_head(a, "Playlists", "");
-        big_head(a, NULL, a->lists[a->list], "Playlist   (Esc: back, Delete: delete it)", a->lists[a->list], "", l3);
-        paint_head_buttons(a, "Play", "Add");
+        snprintf(l3, sizeof(l3), trn("%d song, %s", "%d songs, %s", a->nlsongs), a->nlsongs, t);
+        paint_head(a, tr("Playlists"), "");
+        big_head(a, NULL, a->lists[a->list], tr("Playlist   (Esc: back, Delete: delete it)"), a->lists[a->list], "", l3);
+        paint_head_buttons(a, tr("Play"), tr("Add"));
         paint_sbar(a);
         return;
     }
@@ -2640,9 +2644,9 @@ static void paint_lists(struct app *a)
     wlwin_fill(w, cx0(), 0, w->bw - cx0(), y0, lm_theme.background);
     char sub[40];
     snprintf(sub, sizeof(sub), "%d", a->nrows);
-    paint_head(a, "Playlists", sub);
+    paint_head(a, tr("Playlists"), sub);
     if (!a->nlists)
-        wlwin_text(w, x, y0 + 10, "No playlists yet. Put songs in the queue and press Ctrl+S there.", 1, lm_theme.text_dim, bw);
+        wlwin_text(w, x, y0 + 10, tr("No playlists yet. Put songs in the queue and press Ctrl+S there."), 1, lm_theme.text_dim, bw);
     paint_sbar(a);
 }
 
@@ -2721,7 +2725,7 @@ static void paint_bar(struct app *a)
         snprintf(l, sizeof(l), "%s%s%s", c->artist, c->artist[0] && c->album[0] ? "  -  " : "", c->album);
         wlwin_text(w, b.tx, cy + 30, l, 1, lm_theme.bar_text, b.tw);
     } else {
-        wlwin_text(w, b.tx, cy + 20, a->nq ? "Space plays the queue" : "Double click a song", 1, lm_theme.bar_text, b.tw);
+        wlwin_text(w, b.tx, cy + 20, a->nq ? tr("Space plays the queue") : tr("Double click a song"), 1, lm_theme.bar_text, b.tw);
     }
     uint32_t ink = lm_theme.bar_text_bright, dim = lm_mix_rgb(lm_theme.bar_text, bg, 0.3);
     bool playing = a->pl && !a->paused;
@@ -2830,8 +2834,8 @@ static void ic_card(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Albums  1", "Artists  2", "Songs  3", "Queue  4", "Playlists  5", "Folders  L", "Read the folders again  F5",
-                                               "Card on the desktop  C", "Help  F1" };
+    static const char *const tips[B_COUNT] = { N_("Albums  1"), N_("Artists  2"), N_("Songs  3"), N_("Queue  4"), N_("Playlists  5"), N_("Folders  L"), N_("Read the folders again  F5"),
+                                               N_("Card on the desktop  C"), N_("Help  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_albums, ic_artists, ic_songs, ic_queue, ic_lists, ic_folder, wlrail_ic_again,
                                                                                           ic_card, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_rose, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_green, lm_theme.btn_slate,
@@ -2894,8 +2898,8 @@ static void paint_folders(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     folders_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Music folders", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, "The library is every sound file in these folders and the folders inside them (Network...: a share).", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    wlcard_frame(w, &c, c.w, c.h, tr("Music folders"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, tr("The library is every sound file in these folders and the folders inside them (Network...: a share)."), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     struct wlsbar sb;
     folders_sbar(a, &c, &sb);
     int right = folders_right(a, &c);
@@ -2914,8 +2918,8 @@ static void paint_folders(struct app *a)
     }
     wlsbar_paint(w, &sb, a->fsb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     if (!a->nfolders)
-        wlwin_text(w, c.x + WLCARD_PAD + 10, c.y + 81, "No folders: the library is empty.", 1, lm_theme.text_dim, 0);
-    const char *labels[3] = { "Add...", "Network...", "Close" };
+        wlwin_text(w, c.x + WLCARD_PAD + 10, c.y + 81, tr("No folders: the library is empty."), 1, lm_theme.text_dim, 0);
+    const char *labels[3] = { N_("Add..."), N_("Network..."), N_("Close") };
     uint32_t colours[3] = { lm_theme.btn_green, lm_theme.btn_teal, lm_theme.btn_blue };
     wlcard_buttons(w, &c, labels, 3, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -2950,8 +2954,8 @@ static void paint_pick(struct app *a)
     struct wlwin *w = &a->win;
     struct pick_geom g;
     pick_geom(a, &g);
-    wlcard_frame(w, &g.c, g.c.w, g.c.h, "Add a music folder", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, g.fx, g.c.y + 46, "Go into the folder and press Add (Tab completes a name)", 1, lm_theme.text_dim, g.fw);
+    wlcard_frame(w, &g.c, g.c.w, g.c.h, tr("Add a music folder"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, g.fx, g.c.y + 46, tr("Go into the folder and press Add (Tab completes a name)"), 1, lm_theme.text_dim, g.fw);
     wlwin_round_fill(w, g.fx, g.fy, g.fw, 26, 8, lm_theme.field);
     wltext_paint(w, g.fx + 8, g.fy + 5, g.fw - 16, a->field, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
     char base[PATH_MAX];
@@ -2960,7 +2964,7 @@ static void paint_pick(struct app *a)
         wlpicker_paint(w, &a->pick, base, a->field, g.fx, g.ly, g.fw, g.rows, a->px, a->py, a->has_pointer);
     if (a->card_err[0])
         wlwin_text(w, g.fx, g.c.y + g.c.h - WLCARD_PAD - WLCARD_BTN_H - 22, a->card_err, 1, lm_theme.error, g.fw);
-    const char *labels[2] = { "Cancel", "Add" };
+    const char *labels[2] = { N_("Cancel"), N_("Add") };
     uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_green };
     wlcard_buttons(w, &g.c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -2977,13 +2981,13 @@ static void paint_save(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     small_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Save the queue as a playlist", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, "Its name:", 1, lm_theme.text_dim, 0);
+    wlcard_frame(w, &c, c.w, c.h, tr("Save the queue as a playlist"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, tr("Its name:"), 1, lm_theme.text_dim, 0);
     wlwin_round_fill(w, c.x + WLCARD_PAD, c.y + 68, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
     wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 73, c.w - 2 * WLCARD_PAD - 16, a->field, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
     if (a->card_err[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 100, a->card_err, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
-    const char *labels[2] = { "Cancel", "Save" };
+    const char *labels[2] = { N_("Cancel"), N_("Save") };
     uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_green };
     wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -3003,7 +3007,7 @@ static void paint_field_card(struct app *a, const char *title, const char *text,
         wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 73, c.w - 2 * WLCARD_PAD - 16, a->field, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
     if (a->card_err[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 100, a->card_err, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
-    const char *labels[2] = { "Cancel", ok };
+    const char *labels[2] = { N_("Cancel"), ok };
     uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_green };
     wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -3015,11 +3019,11 @@ static void paint_login(struct app *a)
     if (!smbfs_split(a->login_folder, &wh))
         memset(&wh, 0, sizeof(wh));
     if (a->prompt == P_NETUSER) {
-        snprintf(text, sizeof(text), "%s does not let a guest in. Your user name there:", wh.host);
-        paint_field_card(a, "Log in to the server", text, "Next", false);
+        snprintf(text, sizeof(text), tr("%s does not let a guest in. Your user name there:"), wh.host);
+        paint_field_card(a, tr("Log in to the server"), text, tr("Next"), false);
     } else {
-        snprintf(text, sizeof(text), "The password of %s on %s (kept until the player is closed):", wh.user, wh.host);
-        paint_field_card(a, "Log in to the server", text, "Log in", true);
+        snprintf(text, sizeof(text), tr("The password of %s on %s (kept until the player is closed):"), wh.user, wh.host);
+        paint_field_card(a, tr("Log in to the server"), text, tr("Log in"), true);
     }
 }
 
@@ -3028,53 +3032,53 @@ static void paint_delete(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     small_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Delete the playlist", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, tr("Delete the playlist"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     char s[300];
-    snprintf(s, sizeof(s), "\"%s\" is deleted. The songs stay where they are.", a->del_list >= 0 && a->del_list < a->nlists ? a->lists[a->del_list] : "");
+    snprintf(s, sizeof(s), tr("\"%s\" is deleted. The songs stay where they are."), a->del_list >= 0 && a->del_list < a->nlists ? a->lists[a->del_list] : "");
     wlwin_text(w, c.x + WLCARD_PAD, c.y + 56, s, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
-    const char *labels[2] = { "Cancel", "Delete" };
+    const char *labels[2] = { N_("Cancel"), N_("Delete") };
     uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_red };
     wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
 
 static const char *const HP_WELCOME[] = {
     "# The music of this computer",
-    "Music plays the sound files of your folders: MP3, FLAC, Ogg Vorbis, Opus, M4A (AAC, ALAC) and WAV. Which folders, the Folders button (L) says; at first it is your Music folder.",
-    "What a file says about itself (the title, the artist, the album, its number, the year, the cover) is read from the file. A cover can also be a picture beside the songs: cover.jpg, folder.jpg, front.jpg or any picture in the album's folder.",
+    N_("Music plays the sound files of your folders: MP3, FLAC, Ogg Vorbis, Opus, M4A (AAC, ALAC) and WAV. Which folders, the Folders button (L) says; at first it is your Music folder."),
+    N_("What a file says about itself (the title, the artist, the album, its number, the year, the cover) is read from the file. A cover can also be a picture beside the songs: cover.jpg, folder.jpg, front.jpg or any picture in the album's folder."),
     "## The views",
-    "Albums (1) shows the covers; a click opens an album, Play plays it from the start, Add puts it after the queue. Artists (2): a click shows that artist's albums. Songs (3) is every song in one list: a click on a column's name sorts by it.",
-    "Queue (4) is what plays, in order. Playlists (5) are queues you saved (Ctrl+S in the queue); they are M3U files that other players read too.",
-    "A double click on a song (or Enter) plays the list it is in from that song. The right button gives Play next and Add to the queue.",
+    N_("Albums (1) shows the covers; a click opens an album, Play plays it from the start, Add puts it after the queue. Artists (2): a click shows that artist's albums. Songs (3) is every song in one list: a click on a column's name sorts by it."),
+    N_("Queue (4) is what plays, in order. Playlists (5) are queues you saved (Ctrl+S in the queue); they are M3U files that other players read too."),
+    N_("A double click on a song (or Enter) plays the list it is in from that song. The right button gives Play next and Add to the queue."),
 };
 
 static const char *const HP_KEYS[] = {
     "# Keys",
-    "**Space**  play / pause",
-    "**Ctrl+Left / Right**  the song before / the next song",
-    "**Left / Right**  10 seconds back / on (Shift+Left / Right in the albums)",
-    "**+ / -**  louder / softer (up to 150 %)",
-    "**S**  shuffle    **R**  repeat: off, all, one",
-    "**1 .. 5**  the views    **Ctrl+F** or **/**  search    **Esc**  back",
-    "**Delete**  in the queue: the song; in the playlists: the playlist",
-    "**L**  folders    **F5**  read the folders again    **C**  the card on the desktop",
+    N_("**Space**  play / pause"),
+    N_("**Ctrl+Left / Right**  the song before / the next song"),
+    N_("**Left / Right**  10 seconds back / on (Shift+Left / Right in the albums)"),
+    N_("**+ / -**  louder / softer (up to 150 %)"),
+    N_("**S**  shuffle    **R**  repeat: off, all, one"),
+    N_("**1 .. 5**  the views    **Ctrl+F** or **/**  search    **Esc**  back"),
+    N_("**Delete**  in the queue: the song; in the playlists: the playlist"),
+    N_("**L**  folders    **F5**  read the folders again    **C**  the card on the desktop"),
     "**F1**  help    **Ctrl+Q**  quit",
-    "The keyboard's play, next and previous keys work even when another window has the focus.",
+    N_("The keyboard's play, next and previous keys work even when another window has the focus."),
 };
 
 static const char *const HP_MORE[] = {
     "# Good to know",
-    "The folders are read again at every start and with F5. Only new and changed files are opened, so it is quick the second time.",
-    "A folder of a network drive or of an SSH server is added in Folders with Network... (N): smb://server/share/folder or sftp://server/folder. Write user@server to log in as someone; a password is asked for and kept only while Music runs.",
-    "Songs follow each other without a gap when they are on this computer.",
-    "The card on the desktop (C, or the button under the folders) shows what plays, with its cover, a time bar and the buttons. A double click on it brings this window back. C again takes it away.",
-    "The sound goes the same way as the rest of the desktop's (PipeWire or PulseAudio, else ALSA). Tom on the desktop dances to it.",
-    "Another `mellagui-music FILE` while this one runs gives it the files: they are added to the queue and the first one plays.",
+    N_("The folders are read again at every start and with F5. Only new and changed files are opened, so it is quick the second time."),
+    N_("A folder of a network drive or of an SSH server is added in Folders with Network... (N): smb://server/share/folder or sftp://server/folder. Write user@server to log in as someone; a password is asked for and kept only while Music runs."),
+    N_("Songs follow each other without a gap when they are on this computer."),
+    N_("The card on the desktop (C, or the button under the folders) shows what plays, with its cover, a time bar and the buttons. A double click on it brings this window back. C again takes it away."),
+    N_("The sound goes the same way as the rest of the desktop's (PipeWire or PulseAudio, else ALSA). Tom on the desktop dances to it."),
+    N_("Another `mellagui-music FILE` while this one runs gives it the files: they are added to the queue and the first one plays."),
 };
 
 static const struct wlhelp_page HELP[] = {
-    { "Music", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-    { "Keys", HP_KEYS, WLHELP_N(HP_KEYS) },
-    { "More", HP_MORE, WLHELP_N(HP_MORE) },
+    { N_("Music"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { N_("Keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
+    { N_("More"), HP_MORE, WLHELP_N(HP_MORE) },
 };
 
 static void help_rect(const struct app *a, struct wlcard *c)
@@ -3088,9 +3092,9 @@ static void paint_help(struct app *a)
 {
     struct wlcard c;
     help_rect(a, &c);
-    wlcard_frame(&a->win, &c, c.w, c.h, "Music - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(&a->win, &c, c.w, c.h, tr("Music - help"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     wlhelp_paint(&a->help, &a->win, &c, a->px, a->py, a->has_pointer);
-    const char *label[1] = { "Close" };
+    const char *label[1] = { N_("Close") };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(&a->win, &c, label, 1, colour, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -3238,7 +3242,7 @@ static void paint(struct wlwin *w)
     case P_SAVE: paint_save(a); break;
     case P_DELETE: paint_delete(a); break;
     case P_HELP: paint_help(a); break;
-    case P_NETADD: paint_field_card(a, "Add a network folder", "smb://server/share/folder or sftp://server/path - user@server to log in", "Add", false); break;
+    case P_NETADD: paint_field_card(a, tr("Add a network folder"), tr("smb://server/share/folder or sftp://server/path - user@server to log in"), tr("Add"), false); break;
     case P_NETUSER:
     case P_PASS: paint_login(a); break;
     default: break;
@@ -3336,7 +3340,7 @@ static void add_row(struct app *a, int k, bool next)
     }
     a->adding_next = false;
     if (a->nq > n0)
-        say(a, next ? "%d song%s will play next" : "%d song%s added to the queue", a->nq - n0, a->nq - n0 == 1 ? "" : "s");
+        say(a, next ? trn("%d song will play next", "%d songs will play next", a->nq - n0) : trn("%d song added to the queue", "%d songs added to the queue", a->nq - n0), a->nq - n0);
 }
 
 static int g_menu_row = -1;
@@ -3344,13 +3348,13 @@ static int g_menu_row = -1;
 static void row_menu(struct app *a, int k)
 {
     if (a->view == V_ARTISTS || a->view == V_QUEUE || (a->view == V_LISTS && a->list < 0)) {
-        if (a->view == V_QUEUE && wlwin_menu(&a->win, "Play\nRemove from the queue"))
+        if (a->view == V_QUEUE && wlwin_menu(&a->win, tr("Play\nRemove from the queue")))
             g_menu_row = k;
-        else if (a->view == V_LISTS && wlwin_menu(&a->win, "Open\nDelete..."))
+        else if (a->view == V_LISTS && wlwin_menu(&a->win, tr("Open\nDelete...")))
             g_menu_row = k;
         return;
     }
-    if (wlwin_menu(&a->win, "Play\nPlay next\nAdd to the queue"))
+    if (wlwin_menu(&a->win, tr("Play\nPlay next\nAdd to the queue")))
         g_menu_row = k;
 }
 
@@ -3415,16 +3419,16 @@ static void pick_accept(struct app *a)
         full[--l] = 0;
     struct stat st;
     if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        snprintf(a->card_err, sizeof(a->card_err), "There is no such folder");
+        snprintf(a->card_err, sizeof(a->card_err), tr("There is no such folder"));
         return;
     }
     for (int i = 0; i < a->nfolders; i++)
         if (!strcmp(a->folders[i], full)) {
-            snprintf(a->card_err, sizeof(a->card_err), "It is in the list already");
+            snprintf(a->card_err, sizeof(a->card_err), tr("It is in the list already"));
             return;
         }
     if (a->nfolders >= MAX_FOLDERS) {
-        snprintf(a->card_err, sizeof(a->card_err), "That is %d folders already", MAX_FOLDERS);
+        snprintf(a->card_err, sizeof(a->card_err), tr("That is %d folders already"), MAX_FOLDERS);
         return;
     }
     snprintf(a->folders[a->nfolders++], PATH_MAX, "%s", full);
@@ -3456,18 +3460,18 @@ static void netadd_accept(struct app *a)
         b++;
     struct smbfs_where w;
     if (!smbfs_split(b, &w)) {
-        snprintf(a->card_err, sizeof(a->card_err), "Write it as smb://server/share/folder or sftp://server/folder");
+        snprintf(a->card_err, sizeof(a->card_err), tr("Write it as smb://server/share/folder or sftp://server/folder"));
         return;
     }
     char full[PATH_MAX];
     smbfs_join(&w, full, sizeof(full));
     for (int i = 0; i < a->nfolders; i++)
         if (!strcmp(a->folders[i], full)) {
-            snprintf(a->card_err, sizeof(a->card_err), "It is in the list already");
+            snprintf(a->card_err, sizeof(a->card_err), tr("It is in the list already"));
             return;
         }
     if (a->nfolders >= MAX_FOLDERS) {
-        snprintf(a->card_err, sizeof(a->card_err), "That is %d folders already", MAX_FOLDERS);
+        snprintf(a->card_err, sizeof(a->card_err), tr("That is %d folders already"), MAX_FOLDERS);
         return;
     }
     snprintf(a->folders[a->nfolders++], PATH_MAX, "%s", full);
@@ -3503,7 +3507,7 @@ static void ask_login(struct app *a, const char *folder)
     wltext_end(a->field);
     a->card_err[0] = 0;
     if (w.user[0] && smbfs_get_password(w.host, w.user, NULL, 0))
-        snprintf(a->card_err, sizeof(a->card_err), "Wrong user name or password");
+        snprintf(a->card_err, sizeof(a->card_err), tr("Wrong user name or password"));
     a->c_hover = a->c_down = -1;
     a->prompt = w.user[0] ? P_PASS : P_NETUSER;
     a->win.redraw = true;
@@ -3526,7 +3530,7 @@ static void netuser_accept(struct app *a)
         name[0] = 0;
     struct smbfs_where w;
     if (!name[0] || strpbrk(name, "@:/ ") || !smbfs_split(a->login_folder, &w)) {
-        snprintf(a->card_err, sizeof(a->card_err), "Give a user name");
+        snprintf(a->card_err, sizeof(a->card_err), tr("Give a user name"));
         return;
     }
     snprintf(w.user, sizeof(w.user), "%s", name);
@@ -3552,7 +3556,7 @@ static void pass_accept(struct app *a)
         smbfs_password(w.host, w.user, a->field);
     memset(a->field, 0, sizeof(a->field));
     a->prompt = P_NONE;
-    say(a, "Reading %s ...", w.host);
+    say(a, tr("Reading %s ..."), w.host);
     scan_start(a);
 }
 
@@ -3570,14 +3574,14 @@ static void folder_remove(struct app *a, int k)
 static void open_save(struct app *a)
 {
     if (!a->nq) {
-        say(a, "The queue is empty");
+        say(a, tr("The queue is empty"));
         return;
     }
     a->prompt = P_SAVE;
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    strftime(a->field, sizeof(a->field), "Playlist %Y-%m-%d", &tm);
+    strftime(a->field, sizeof(a->field), tr("Playlist %Y-%m-%d"), &tm);
     wltext_end(a->field);
     a->card_err[0] = 0;
     a->c_hover = a->c_down = -1;
@@ -3594,16 +3598,16 @@ static void save_accept(struct app *a)
     while (l && name[l - 1] == ' ')
         name[--l] = 0;
     if (!name[0] || name[0] == '.') {
-        snprintf(a->card_err, sizeof(a->card_err), "Give it a name");
+        snprintf(a->card_err, sizeof(a->card_err), tr("Give it a name"));
         return;
     }
     if (!list_save(a, name)) {
-        snprintf(a->card_err, sizeof(a->card_err), "It could not be saved: %s", strerror(errno));
+        snprintf(a->card_err, sizeof(a->card_err), tr("It could not be saved: %s"), strerror(errno));
         return;
     }
     a->prompt = P_NONE;
     lists_read(a);
-    say(a, "Saved as the playlist \"%s\"", name);
+    say(a, tr("Saved as the playlist \"%s\""), name);
 }
 
 static void delete_accept(struct app *a)
@@ -3716,7 +3720,7 @@ static bool head_press(struct app *a)
             else
                 q_add(a, a->nq, a->lsongs[i].path, a->lsongs[i].title, a->lsongs[i].artist, a->lsongs[i].album, a->lsongs[i].ms);
         }
-        say(a, "%d song%s added to the queue", a->nq - n0, a->nq - n0 == 1 ? "" : "s");
+        say(a, trn("%d song added to the queue", "%d songs added to the queue", a->nq - n0), a->nq - n0);
     }
     a->win.redraw = true;
     return true;
@@ -4121,7 +4125,7 @@ static void card_key(struct app *a, uint32_t ks, char c)
         } else if (ks == LM_KS_Tab) {
             char list[160];
             int n = lm_complete_path(base, a->field, sizeof(a->field), true, list, sizeof(list));
-            snprintf(a->card_err, sizeof(a->card_err), "%s", n == 0 ? "Nothing here starts like that" : "");
+            snprintf(a->card_err, sizeof(a->card_err), "%s", n == 0 ? tr("Nothing here starts like that") : "");
             wltext_end(a->field);
             wlpicker_typed(&a->pick);
         } else if (wltext_edit(&a->clip, a->field, sizeof(a->field), ks, a->win.mods)) {
@@ -4209,11 +4213,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         a->shuffle = !a->shuffle;
         make_order(a);
         conf_save(a);
-        say(a, a->shuffle ? "Shuffle on" : "Shuffle off");
+        say(a, a->shuffle ? tr("Shuffle on") : tr("Shuffle off"));
     } else if (c == 'r') {
         a->repeat = (enum repeat)((a->repeat + 1) % 3);
         conf_save(a);
-        say(a, a->repeat == REP_ALL ? "Repeat all" : a->repeat == REP_ONE ? "Repeat this song" : "Repeat off");
+        say(a, a->repeat == REP_ALL ? tr("Repeat all") : a->repeat == REP_ONE ? tr("Repeat this song") : tr("Repeat off"));
     } else if (c == 'l')
         open_folders(a);
     else if (c == 'c')
@@ -4403,8 +4407,8 @@ static void card_toggle(struct app *a)
 {
     int r = deskcard_toggle("music", "300x128", "What plays, on the desktop; written by mellagui-music");
     a->card_on = r != 0;
-    say(a, r == 0 ? "The music card is off the desktop" : r == 1 ? "What plays is now a card on the desktop"
-                                                                 : "The card shows now, but could not be saved for the next time");
+    say(a, r == 0 ? tr("The music card is off the desktop") : r == 1 ? tr("What plays is now a card on the desktop")
+                                                                 : tr("The card shows now, but could not be saved for the next time"));
     a->win.redraw = true;
 }
 
@@ -4665,7 +4669,7 @@ static int window_open(struct app *a, int w, int h)
     if (wlwin_connect(&a->win, "mellagui-music", &g_ops, a) < 0)
         return -1;
     wlclip_attach(&a->clip, &a->win);
-    if (wlwin_open(&a->win, "Music", "mellagui.music", w, h, 640, 480) < 0)
+    if (wlwin_open(&a->win, tr("Music"), "mellagui.music", w, h, 640, 480) < 0)
         return -1;
     a->win.redraw = true;
     return 0;

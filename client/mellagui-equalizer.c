@@ -31,6 +31,7 @@
 #include "uikit.h"
 #include "util.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define WIN_W 720
 #define WIN_H 560
@@ -127,14 +128,14 @@ static void layout(const struct app *a, struct lay *L)
     L->reset = (struct rc){ PAD + 406, y, 74, ROW_H };
     L->card = (struct rc){ PAD + 488, y, 138, ROW_H };
     int y3 = y + ROW_H + 8;                                             /* the second row: balance, mono, the clipping guard */
-    int cw = lm_font_text_width("Prevent clipping") + 40;
+    int cw = lm_font_text_width(tr("Prevent clipping")) + 40;
     L->noclip = (struct rc){ bw - PAD - cw, y3, cw, ROW_H };
     L->bal = (struct rc){ PAD + 64, y3, 210, ROW_H };                   /* (the track is inside it, the reading after it) */
-    int mw = lm_font_text_width("Mono") + 40;
+    int mw = lm_font_text_width(tr("Mono")) + 40;
     int y4 = y3 + ROW_H + 4;                                            /* the third row: the width (the same track as the balance's) and mono */
     L->wid = (struct rc){ L->bal.x, y4, L->bal.w, ROW_H };
     L->mono = (struct rc){ L->bal.x + L->bal.w + 70, y4, mw, ROW_H };
-    int dw = lm_font_text_width("Disco ball") + 40;
+    int dw = lm_font_text_width(tr("Disco ball")) + 40;
     L->disco = (struct rc){ bw - PAD - dw, y4, dw, ROW_H };
     L->volmute = (struct rc){ PAD + 160, 10, 66, 30 };
     int vx = L->volmute.x + 66 + 10, vend = LM_MIN(vx + 300, L->onoff.x - 20 - 52);
@@ -253,7 +254,7 @@ static void bal_set(struct app *a, int v)
         return;
     a->e.balance = v;
     if (!a->e.enabled)
-        say(a, "The balance, width and mono work while the equalizer is On");
+        say(a, tr("The balance, width and mono work while the equalizer is On"));
     changed(a);
 }
 
@@ -274,7 +275,7 @@ static void width_set(struct app *a, int v)
         return;
     a->e.width = v;
     if (!a->e.enabled)
-        say(a, "The balance, width and mono work while the equalizer is On");
+        say(a, tr("The balance, width and mono work while the equalizer is On"));
     changed(a);
 }
 
@@ -282,7 +283,7 @@ static void mono_toggle(struct app *a)
 {
     a->e.mono = !a->e.mono;
     if (!a->e.enabled)
-        say(a, "The balance, width and mono work while the equalizer is On");
+        say(a, tr("The balance, width and mono work while the equalizer is On"));
     changed(a);
 }
 
@@ -314,7 +315,7 @@ static void use_preset(struct app *a, const char *name)
     double g[EQ_BANDS], p = 0;
     bool user;
     if (!eq_preset_find(name, g, &p, &user)) {
-        say(a, "There is no preset %s", name);
+        say(a, tr("There is no preset %s"), name);
         return;
     }
     memcpy(a->e.gain, g, sizeof(g));
@@ -371,7 +372,7 @@ static void toggle(struct app *a)
         a->e.enabled = false;
         say(a, "%s", err);
     } else {
-        say(a, "%s", a->e.enabled ? "The equalizer is on" : "The equalizer is off");
+        say(a, "%s", a->e.enabled ? tr("The equalizer is on") : tr("The equalizer is off"));
     }
     a->running = eq_engine_pid() > 0;
     eq_save(&a->e);
@@ -380,15 +381,15 @@ static void toggle(struct app *a)
 
 static void reset_all(struct app *a)
 {
-    use_preset(a, "Flat");
+    use_preset(a, tr("Flat"));
 }
 
 static void card_toggle(struct app *a)
 {
     int r = deskcard_toggle("equalizer", "300x150", "The equalizer on the desktop; written by mellagui-equalizer");
     a->card_on = r != 0;
-    say(a, r == 0 ? "The equalizer card is off the desktop" : r == 1 ? "The equalizer is now a card on the desktop"
-                                                                    : "The card shows now, but could not be saved for the next time");
+    say(a, r == 0 ? tr("The equalizer card is off the desktop") : r == 1 ? tr("The equalizer is now a card on the desktop")
+                                                                    : tr("The card shows now, but could not be saved for the next time"));
 }
 
 static void disco_toggle(struct app *a)
@@ -397,11 +398,11 @@ static void disco_toggle(struct app *a)
         eq_disco_stop();
         a->e.disco = false;
         a->disco_on = false;
-        say(a, "The disco ball is off");
+        say(a, tr("The disco ball is off"));
     } else {
         a->e.disco = eq_disco_start();
         a->disco_on = a->e.disco;
-        say(a, a->e.disco ? "The disco ball hangs on the screen" : "The disco ball could not be started");
+        say(a, a->e.disco ? tr("The disco ball hangs on the screen") : tr("The disco ball could not be started"));
     }
     a->save_at = lm_mono_ms();
     a->win.redraw = true;
@@ -427,7 +428,7 @@ static void save_accept(struct app *a)
     users_read(a);
     snprintf(a->e.preset, sizeof(a->e.preset), "%s", clean);
     eq_save(&a->e);
-    say(a, "Saved the preset %s", clean);
+    say(a, tr("Saved the preset %s"), clean);
 }
 
 static void delete_preset(struct app *a)
@@ -440,7 +441,7 @@ static void delete_preset(struct app *a)
         a->e.preset[0] = 0;
         users_read(a);
         eq_save(&a->e);
-        say(a, "Deleted the preset %s", name);
+        say(a, tr("Deleted the preset %s"), name);
     }
 }
 
@@ -537,7 +538,7 @@ static void paint_slider(struct app *a, const struct lay *L, int item)
     fmt_db(t, sizeof(t), v);
     center_text(w, cx, y0 - 26, t, fabs(v) < 0.05 ? lm_theme.text_dim : lm_theme.text_bright);
     if (item == I_PRE)
-        center_text(w, cx, y1 + 14, "Preamp", lm_theme.text);
+        center_text(w, cx, y1 + 14, tr("Preamp"), lm_theme.text);
     else {
         fmt_freq(t, sizeof(t), eq_freq[item]);
         center_text(w, cx, y1 + 14, t, lm_theme.text);
@@ -550,7 +551,7 @@ static void paint(struct wlwin *w)
     struct lay L;
     layout(a, &L);
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
-    wlwin_text_sized(w, PAD, 12, "Equalizer", 1.4, true, lm_theme.accent, 0);
+    wlwin_text_sized(w, PAD, 12, tr("Equalizer"), 1.4, true, lm_theme.accent, 0);
     /* the switch */
     {
         struct rc r = L.onoff;
@@ -558,7 +559,7 @@ static void paint(struct wlwin *w)
         wlwin_round_fill(w, r.x, r.y, r.w, r.h, r.h / 2, on ? lm_theme.accent : lm_mix_rgb(lm_theme.button, lm_theme.background, 0.2));
         int kx = on ? r.x + r.w - r.h + 3 : r.x + 3;
         wlwin_round_fill(w, kx, r.y + 3, r.h - 6, r.h - 6, (r.h - 6) / 2, on ? lm_theme.ink : lm_theme.text);
-        const char *t = on ? "On" : "Off";
+        const char *t = on ? tr("On") : tr("Off");
         int tw = lm_font_text_width(t);
         wlwin_text(w, on ? r.x + (r.w - r.h - tw) / 2 + 6 : r.x + r.h + (r.w - r.h - tw) / 2 - 6, r.y + (r.h - LM_FONT_H) / 2, t, 1, on ? lm_theme.ink : lm_theme.text, 0);
     }
@@ -568,7 +569,7 @@ static void paint(struct wlwin *w)
         int vol = vol_now(a);
         struct rc m = L.volmute, r = L.vol;
         wlwin_drop(w, m.x, m.y, m.w, m.h, lm_button_radius(m.h / 2), mute ? lm_theme.alert : a->hover == I_VOLMUTE ? lm_theme.button_hover : lm_theme.button);
-        const char *t = mute ? "Muted" : "Volume";
+        const char *t = mute ? tr("Muted") : trc("sound", "Volume");
         wlwin_text(w, m.x + (m.w - lm_font_text_width(t)) / 2, m.y + (m.h - LM_FONT_H) / 2, t, 1, mute ? lm_theme.ink : ok ? lm_theme.text : lm_theme.text_dim, m.w - 6);
         int tx = r.x + 8, tw = r.w - 8, ty = r.y + r.h / 2;
         a->vol_x = tx;
@@ -601,7 +602,7 @@ static void paint(struct wlwin *w)
     /* the second row: the balance (the middle is a notch), the reading, mono */
     {
         struct rc r = L.bal;
-        wlwin_text(w, PAD, r.y + (r.h - LM_FONT_H) / 2, "Balance", 1, a->e.enabled ? lm_theme.text : lm_theme.text_dim, 0);
+        wlwin_text(w, PAD, r.y + (r.h - LM_FONT_H) / 2, tr("Balance"), 1, a->e.enabled ? lm_theme.text : lm_theme.text_dim, 0);
         int tx = r.x + 8, tw = r.w - 16, ty = r.y + r.h / 2, mid = tx + tw / 2;
         int kx = mid + (int)(tw / 2.0 * a->e.balance / 100.0);
         uint32_t fill = a->e.enabled ? lm_theme.accent : lm_theme.text_dim;
@@ -612,9 +613,9 @@ static void paint(struct wlwin *w)
         wlwin_round_fill(w, kx - 8, ty - 8, 16, 16, 8, a->hover == I_BAL || a->drag == I_BAL ? lm_theme.text_bright : lm_theme.text);
         char rd[24];
         if (!a->e.balance)
-            snprintf(rd, sizeof(rd), "Centre");
+            snprintf(rd, sizeof(rd), tr("Centre"));
         else
-            snprintf(rd, sizeof(rd), "%s %d%%", a->e.balance < 0 ? "Left" : "Right", abs(a->e.balance));
+            snprintf(rd, sizeof(rd), "%s %d%%", a->e.balance < 0 ? tr("Left") : tr("Right"), abs(a->e.balance));
         wlwin_text(w, r.x + r.w + 8, r.y + (r.h - LM_FONT_H) / 2, rd, 1, a->e.balance ? lm_theme.text : lm_theme.text_dim, 0);
         struct rc m = L.mono;
         int bx = m.x + 4, by = m.y + (m.h - 18) / 2;
@@ -625,7 +626,7 @@ static void paint(struct wlwin *w)
             for (int k = 0; k < 6; k++)
                 wlwin_fill(w, bx + 8 + k, by + 10 - k, 2, 3, lm_theme.ink);
         }
-        wlwin_text(w, bx + 28, m.y + (m.h - LM_FONT_H) / 2, "Mono", 1, lm_theme.text, 0);
+        wlwin_text(w, bx + 28, m.y + (m.h - LM_FONT_H) / 2, tr("Mono"), 1, lm_theme.text, 0);
     }
     {                                                               /* the disco ball: a ball on the screen while it is lit */
         struct rc m = L.disco;
@@ -637,12 +638,12 @@ static void paint(struct wlwin *w)
             for (int k = 0; k < 6; k++)
                 wlwin_fill(w, bx + 8 + k, by + 10 - k, 2, 3, lm_theme.ink);
         }
-        wlwin_text(w, bx + 28, m.y + (m.h - LM_FONT_H) / 2, "Disco ball", 1, lm_theme.text, 0);
+        wlwin_text(w, bx + 28, m.y + (m.h - LM_FONT_H) / 2, tr("Disco ball"), 1, lm_theme.text, 0);
     }
     {                                                               /* the width: the middle (100 %) is as it is; to the left narrower, to the right wider */
         struct rc r = L.wid;
         bool live = a->e.enabled && !a->e.mono;
-        wlwin_text(w, PAD, r.y + (r.h - LM_FONT_H) / 2, "Width", 1, live ? lm_theme.text : lm_theme.text_dim, 0);
+        wlwin_text(w, PAD, r.y + (r.h - LM_FONT_H) / 2, tr("Width"), 1, live ? lm_theme.text : lm_theme.text_dim, 0);
         int tx = r.x + 8, tw = r.w - 16, ty = r.y + r.h / 2, mid = tx + tw / 2;
         int kx = tx + (int)(tw * a->e.width / 200.0);
         wlwin_round_fill(w, tx, ty - 3, tw, 6, 3, lm_mix_rgb(lm_theme.button, lm_theme.background, 0.35));
@@ -652,7 +653,7 @@ static void paint(struct wlwin *w)
         wlwin_round_fill(w, kx - 8, ty - 8, 16, 16, 8, a->hover == I_WIDTH || a->drag == I_WIDTH ? lm_theme.text_bright : lm_theme.text);
         char rd[24];
         if (a->e.width == 100)
-            snprintf(rd, sizeof(rd), "Normal");
+            snprintf(rd, sizeof(rd), tr("Normal"));
         else
             snprintf(rd, sizeof(rd), "%d%%", a->e.width);
         wlwin_text(w, r.x + r.w + 8, r.y + (r.h - LM_FONT_H) / 2, rd, 1, a->e.width != 100 ? lm_theme.text : lm_theme.text_dim, 0);
@@ -663,7 +664,7 @@ static void paint(struct wlwin *w)
         wlwin_drop(w, r.x, r.y, r.w, r.h, lm_button_radius(r.h / 2), a->hover == I_PRESET ? lm_theme.button_hover : lm_theme.button);
         char name[EQ_NAME + 16];
         if (!a->e.preset[0])
-            snprintf(name, sizeof(name), "Custom");
+            snprintf(name, sizeof(name), tr("Custom"));
         else if (!eq_matches_preset(&a->e))
             snprintf(name, sizeof(name), "%s (changed)", a->e.preset);
         else
@@ -673,14 +674,14 @@ static void paint(struct wlwin *w)
         for (int k = 0; k < 5; k++)
             wlwin_fill(w, ax + k, ay + k, 11 - 2 * k, 1, lm_theme.text);
     }
-    paint_button(a, I_SAVE, "Save as...", true);
-    paint_button(a, I_DELETE, "Delete", preset_is_user(a));
-    paint_button(a, I_RESET, "Reset", true);
+    paint_button(a, I_SAVE, tr("Save as..."), true);
+    paint_button(a, I_DELETE, tr("Delete"), preset_is_user(a));
+    paint_button(a, I_RESET, tr("Reset"), true);
     {                                                               /* the card on the desktop: lit while it runs */
         struct rc r = L.card;
         uint32_t bg = a->card_on ? lm_theme.accent : a->hover == I_CARD ? lm_theme.button_hover : lm_theme.button;
         wlwin_drop(w, r.x, r.y, r.w, r.h, lm_button_radius(r.h / 2), bg);
-        const char *t = "Desktop card";
+        const char *t = tr("Desktop card");
         wlwin_text(w, r.x + (r.w - lm_font_text_width(t)) / 2, r.y + (r.h - LM_FONT_H) / 2, t, 1, a->card_on ? lm_theme.ink : lm_theme.text, r.w - 8);
     }
     {
@@ -693,7 +694,7 @@ static void paint(struct wlwin *w)
             for (int k = 0; k < 6; k++)
                 wlwin_fill(w, bx + 8 + k, by + 10 - k, 2, 3, lm_theme.ink);
         }
-        wlwin_text(w, bx + 28, r.y + (r.h - LM_FONT_H) / 2, "Prevent clipping", 1, lm_theme.text, 0);
+        wlwin_text(w, bx + 28, r.y + (r.h - LM_FONT_H) / 2, tr("Prevent clipping"), 1, lm_theme.text, 0);
     }
     paint_curve(a, &L);
     for (int i = 0; i <= I_PRE; i++)
@@ -710,26 +711,26 @@ static void paint(struct wlwin *w)
     if (a->naming) {
         char line[EQ_NAME + 8];
         snprintf(line, sizeof(line), "%s", a->field);
-        wlwin_text(w, PAD, fy + 2, "Name of the preset:", 1, lm_theme.text_dim, 0);
-        int x = PAD + lm_font_text_width("Name of the preset:") + 10;
+        wlwin_text(w, PAD, fy + 2, tr("Name of the preset:"), 1, lm_theme.text_dim, 0);
+        int x = PAD + lm_font_text_width(tr("Name of the preset:")) + 10;
         wlwin_round_fill(w, x - 6, fy - 3, 300, LM_FONT_H + 10, 6, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.1));
         wlwin_text(w, x, fy + 2, line, 1, lm_theme.text_bright, 280);
         wlwin_fill(w, x + lm_font_text_width(line) + 1, fy + 1, 2, LM_FONT_H + 2, lm_theme.accent);
-        wlwin_text(w, x + 312, fy + 2, "Enter saves, Esc cancels", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, x + 312, fy + 2, tr("Enter saves, Esc cancels"), 1, lm_theme.text_dim, 0);
     } else {
         const char *status;
         if (!a->avail)
             status = a->why;
         else if (!a->e.enabled)
-            status = "Off: the sound is played as it is";
+            status = tr("Off: the sound is played as it is");
         else if (!a->running)
-            status = "On, but the filter is not running yet";
+            status = tr("On, but the filter is not running yet");
         else
-            status = "On: all the sound of this computer goes through the equalizer";
+            status = tr("On: all the sound of this computer goes through the equalizer");
         bool msg = a->msg[0] && lm_mono_ms() - a->msg_ms < 5000;
         wlwin_text(w, PAD, fy + 2, msg ? a->msg : status, 1, msg ? lm_theme.text_bright : lm_theme.text_dim, w->bw - 2 * PAD);
         if (!msg) {
-            const char *keys = "Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute   [ ]: balance   , .: width   O: mono   D: disco";
+            const char *keys = tr("Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute   [ ]: balance   , .: width   O: mono   D: disco");
             int kw = lm_font_text_width(keys);
             if (kw < w->bw - 2 * PAD - lm_font_text_width(status) - 30)
                 wlwin_text(w, w->bw - PAD - kw, fy + 2, keys, 1, lm_theme.text_dim, 0);
@@ -1190,7 +1191,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = win_close, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-equalizer", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Equalizer", "mellagui.equalizer", WIN_W, WIN_H, 700, 480) < 0)
+    if (wlwin_open(&a.win, N_("Equalizer"), "mellagui.equalizer", WIN_W, WIN_H, 700, 480) < 0)
         return 1;
     char pidp[512];                                                 /* the card finds the window by this (it does not start a second one) */
     snprintf(pidp, sizeof(pidp), "%s/mellagui-equalizer.pid", getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp");

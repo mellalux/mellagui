@@ -79,6 +79,7 @@
 #include "wlrail.h"
 #include "wlwin.h"
 #include "loop.h"
+#include "../src/lang.h"
 
 #define NBUF 4
 #define MAX_SIZES 24
@@ -332,7 +333,7 @@ static int src_open(struct source *s, const char *dev, char *err, size_t en)
     if (getenv("MELLAGUI_CAM_FAKE")) {
         s->fake = true;
         snprintf(s->dev, sizeof(s->dev), "fake");
-        snprintf(s->card, sizeof(s->card), "Test pattern");
+        snprintf(s->card, sizeof(s->card), tr("Test pattern"));
         s->fourcc = V4L2_PIX_FMT_MJPEG;
         add_size(s, 320, 240);
         add_size(s, 640, 480);
@@ -340,18 +341,18 @@ static int src_open(struct source *s, const char *dev, char *err, size_t en)
     }
     int fd = open(dev, O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-        snprintf(err, en, "cannot open %s: %s", dev, strerror(errno));
+        snprintf(err, en, tr("cannot open %s: %s"), dev, strerror(errno));
         return -1;
     }
     struct v4l2_capability cap;
     if (xioctl(fd, VIDIOC_QUERYCAP, &cap) < 0) {
-        snprintf(err, en, "%s is not a V4L2 device", dev);
+        snprintf(err, en, tr("%s is not a V4L2 device"), dev);
         close(fd);
         return -1;
     }
     uint32_t caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
     if (!(caps & V4L2_CAP_VIDEO_CAPTURE) || !(caps & V4L2_CAP_STREAMING)) {
-        snprintf(err, en, "%s cannot capture video", dev);
+        snprintf(err, en, tr("%s cannot capture video"), dev);
         close(fd);
         return -1;
     }
@@ -359,7 +360,7 @@ static int src_open(struct source *s, const char *dev, char *err, size_t en)
     s->fd = fd;
     s->fourcc = has_format(fd, V4L2_PIX_FMT_MJPEG) ? V4L2_PIX_FMT_MJPEG : has_format(fd, V4L2_PIX_FMT_YUYV) ? V4L2_PIX_FMT_YUYV : 0;
     if (!s->fourcc) {
-        snprintf(err, en, "%s offers neither MJPEG nor YUYV", dev);
+        snprintf(err, en, tr("%s offers neither MJPEG nor YUYV"), dev);
         src_close(s);
         return -1;
     }
@@ -379,7 +380,7 @@ static int src_open(struct source *s, const char *dev, char *err, size_t en)
         }
     }
     if (!s->nsizes) {
-        snprintf(err, en, "%s lists no picture sizes", dev);
+        snprintf(err, en, tr("%s lists no picture sizes"), dev);
         src_close(s);
         return -1;
     }
@@ -422,7 +423,7 @@ static int src_start(struct source *s, struct size want, char *err, size_t en)
     f.fmt.pix.pixelformat = s->fourcc;
     f.fmt.pix.field = V4L2_FIELD_ANY;
     if (xioctl(s->fd, VIDIOC_S_FMT, &f) < 0 || f.fmt.pix.pixelformat != s->fourcc) {
-        snprintf(err, en, "%s: cannot set %dx%d %s", s->dev, sz.w, sz.h, fourcc_name(s->fourcc));
+        snprintf(err, en, tr("%s: cannot set %dx%d %s"), s->dev, sz.w, sz.h, fourcc_name(s->fourcc));
         return -1;
     }
     s->w = (int)f.fmt.pix.width;
@@ -434,7 +435,7 @@ static int src_start(struct source *s, struct size want, char *err, size_t en)
     xioctl(s->fd, VIDIOC_S_PARM, &sp);                          /* best effort */
     struct v4l2_requestbuffers rb = { .count = NBUF, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP };
     if (xioctl(s->fd, VIDIOC_REQBUFS, &rb) < 0 || rb.count < 2) {
-        snprintf(err, en, "%s: no buffers (%s)", s->dev, strerror(errno));
+        snprintf(err, en, tr("%s: no buffers (%s)"), s->dev, strerror(errno));
         return -1;
     }
     for (unsigned i = 0; i < rb.count && i < NBUF; i++) {
@@ -451,13 +452,13 @@ static int src_start(struct source *s, struct size want, char *err, size_t en)
             break;
     }
     if (s->nbuf < 2) {
-        snprintf(err, en, "%s: cannot map the buffers", s->dev);
+        snprintf(err, en, tr("%s: cannot map the buffers"), s->dev);
         src_stop(s);
         return -1;
     }
     int t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (xioctl(s->fd, VIDIOC_STREAMON, &t) < 0) {
-        snprintf(err, en, "%s: cannot start the stream: %s", s->dev, strerror(errno));
+        snprintf(err, en, tr("%s: cannot start the stream: %s"), s->dev, strerror(errno));
         src_stop(s);
         return -1;
     }
@@ -1045,7 +1046,7 @@ static bool clip_open_file(struct clip *c, const char *dir, const char *path, bo
     localtime_r(&t, &tm);
     strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
     if (!path && mkdir(dir, 0755) < 0 && errno != EEXIST) {
-        snprintf(err, en, "cannot create %s: %s", dir, strerror(errno));
+        snprintf(err, en, tr("cannot create %s: %s"), dir, strerror(errno));
         return false;
     }
     for (int n = 0; n < 100; n++) {
@@ -1070,11 +1071,11 @@ static bool clip_open_file(struct clip *c, const char *dir, const char *path, bo
         if (ok)
             return true;
         if (errno != EEXIST || path) {
-            snprintf(err, en, "cannot write %.120s: %s", c->path, strerror(errno));
+            snprintf(err, en, tr("cannot write %.120s: %s"), c->path, strerror(errno));
             return false;
         }
     }
-    snprintf(err, en, "no free file name in %s", dir);
+    snprintf(err, en, tr("no free file name in %s"), dir);
     return false;
 }
 
@@ -1082,12 +1083,12 @@ static bool clip_open_file(struct clip *c, const char *dir, const char *path, bo
 static struct clip *clip_start(const struct lm_image *img, const char *dir, const char *path, bool mic, char *err, size_t en)
 {
     if (!img || !img->px || img->w < 16 || img->h < 16) {
-        snprintf(err, en, "no picture from the camera yet");
+        snprintf(err, en, tr("no picture from the camera yet"));
         return NULL;
     }
     struct clip *c = calloc(1, sizeof(*c));
     if (!c) {
-        snprintf(err, en, "out of memory");
+        snprintf(err, en, tr("out of memory"));
         return NULL;
     }
     c->w = img->w;
@@ -1196,10 +1197,10 @@ static bool clip_stop(struct clip *c, const struct lm_image *last, uint32_t *fra
 static const char *btn_label(const struct app *a, int i, char *buf, size_t n)
 {
     switch (i) {
-    case B_MIRROR: return "Mirror";
-    case B_PAUSE: return a->paused ? "Resume" : "Pause";
+    case B_MIRROR: return tr("Mirror");
+    case B_PAUSE: return a->paused ? tr("Resume") : tr("Pause");
     case B_SIZE: snprintf(buf, n, "%dx%d", a->src.w ? a->src.w : 0, a->src.h ? a->src.h : 0); return buf;
-    default: return "Camera";
+    default: return tr("Camera");
     }
 }
 
@@ -1421,13 +1422,13 @@ static int strip_fit(const struct app *a)                       /* how many pict
 static const char *ctl_label(const struct app *a, int i, char *buf, size_t n)
 {
     switch (i) {
-    case O_FX: return "Effects";
-    case O_KIND: return a->video ? "Photo" : "Video";          /* the mode a press switches TO (the shutter's dot shows the one in use) */
+    case O_FX: return tr("Effects");
+    case O_KIND: return a->video ? tr("Photo") : tr("Video");          /* the mode a press switches TO (the shutter's dot shows the one in use) */
     case O_MODE: return a->fourup ? "4-up" : "1-up";
-    case O_MIC: return a->mic ? "Mic on" : "Mic off";
+    case O_MIC: return a->mic ? tr("Mic on") : tr("Mic off");
     case O_TIMER:
         if (!a->timer_s)
-            return "No timer";
+            return tr("No timer");
         snprintf(buf, n, "%d sec", a->timer_s);
         return buf;
     default: return "";
@@ -1547,7 +1548,7 @@ static void paint_bgwait(struct app *a)
         return;
     uint64_t t = lm_now_ms();
     paint_digits(a, t >= a->bg_until ? 1 : (int)((a->bg_until - t + 999) / 1000));
-    const char *msg = "Step out of the picture";
+    const char *msg = tr("Step out of the picture");
     int tw = (int)strlen(msg) * LM_FONT_W;
     wlwin_round_fill(w, (pic_w(a) - tw) / 2 - 14, 10, tw + 28, 28, 14, 0x000000);
     wlwin_text(w, (pic_w(a) - tw) / 2, 16, msg, 1, 0xffffff, 0);
@@ -1565,7 +1566,7 @@ static void paint_countdown(struct app *a)
         paint_digits(a, t >= a->t_shot ? 1 : (int)((a->t_shot - t + 999) / 1000));
     if (a->fourup) {
         char tag[32];
-        snprintf(tag, sizeof(tag), "Photo %d of 4", a->shot_n + 1);
+        snprintf(tag, sizeof(tag), tr("Photo %d of 4"), a->shot_n + 1);
         int tw = (int)strlen(tag) * LM_FONT_W;
         wlwin_round_fill(w, vw - tw - 32, 8, tw + 24, 24, 12, 0x000000);
         wlwin_text(w, vw - tw - 20, 12, tag, 1, 0xffffff, 0);
@@ -1688,7 +1689,7 @@ static void paint_grid(struct app *a)
                 free(src);
             }
         }
-        const char *nm = camfx_name(fxn);
+        const char *nm = tr(camfx_name(fxn));
         int tw = (int)strlen(nm) * LM_FONT_W;
         wlwin_text(w, x + (cw - tw) / 2, y + ch - GRID_LAB_H + 1, nm, 1, sel ? lm_theme.accent : lm_theme.bar_text_bright, cw - 4);
     }
@@ -1947,7 +1948,7 @@ static void paint_strip(struct app *a)
     int fx, fy, fw, fh;
     if (folder_rect(a, &fx, &fy, &fw, &fh)) {
         wlwin_drop(w, fx, fy, fw, fh, lm_button_radius(fh / 2), a->fhover ? lm_theme.btn_teal_lit : lm_theme.btn_teal);
-        wlwin_text(w, fx + (fw - 6 * LM_FONT_W) / 2, fy + (fh - LM_FONT_H) / 2, "Folder", 1, lm_theme.on_colour, 0);
+        wlwin_text(w, fx + (fw - 6 * LM_FONT_W) / 2, fy + (fh - LM_FONT_H) / 2, tr("Folder"), 1, lm_theme.on_colour, 0);
     }
     for (int i = a->strip_top; i < a->nstrip; i++) {
         int x, y, tw, th;
@@ -2106,7 +2107,7 @@ static void paint(struct wlwin *w)
         if (a->have && a->img.px)
             paint_picture(a, vw, vh);
         else
-            wlwin_text(w, 16, 16, a->msg[0] ? a->msg : "Waiting for the camera...", 1, lm_theme.text_soft, vw - 32);
+            wlwin_text(w, 16, 16, a->msg[0] ? a->msg : tr("Waiting for the camera..."), 1, lm_theme.text_soft, vw - 32);
         paint_strip(a);
         paint_focus(a);
         paint_countdown(a);
@@ -2125,11 +2126,11 @@ static void paint(struct wlwin *w)
         if ((ms / 500) % 2 == 0)
             wlwin_round_fill(w, 16, 14, 12, 12, 6, lm_theme.alert);
         wlwin_text(w, 34, 14, tag, 1, 0xffffff, 0);
-        snprintf(st, sizeof(st), "REC %02u:%02u  %u pictures%s", (unsigned)(s / 60), (unsigned)(s % 60), a->clip->frames, a->clip->sound ? "  with microphone" : "");
+        snprintf(st, sizeof(st), "REC %02u:%02u  %u pictures%s", (unsigned)(s / 60), (unsigned)(s % 60), a->clip->frames, a->clip->sound ? tr("  with microphone") : "");
     } else if (a->note[0] && lm_now_ms() < a->note_until)
         snprintf(st, sizeof(st), "%s", a->note);
     else if (a->src.on)
-        snprintf(st, sizeof(st), "%s  %dx%d %s  %d fps%s", a->src.card, a->src.w, a->src.h, a->src.fake ? "test" : fourcc_name(a->src.fourcc),
+        snprintf(st, sizeof(st), "%s  %dx%d %s  %d fps%s", a->src.card, a->src.w, a->src.h, a->src.fake ? tr("test") : fourcc_name(a->src.fourcc),
                  a->paused ? 0 : a->fps, a->paused ? "  paused" : "");
     else
         st[0] = 0;
@@ -2147,16 +2148,16 @@ static void paint(struct wlwin *w)
         } else if (a->src.on) {
             snprintf(left, sizeof(left), "%s", a->src.card);
         } else {
-            snprintf(left, sizeof(left), "%s", a->msg[0] ? a->msg : "No camera");
+            snprintf(left, sizeof(left), "%s", a->msg[0] ? a->msg : tr("No camera"));
             lcol = lm_theme.muted;
         }
         right[0] = 0;
         if (a->src.on) {
-            snprintf(right, sizeof(right), "%dx%d %s  %d fps%s%s%s%s%s", a->src.w, a->src.h, a->src.fake ? "test" : fourcc_name(a->src.fourcc), a->paused ? 0 : a->fps,
-                     a->mirror ? "  mirrored" : "", a->paused ? "  paused" : "", a->mic && a->video ? "  mic" : "", a->fx != CAMFX_NORMAL ? "  " : "",
-                     a->fx != CAMFX_NORMAL ? camfx_name(a->fx) : "");
-            if (!a->sound && strlen(right) + 10 < sizeof(right))
-                strcat(right, "  silent");
+            snprintf(right, sizeof(right), "%dx%d %s  %d fps%s%s%s%s%s", a->src.w, a->src.h, a->src.fake ? tr("test") : fourcc_name(a->src.fourcc), a->paused ? 0 : a->fps,
+                     a->mirror ? tr("  mirrored") : "", a->paused ? tr("  paused") : "", a->mic && a->video ? tr("  mic") : "", a->fx != CAMFX_NORMAL ? "  " : "",
+                     a->fx != CAMFX_NORMAL ? tr(camfx_name(a->fx)) : "");
+            if (!a->sound)
+                strncat(right, tr("  silent"), sizeof(right) - strlen(right) - 1);
         }
         int rw = (int)strlen(right) * LM_FONT_W, sy = w->bh - STATUS_H, ty = sy + (STATUS_H - LM_FONT_H) / 2;
         wlwin_fill(w, 0, sy, w->bw, 1, lm_theme.border);
@@ -2186,9 +2187,9 @@ static void do_snapshot(struct app *a)
 {
     char name[96];
     if (a->have && save_snapshot(a, shown(a), name, sizeof(name)))
-        set_note(a, "Saved %s", name);
+        set_note(a, tr("Saved %s"), name);
     else
-        set_note(a, "Cannot save a picture (%s)", a->have ? "see the folder" : "no picture yet");
+        set_note(a, tr("Cannot save a picture (%s)"), a->have ? tr("see the folder") : tr("no picture yet"));
 }
 
 /* ---- Photo Booth: effects, countdown, flash, four pictures in one -------------------------------------------------------------- */
@@ -2256,7 +2257,7 @@ static void snd(const struct app *a, int kind)
 static void bg_start(struct app *a)
 {
     if (!a->have || !a->img.px) {
-        set_note(a, "%s", "No picture to take the background from yet");
+        set_note(a, "%s", tr("No picture to take the background from yet"));
         return;
     }
     const char *e = getenv("MELLAGUI_CAM_BG_MS");
@@ -2264,7 +2265,7 @@ static void bg_start(struct app *a)
     a->last_tick = 0;
     a->phase = PH_IDLE;
     a->shot_n = 0;
-    set_note(a, "%s", "Step out of the picture...");
+    set_note(a, "%s", tr("Step out of the picture..."));
 }
 
 static void set_fx(struct app *a, int fx)
@@ -2284,11 +2285,11 @@ static void set_fx(struct app *a, int fx)
     if (camfx_is_backdrop(a->fx))
         bg_start(a);
     if (a->fx == CAMFX_PICTURE && !a->bgpic.px)
-        set_note(a, "%s", "Right-click a picture in the strip: Use as background");
+        set_note(a, "%s", tr("Right-click a picture in the strip: Use as background"));
     else if (camfx_needs_faces(a->fx))
-        set_note(a, "%s", "Look at the camera: it finds your face");
+        set_note(a, "%s", tr("Look at the camera: it finds your face"));
     else if (camfx_has_focus(a->fx))
-        set_note(a, "%s", "Drag on the picture to move the effect");
+        set_note(a, "%s", tr("Drag on the picture to move the effect"));
     a->win.redraw = true;
 }
 
@@ -2309,14 +2310,14 @@ static void save_fourup(struct app *a)
     struct lm_image out = { 0 };
     for (int i = 0; i < 4; i++)
         if (!a->quad[i].px || a->quad[i].w != w2 || a->quad[i].h != h2) {
-            set_note(a, "%s", "The four pictures do not fit together");
+            set_note(a, "%s", tr("The four pictures do not fit together"));
             return;
         }
     out.w = w2 * 2;
     out.h = h2 * 2;
     out.px = calloc((size_t)out.w * (size_t)out.h, 4);
     if (!out.px) {
-        set_note(a, "%s", "Out of memory");
+        set_note(a, "%s", tr("Out of memory"));
         return;
     }
     for (int i = 0; i < 4; i++)
@@ -2324,9 +2325,9 @@ static void save_fourup(struct app *a)
             memcpy(out.px + (size_t)((i / 2) * h2 + y) * (size_t)out.w + (size_t)((i % 2) * w2), a->quad[i].px + (size_t)y * (size_t)w2, (size_t)w2 * 4);
     char name[96];
     if (save_snapshot(a, &out, name, sizeof(name)))
-        set_note(a, "Saved %s", name);
+        set_note(a, tr("Saved %s"), name);
     else
-        set_note(a, "%s", "Cannot save the picture (see the folder)");
+        set_note(a, "%s", tr("Cannot save the picture (see the folder)"));
     free(out.px);
 }
 
@@ -2347,7 +2348,7 @@ static void take_shot(struct app *a)
     if (w2 < 1 || h2 < 1 || !image_size(q, w2, h2)) {
         a->phase = PH_IDLE;
         a->shot_n = 0;
-        set_note(a, "%s", "Cannot take the pictures");
+        set_note(a, "%s", tr("Cannot take the pictures"));
         return;
     }
     for (int y = 0; y < h2; y++)
@@ -2375,15 +2376,15 @@ static void shutter(struct app *a)
     if (a->phase != PH_IDLE) {
         a->phase = PH_IDLE;
         a->shot_n = 0;
-        set_note(a, "%s", "Cancelled");
+        set_note(a, "%s", tr("Cancelled"));
         return;
     }
     if (!a->have || !a->img.px) {
-        set_note(a, "%s", "No picture to take yet");
+        set_note(a, "%s", tr("No picture to take yet"));
         return;
     }
     if (a->bg_until) {
-        set_note(a, "%s", "Step out of the picture first: the empty scene is being taken");
+        set_note(a, "%s", tr("Step out of the picture first: the empty scene is being taken"));
         return;
     }
     if (a->fx_open)
@@ -2416,7 +2417,7 @@ static void booth_tick(struct app *a, uint64_t t)
             snd(a, CAMSOUND_SHUTTER);
             a->flash_t0 = t;
             fx_update(a);
-            set_note(a, "%s", a->have_ref ? "Background taken (B takes it again)" : "Cannot take the background");
+            set_note(a, "%s", a->have_ref ? tr("Background taken (B takes it again)") : tr("Cannot take the background"));
         } else {
             int secs = (int)((a->bg_until - t + 999) / 1000);
             if (secs != a->last_tick && secs <= 10) {
@@ -2438,7 +2439,7 @@ static void booth_tick(struct app *a, uint64_t t)
             if (!a->have || !a->img.px) {                       /* the camera went away meanwhile */
                 a->phase = PH_IDLE;
                 a->shot_n = 0;
-                set_note(a, "%s", "The camera went away");
+                set_note(a, "%s", tr("The camera went away"));
             } else {
                 take_shot(a);
             }
@@ -2504,16 +2505,16 @@ static void do_record(struct app *a)
             const char *base = strrchr(path, '/');
             if (a->have)
                 strip_push(a, path, shown(a));                  /* the clip goes into the strip with the newest picture as its poster */
-            set_note(a, "Saved %.180s", base ? base + 1 : path);
+            set_note(a, tr("Saved %.180s"), base ? base + 1 : path);
             fprintf(stderr, "mellagui-cam: saved %s (%u pictures)\n", path, frames);
         } else {
-            set_note(a, "The clip could not be saved (%s)", frames ? "ffmpeg failed" : "no pictures");
+            set_note(a, tr("The clip could not be saved (%s)"), frames ? tr("ffmpeg failed") : tr("no pictures"));
         }
         return;
     }
     char err[200] = "";
     if (!a->src.on || !a->have) {
-        set_note(a, "%s", "No picture to record yet");
+        set_note(a, "%s", tr("No picture to record yet"));
         return;
     }
     a->clip = clip_start(shown(a), a->videodir, NULL, a->mic, err, sizeof(err));
@@ -2654,7 +2655,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             int sp = strip_at(a, a->px, a->py);
             if (sp >= 0) {
                 a->menu_target = sp;
-                if (!wlwin_menu(w, a->strip[sp].video ? "Open\n~Use as background\nOpen folder" : "Open\nUse as background\nOpen folder"))
+                if (!wlwin_menu(w, a->strip[sp].video ? tr("Open\n~Use as background\nOpen folder") : tr("Open\nUse as background\nOpen folder")))
                     spawn_detached("MELLAGUI_CAM_VIEWER", "mellagui-view", a->strip[sp].path);
                 break;
             }
@@ -2790,11 +2791,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         if (camfx_is_backdrop(a->fx) && a->phase == PH_IDLE)
             bg_start(a);
         else
-            set_note(a, "%s", "B takes the background again: choose a backdrop effect first (Effects, last page)");
+            set_note(a, "%s", tr("B takes the background again: choose a backdrop effect first (Effects, last page)"));
     } else if (c == 'o' || c == 'O') {
         a->sound = !a->sound;
         conf_save(a);
-        set_note(a, "%s", a->sound ? "Sound on" : "Sound off");
+        set_note(a, "%s", a->sound ? tr("Sound on") : tr("Sound off"));
     }
     else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter || c == ' ')
         press_ctl(a, O_SHUTTER);                                /* a picture or, in video mode, start / stop the clip */
@@ -2824,7 +2825,7 @@ static void find_camera(struct app *a)
         return;
     }
     if (a->ndev == 0) {
-        snprintf(a->msg, sizeof(a->msg), "No camera found (looked at /dev/video*). Plug one in; this window looks again by itself.");
+        snprintf(a->msg, sizeof(a->msg), tr("No camera found (looked at /dev/video*). Plug one in; this window looks again by itself."));
         a->next_scan = lm_now_ms() + 1000;
         a->win.redraw = true;
         return;
@@ -2840,7 +2841,7 @@ static void pull_frames(struct app *a)
             do_record(a);
         src_close(&a->src);
         a->have = false;
-        snprintf(a->msg, sizeof(a->msg), "The camera went away. Looking for it again...");
+        snprintf(a->msg, sizeof(a->msg), tr("The camera went away. Looking for it again..."));
         a->next_scan = lm_now_ms() + 1000;
         a->win.redraw = true;
     } else if (r > 0) {
@@ -2850,7 +2851,7 @@ static void pull_frames(struct app *a)
         fx_step(a, true);
         if (a->clip && !clip_frame(a->clip, shown(a))) {         /* ffmpeg died: say so and end the clip */
             do_record(a);
-            set_note(a, "%s", "ffmpeg stopped: the clip is lost (is the sound server running? try Mic off)");
+            set_note(a, "%s", tr("ffmpeg stopped: the clip is lost (is the sound server running? try Mic off)"));
         }
     }
 }
@@ -2900,7 +2901,7 @@ static int run_window(struct app *a)
         ww = 680;
         wh = 560;
     }
-    if (wlwin_open(&a->win, "Camera", "mellagui.cam", ww, wh, 360, 240) < 0)
+    if (wlwin_open(&a->win, tr("Camera"), "mellagui.cam", ww, wh, 360, 240) < 0)
         return 1;
     a->mirror = true;
     a->hover = -1;

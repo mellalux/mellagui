@@ -44,6 +44,7 @@
 #include "wlcard.h"
 #include "wlwin.h"
 #include "loop.h"
+#include "../src/lang.h"
 
 #define MAX_DEV 96
 #define ROW_H 46
@@ -335,38 +336,38 @@ static void handle_line(struct app *a, const char *raw)
                 d->paired = true;
             sess_send(a, "trust %s", mac_p);                            /* so that it connects by itself next time */
             sess_send(a, "connect %s", mac_p);
-            set_msg(a, false, "Paired with %s. Connecting...", dev_name(a, mac_p));
+            set_msg(a, false, tr("Paired with %s. Connecting..."), dev_name(a, mac_p));
         }
     } else if (strstr(l, "Failed to pair")) {
         a->modal = M_NONE;
         const char *why = strstr(l, "org.bluez.Error."), *help = bt_explain(l);
         if (help)
-            set_msg(a, true, "%s", help);
+            set_msg(a, true, "%s", tr(help));
         else
-            set_msg(a, true, "Pairing failed%s%s", why ? ": " : "", why ? why + 16 : "");
+            set_msg(a, true, tr("Pairing failed%s%s"), why ? ": " : "", why ? why + 16 : "");
         a->busy_mac[0] = 0;
     } else if (strstr(l, "Connection successful")) {
         if (a->busy_mac[0])
-            set_msg(a, false, "Connected to %s", dev_name(a, a->busy_mac));
+            set_msg(a, false, tr("Connected to %s"), dev_name(a, a->busy_mac));
         a->busy_mac[0] = 0;
         if (a->discovering)
             sess_send(a, "scan off");                               /* found what we looked for: a search makes Bluetooth sound stutter */
     } else if (strstr(l, "Failed to connect")) {
         const char *why = strstr(l, "org.bluez.Error."), *help = bt_explain(l);
         if (help)
-            set_msg(a, true, "%s", help);
+            set_msg(a, true, "%s", tr(help));
         else
-            set_msg(a, true, "Could not connect%s%s", why ? ": " : "", why ? why + 16 : "");
+            set_msg(a, true, tr("Could not connect%s%s"), why ? ": " : "", why ? why + 16 : "");
         a->busy_mac[0] = 0;
     } else if (strstr(l, "Successful disconnected")) {
-        set_msg(a, false, "Disconnected");
+        set_msg(a, false, tr("Disconnected"));
         a->busy_mac[0] = 0;
     } else if (strstr(l, "has been removed")) {
-        set_msg(a, false, "Forgotten");
+        set_msg(a, false, tr("Forgotten"));
     } else if (strstr(l, "Failed to set power")) {
-        set_msg(a, true, "Could not switch the radio (is it blocked? rfkill unblock bluetooth)");
+        set_msg(a, true, tr("Could not switch the radio (is it blocked? rfkill unblock bluetooth)"));
     } else if (sscanf(l, "[agent] Passkey: %31s", v) == 1 || sscanf(l, "[agent] PIN code: %31s", v) == 1) {
-        open_modal(a, M_SHOW, a->busy_mac, "Type this code on %s:   %s", a->busy_mac[0] ? dev_name(a, a->busy_mac) : "the device", v);
+        open_modal(a, M_SHOW, a->busy_mac, tr("Type this code on %s:   %s"), a->busy_mac[0] ? dev_name(a, a->busy_mac) : tr("the device"), v);
     }
 }
 
@@ -380,13 +381,13 @@ static void handle_tail(struct app *a, const char *tail)
         char code[16] = "";
         const char *p = strstr(l, "passkey ");
         if (p && sscanf(p + 8, "%15s", code) == 1)
-            open_modal(a, M_CONFIRM, a->busy_mac, "Does %s show the code %s too?", a->busy_mac[0] ? dev_name(a, a->busy_mac) : "the device", code);
+            open_modal(a, M_CONFIRM, a->busy_mac, tr("Does %s show the code %s too?"), a->busy_mac[0] ? dev_name(a, a->busy_mac) : tr("the device"), code);
         else if (strstr(l, "uthoriz"))
-            open_modal(a, M_CONFIRM, a->busy_mac, "A device asks to connect. Allow it?");
+            open_modal(a, M_CONFIRM, a->busy_mac, tr("A device asks to connect. Allow it?"));
         else
             open_modal(a, M_CONFIRM, a->busy_mac, "%.150s", l);
     } else if (strstr(l, "Enter PIN code:") || strstr(l, "Enter passkey")) {
-        open_modal(a, M_INPUT, a->busy_mac, "Type the %s of %s", strstr(l, "PIN") ? "PIN code" : "passkey", a->busy_mac[0] ? dev_name(a, a->busy_mac) : "the device");
+        open_modal(a, M_INPUT, a->busy_mac, tr("Type the %s of %s"), strstr(l, "PIN") ? tr("PIN code") : tr("passkey"), a->busy_mac[0] ? dev_name(a, a->busy_mac) : tr("the device"));
     }
 }
 
@@ -481,7 +482,7 @@ static void clamp_view(struct app *a)
 
 static const char *action_label(const struct dev *d)
 {
-    return d->connected ? "Disconnect" : d->paired ? "Connect" : "Pair";
+    return d->connected ? tr("Disconnect") : d->paired ? tr("Connect") : tr("Pair");
 }
 
 static void act(struct app *a, struct dev *d)
@@ -491,13 +492,13 @@ static void act(struct app *a, struct dev *d)
     copy(a->busy_mac, sizeof(a->busy_mac), d->mac);
     if (d->connected) {
         sess_send(a, "disconnect %s", d->mac);
-        set_msg(a, false, "Disconnecting from %s...", d->name);
+        set_msg(a, false, tr("Disconnecting from %s..."), d->name);
     } else if (d->paired) {
         sess_send(a, "connect %s", d->mac);
-        set_msg(a, false, "Connecting to %s...", d->name);
+        set_msg(a, false, tr("Connecting to %s..."), d->name);
     } else {
         sess_send(a, "pair %s", d->mac);
-        set_msg(a, false, "Pairing with %s...", d->name);
+        set_msg(a, false, tr("Pairing with %s..."), d->name);
     }
 }
 
@@ -508,7 +509,7 @@ static void forget(struct app *a, struct dev *d)
         d->paired = d->connected = false;
         if (!d->named)
             remove_dev(a, d->mac);
-        set_msg(a, false, "Forgetting %s...", d->name);
+        set_msg(a, false, tr("Forgetting %s..."), d->name);
     }
 }
 
@@ -545,8 +546,8 @@ static struct box modal_b2(const struct app *a) { struct box m = modal_box(a); r
 static void button(struct wlwin *w, struct box b, const char *label, bool hot, uint32_t bg)
 {
     wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), hot ? lm_theme.button_hover : bg);
-    int tw = lm_font_text_width(label);
-    wlwin_text(w, b.x + (b.w - tw) / 2, b.y + (b.h - LM_FONT_H) / 2, label, 1, lm_theme.text, 0);
+    int tw = lm_font_text_width(tr(label));
+    wlwin_text(w, b.x + (b.w - tw) / 2, b.y + (b.h - LM_FONT_H) / 2, tr(label), 1, lm_theme.text, 0);
 }
 
 static void dump_state(struct app *a)
@@ -578,17 +579,17 @@ static void paint(struct wlwin *w)
     struct app *a = w->data;
     clamp_view(a);
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
-    wlwin_text(w, 14, 12, "Bluetooth", 1, lm_theme.accent, 0);
-    const char *state = !a->have ? "no controller" : !a->powered ? "off" : a->discovering ? "on, scanning..." : "on";
+    wlwin_text(w, 14, 12, tr("Bluetooth"), 1, lm_theme.accent, 0);
+    const char *state = !a->have ? tr("no controller") : !a->powered ? "off" : a->discovering ? tr("on, scanning...") : "on";
     wlwin_text(w, 14, 32, state, 1, lm_theme.text_dim, 0);
     if (a->have) {
-        button(w, btn_scan(a), a->discovering ? "Stop scan" : "Scan", in(a->px, a->py, btn_scan(a)), lm_theme.button);
-        button(w, btn_power(a), a->powered ? "Turn off" : "Turn on", in(a->px, a->py, btn_power(a)), lm_theme.button);
+        button(w, btn_scan(a), a->discovering ? tr("Stop scan") : tr("Scan"), in(a->px, a->py, btn_scan(a)), lm_theme.button);
+        button(w, btn_power(a), a->powered ? tr("Turn off") : tr("Turn on"), in(a->px, a->py, btn_power(a)), lm_theme.button);
     }
     wlwin_fill(w, 10, HEAD_H - 8, w->bw - 20, 1, lm_theme.border);
     int idx[MAX_DEV], n = shown(a, idx), vis = rows_visible(a);
     if (n == 0)
-        wlwin_text(w, 14, HEAD_H + 10, a->powered ? "No devices yet. Put the one you want in pairing mode." : "Bluetooth is off.", 1, lm_theme.text_dim, w->bw - 28);
+        wlwin_text(w, 14, HEAD_H + 10, a->powered ? tr("No devices yet. Put the one you want in pairing mode.") : tr("Bluetooth is off."), 1, lm_theme.text_dim, w->bw - 28);
     for (int r = 0; r < vis && a->top + r < n; r++) {
         const struct dev *d = &a->dev[idx[a->top + r]];
         struct box b = row_box(a, r);
@@ -598,7 +599,7 @@ static void paint(struct wlwin *w)
         int room = b.w - 160 - (d->connected && d->battery >= 0 ? 80 : 0);          /* (the battery takes the room left of the button) */
         wlwin_text(w, b.x + 10, b.y + 5, d->name, 1, d->named ? lm_theme.text : lm_theme.text_dim, room);
         char sub[96];
-        const char *st = d->connected ? "Connected" : d->paired ? "Paired" : "Nearby";
+        const char *st = d->connected ? tr("Connected") : d->paired ? tr("Paired") : tr("Nearby");
         if (d->rssi < 0)
             snprintf(sub, sizeof(sub), "%s   %s   %d dBm%s%s", st, d->mac, d->rssi, d->icon[0] ? "   " : "", d->icon);
         else
@@ -627,9 +628,9 @@ static void paint(struct wlwin *w)
     char hint[160];
     int h = a->show_unnamed ? 0 : hidden_count(a);
     if (h)
-        snprintf(hint, sizeof(hint), "%d unnamed device%s hidden (U shows them)   Esc closes", h, h == 1 ? "" : "s");
+        snprintf(hint, sizeof(hint), trn("%d unnamed device hidden (U shows them)   Esc closes", "%d unnamed devices hidden (U shows them)   Esc closes", h), h);
     else
-        snprintf(hint, sizeof(hint), "Enter: connect / pair   Delete: forget   S: scan   Esc closes");
+        snprintf(hint, sizeof(hint), tr("Enter: connect / pair   Delete: forget   S: scan   Esc closes"));
     wlwin_text(w, 14, fy + 22, hint, 1, lm_theme.text_dim, w->bw - 28);
     if (a->modal != M_NONE) {
         wlwin_dim(w, 0.5);                                      /* the list dims */
@@ -643,12 +644,12 @@ static void paint(struct wlwin *w)
             wlwin_text(w, m.x + 20, m.y + 56, a->input, 1, lm_theme.text, m.w - 40);
             wlwin_fill(w, m.x + 20 + lm_font_text_width(a->input), m.y + 56, 2, LM_FONT_H, lm_theme.accent);
             button(w, modal_b1(a), "OK", in(a->px, a->py, modal_b1(a)), lm_theme.ok);
-            button(w, modal_b2(a), "Cancel", in(a->px, a->py, modal_b2(a)), lm_theme.button);
+            button(w, modal_b2(a), tr("Cancel"), in(a->px, a->py, modal_b2(a)), lm_theme.button);
         } else if (a->modal == M_CONFIRM) {
-            button(w, modal_b1(a), "Yes", in(a->px, a->py, modal_b1(a)), lm_theme.ok);
-            button(w, modal_b2(a), "No", in(a->px, a->py, modal_b2(a)), lm_theme.button);
+            button(w, modal_b1(a), tr("Yes"), in(a->px, a->py, modal_b1(a)), lm_theme.ok);
+            button(w, modal_b2(a), tr("No"), in(a->px, a->py, modal_b2(a)), lm_theme.button);
         } else {
-            button(w, modal_b2(a), "Cancel", in(a->px, a->py, modal_b2(a)), lm_theme.button);
+            button(w, modal_b2(a), tr("Cancel"), in(a->px, a->py, modal_b2(a)), lm_theme.button);
         }
     }
     dump_state(a);
@@ -673,7 +674,7 @@ static void modal_no(struct app *a)
         sess_send(a, "cancel-pairing %s", a->busy_mac);
         a->modal = M_NONE;
     }
-    set_msg(a, false, "Pairing cancelled");
+    set_msg(a, false, tr("Pairing cancelled"));
 }
 
 static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
@@ -935,13 +936,13 @@ int main(int argc, char **argv)
         if (!quiet)
             sess_send(&a, "scan on");
         if (bt_audio_plugin_missing())                          /* speakers and headphones would pair and then never connect: say so before it happens */
-            set_msg(&a, true, "Speakers and headphones need: sudo apt install libspa-0.2-bluetooth (then restart PipeWire)");
+            set_msg(&a, true, tr("Speakers and headphones need: sudo apt install libspa-0.2-bluetooth (then restart PipeWire)"));
         else
-            set_msg(&a, false, quiet ? "Not searching, so the sound is not disturbed (S searches)" : "Looking for devices...");
+            set_msg(&a, false, quiet ? tr("Not searching, so the sound is not disturbed (S searches)") : tr("Looking for devices..."));
     } else if (!a.have) {
-        set_msg(&a, true, "No Bluetooth controller answers (is bluez installed and the adapter on?)");
+        set_msg(&a, true, tr("No Bluetooth controller answers (is bluez installed and the adapter on?)"));
     }
-    if (wlwin_open(&a.win, "Bluetooth", "mellagui.bluetooth", 480, 520, 400, 320) < 0) {
+    if (wlwin_open(&a.win, N_("Bluetooth"), "mellagui.bluetooth", 480, 520, 400, 320) < 0) {
         sess_stop(&a);
         wlwin_destroy(&a.win);
         return 1;
@@ -975,7 +976,7 @@ int main(int argc, char **argv)
             if (waitpid(a.pid, &st, WNOHANG) == a.pid) {                 /* bluetoothctl ended by itself */
                 close(a.fd);
                 a.fd = -1;
-                set_msg(&a, true, "bluetoothctl ended");
+                set_msg(&a, true, tr("bluetoothctl ended"));
                 a.win.redraw = true;
             }
         }

@@ -55,6 +55,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define HEAD_H 52                       /* the title and the search field */
 #define PAD 16
@@ -1346,9 +1347,9 @@ static void day_text(int64_t when, char *out, size_t n)
     gmtime_r(&t, &tm);
     int64_t today = civil_of_time(time(NULL)) / 86400, day = when >= 0 ? when / 86400 : (when - 86399) / 86400;
     if (day == today)
-        snprintf(out, n, "Today");
+        snprintf(out, n, tr("Today"));
     else if (day == today - 1)
-        snprintf(out, n, "Yesterday");
+        snprintf(out, n, tr("Yesterday"));
     else
         strftime(out, n, "%A, %-d %B %Y", &tm);
 }
@@ -1737,13 +1738,13 @@ static void paint_head(struct app *a, const char *title, const char *sub)
     if (on)
         wltext_paint(w, fx + 32, fy + 6, fw - 44, a->filter, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
     else
-        wlwin_text(w, fx + 32, fy + 6, a->filter[0] ? a->filter : "Search", 1, a->filter[0] ? lm_theme.text : lm_theme.text_dim, fw - 44);
+        wlwin_text(w, fx + 32, fy + 6, a->filter[0] ? a->filter : tr("Search"), 1, a->filter[0] ? lm_theme.text : lm_theme.text_dim, fw - 44);
     char s[120] = "";
     int left = a->faces_on ? pf_left() : 0;
     if (a->scan.on)
-        snprintf(s, sizeof(s), "Reading the folders: %d", a->scan.files);
+        snprintf(s, sizeof(s), tr("Reading the folders: %d"), a->scan.files);
     else if (left > 0)
-        snprintf(s, sizeof(s), "Looking for faces: %d to go", left);
+        snprintf(s, sizeof(s), tr("Looking for faces: %d to go"), left);
     if (s[0])
         text_right(w, fx - 14, fy + 6, s, lm_theme.text_dim);
 }
@@ -1840,10 +1841,10 @@ static void paint_photo_grid(struct app *a)
         }
     }
     if (!a->nrows) {
-        const char *s = a->filter[0] ? "No photo matches the search."
-                        : a->view == V_FAVS ? "No favourites yet: a photo's heart (F in the viewer) puts it here."
-                        : a->scan.on       ? "Reading the folders..."
-                                           : "No photos were found. Folders (L) says where to look.";
+        const char *s = a->filter[0] ? tr("No photo matches the search.")
+                        : a->view == V_FAVS ? tr("No favourites yet: a photo's heart (F in the viewer) puts it here.")
+                        : a->scan.on       ? tr("Reading the folders...")
+                                           : tr("No photos were found. Folders (L) says where to look.");
         wlwin_text(w, x, y + 20, s, 1, lm_theme.text_dim, bw);
     }
 }
@@ -1880,7 +1881,7 @@ static void paint_albums(struct app *a)
         wlwin_text(w, tx, ty + ATILE + 6 + LM_FONT_H + 3, s, 1, lm_theme.text_dim, ATILE);
     }
     if (!a->nrows)
-        wlwin_text(w, x, y + 20, a->filter[0] ? "No folder matches the search." : a->scan.on ? "Reading the folders..." : "No photos were found.", 1,
+        wlwin_text(w, x, y + 20, a->filter[0] ? tr("No folder matches the search.") : a->scan.on ? tr("Reading the folders...") : tr("No photos were found."), 1,
                    lm_theme.text_dim, bw);
 }
 
@@ -1939,7 +1940,7 @@ static void paint_people(struct app *a)
         if (k == a->sel || hot)
             wlwin_round_fill(w, tx - 4, ty - 6, PTILE + 24, PTILE_H - 8, 12, k == a->sel ? lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.25) : lm_theme.button_hover);
         draw_face(a, p, tx + 6, ty, PTILE);
-        const char *name = p->name[0] ? p->name : "Add a name";
+        const char *name = p->name[0] ? p->name : tr("Add a name");
         int nw = LM_MIN(lm_font_text_width_bold(name), PTILE + 20);
         wlwin_text_bold(w, tx + 6 + PTILE / 2 - nw / 2, ty + PTILE + 6, name, 1, p->name[0] ? lm_theme.text_bright : lm_theme.text_dim, PTILE + 20);
         char s[60];
@@ -1952,17 +1953,17 @@ static void paint_people(struct app *a)
     char note[300] = "";
     char err[200];
     if (!a->faces_on)
-        snprintf(note, sizeof(note), "Looking for faces is turned off.");
+        snprintf(note, sizeof(note), tr("Looking for faces is turned off."));
     else if (!pf_installed())
-        snprintf(note, sizeof(note), "Faces need the two model files of the cameras' face recognition in ~/.local/share/mellagui/models/ (see Help, F1).");
+        snprintf(note, sizeof(note), tr("Faces need the two model files of the cameras' face recognition in ~/.local/share/mellagui/models/ (see Help, F1)."));
     else if (pf_failed(err, sizeof(err)))
-        snprintf(note, sizeof(note), "The face models could not be read: %.200s", err);
+        snprintf(note, sizeof(note), tr("The face models could not be read: %.200s"), err);
     else if (!a->npeople && pf_left() > 0)
-        snprintf(note, sizeof(note), "Looking for faces in the photos... (%d to go)", pf_left());
+        snprintf(note, sizeof(note), tr("Looking for faces in the photos... (%d to go)"), pf_left());
     else if (!a->npeople)
-        snprintf(note, sizeof(note), "Nobody was found twice in the photos yet.");
+        snprintf(note, sizeof(note), tr("Nobody was found twice in the photos yet."));
     else if (a->singles)
-        snprintf(note, sizeof(note), a->singles == 1 ? "And one face that was seen only once." : "And %d faces that were seen only once.", a->singles);
+        snprintf(note, sizeof(note), a->singles == 1 ? tr("And one face that was seen only once.") : tr("And %d faces that were seen only once."), a->singles);
     if (note[0] && ny < y + bh)
         wlwin_text(w, x, LM_MAX(ny, y + 10), note, 1, lm_theme.text_dim, bw - 20);
 }
@@ -2144,7 +2145,7 @@ static void paint_map(struct app *a)
         if (!i)
             wlwin_fill(w, zx - 1, yy - 7, 3, 14, 0x333333);
     }
-    const char *attr = osm_enabled() ? "(c) OpenStreetMap contributors" : "No map pictures ($MELLAGUI_PHOTOS_TILES=none)";
+    const char *attr = osm_enabled() ? tr("(c) OpenStreetMap contributors") : tr("No map pictures ($MELLAGUI_PHOTOS_TILES=none)");
     int aw = lm_font_text_width(attr) + 12;
     wlwin_fill(w, bx + bw - aw, by + bh - LM_FONT_H - 6, aw, LM_FONT_H + 6, lm_mix_rgb(0xffffff, 0x000000, 0.05));
     wlwin_text(w, bx + bw - aw + 6, by + bh - LM_FONT_H - 3, attr, 1, 0x333333, 0);
@@ -2152,7 +2153,7 @@ static void paint_map(struct app *a)
     for (int i = 0; i < a->lib.n; i++)
         ngps += a->lib.p[i].gps;
     if (!ngps) {
-        const char *s = a->scan.on ? "Reading the folders..." : "No photo says where it was taken (the place is in the EXIF of a phone's photos).";
+        const char *s = a->scan.on ? tr("Reading the folders...") : tr("No photo says where it was taken (the place is in the EXIF of a phone's photos).");
         int sw = lm_font_text_width(s) + 28;
         wlwin_round_fill(w, bx + (bw - sw) / 2, by + 20, sw, LM_FONT_H + 14, (LM_FONT_H + 14) / 2, lm_theme.bar_deep);
         wlwin_text(w, bx + (bw - sw) / 2 + 14, by + 27, s, 1, lm_theme.bar_text_bright, 0);
@@ -2186,13 +2187,16 @@ static void paint_open_head(struct app *a)
     } else if (a->view == V_PEOPLE && a->person >= 0) {
         struct person *p = &a->people[a->person];
         draw_face(a, p, x, y, 96);
-        wlwin_text_sized(w, x + 112, y + 6, p->name[0] ? p->name : "Somebody", 1.35, true, p->name[0] ? lm_theme.text_bright : lm_theme.text_dim, 400);
+        wlwin_text_sized(w, x + 112, y + 6, p->name[0] ? p->name : tr("Somebody"), 1.35, true, p->name[0] ? lm_theme.text_bright : lm_theme.text_dim, 400);
         char s[120];
-        snprintf(s, sizeof(s), "%d photo%s%s", p->nphotos, p->nphotos == 1 ? "" : "s", p->cam ? "  -  the name comes from the cameras' people" : "");
+        {
+            int k = snprintf(s, sizeof(s), trn("%d photo", "%d photos", p->nphotos), p->nphotos);
+            snprintf(s + k, sizeof(s) - (size_t)k, "%s", p->cam ? tr("  -  the name comes from the cameras' people") : "");
+        }
         wlwin_text(w, x + 112, y + 38, s, 1, lm_theme.text_dim, 500);
-        label = p->name[0] ? "Rename..." : "Name...";
+        label = p->name[0] ? tr("Rename...") : tr("Name...");
     } else if (a->view == V_PLACES && a->nplace) {
-        label = "Back to the map";
+        label = tr("Back to the map");
     }
     if (label) {
         wlwin_drop(w, bx, by, bw, bh, bh / 2, hot ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
@@ -2284,7 +2288,7 @@ static void paint_viewer(struct app *a)
             wlwin_blit(w, g.ix + (g.iw - s) / 2, g.iy + (g.ih - s) / 2, s, s, sq, PT_SIZE, PT_SIZE, PT_SIZE);
             wlwin_shade(w, g.ix + (g.iw - s) / 2, g.iy + (g.ih - s) / 2, s, s, 0x000000, 90);
         }
-        const char *t = failed ? "This picture cannot be shown." : "Opening...";
+        const char *t = failed ? tr("This picture cannot be shown.") : tr("Opening...");
         int tw = lm_font_text_width(t);
         wlwin_text(w, g.ix + (g.iw - tw) / 2, g.iy + g.ih / 2 - LM_FONT_H / 2, t, 1, ink, 0);
     }
@@ -2366,7 +2370,7 @@ static void paint_viewer(struct app *a)
         int y = INFO_TOP - a->itop;                                    /* (the lines above the panel's top are painted over by its title) */
         wlwin_text_bold(w, x, y, d, 1, lm_theme.text, tw);
         y += LM_FONT_H + 4;
-        snprintf(line, sizeof(line), "%s%s", t, p->dated ? "" : "   (the file's time: no date in the picture)");
+        snprintf(line, sizeof(line), "%s%s", t, p->dated ? "" : tr("   (the file's time: no date in the picture)"));
         wlwin_text(w, x, y, line, 1, lm_theme.text_dim, tw);
         y += LM_FONT_H + 16;
         wlwin_text_bold(w, x, y, base_name(p->path), 1, lm_theme.text, tw);
@@ -2395,25 +2399,25 @@ static void paint_viewer(struct app *a)
         }
         if (p->gps) {
             y += 12;
-            wlwin_text_bold(w, x, y, "Place", 1, lm_theme.text, tw);
+            wlwin_text_bold(w, x, y, tr("Place"), 1, lm_theme.text, tw);
             y += LM_FONT_H + 4;
             snprintf(line, sizeof(line), "%.5f %c, %.5f %c", fabs(p->lat), p->lat >= 0 ? 'N' : 'S', fabs(p->lon), p->lon >= 0 ? 'E' : 'W');
             wlwin_text(w, x, y, line, 1, lm_theme.text_dim, tw);
             y += LM_FONT_H + 8;
             bool hot = a->has_pointer && a->px >= x && a->px < x + 150 && a->py >= y && a->py < y + 28;
             wlwin_drop(w, x, y, 150, 28, 14, hot ? lm_theme.btn_teal_lit : lm_theme.btn_teal);
-            const char *lb = "Show on the map";
+            const char *lb = tr("Show on the map");
             wlwin_text(w, x + (150 - lm_font_text_width(lb)) / 2, y + (28 - LM_FONT_H) / 2, lb, 1, lm_theme.on_colour, 0);
             y += 36;
         }
         y += 12;
-        wlwin_text_bold(w, x, y, "People", 1, lm_theme.text, tw);
+        wlwin_text_bold(w, x, y, tr("People"), 1, lm_theme.text, tw);
         y += LM_FONT_H + 4;
         int f0 = 0, nf = photo_faces(a, p, &f0);
         if (p->seen < 0)
-            wlwin_text(w, x, y, a->faces_on && pf_installed() ? "Not looked at yet" : "Faces are not looked for", 1, lm_theme.text_dim, tw);
+            wlwin_text(w, x, y, a->faces_on && pf_installed() ? tr("Not looked at yet") : tr("Faces are not looked for"), 1, lm_theme.text_dim, tw);
         else if (!nf)
-            wlwin_text(w, x, y, "No faces", 1, lm_theme.text_dim, tw);
+            wlwin_text(w, x, y, tr("No faces"), 1, lm_theme.text_dim, tw);
         else {
             char names[300] = "";
             int unknown = 0;
@@ -2427,14 +2431,14 @@ static void paint_viewer(struct app *a)
             }
             if (unknown) {
                 size_t l = strlen(names);
-                snprintf(names + l, sizeof(names) - l, l ? (unknown == 1 ? " and somebody" : " and %d others") : (unknown == 1 ? "Somebody" : "%d people"), unknown);
+                snprintf(names + l, sizeof(names) - l, l ? (unknown == 1 ? tr(" and somebody") : tr(" and %d others")) : (unknown == 1 ? tr("Somebody") : "%d people"), unknown);
             }
             wlwin_text(w, x, y, names, 1, lm_theme.text_dim, tw);
         }
         y += LM_FONT_H + 20;
         a->ih = y + a->itop - INFO_TOP;
         wlwin_fill(w, x - 19, 0, INFO_W - 1, INFO_TOP - 6, lm_theme.background);
-        wlwin_text_sized(w, x, 16, "Details", 1.2, true, lm_theme.text_bright, tw);
+        wlwin_text_sized(w, x, 16, tr("Details"), 1.2, true, lm_theme.text_bright, tw);
         struct wlsbar sb;
         info_sbar(a, &sb);
         wlsbar_paint(w, &sb, a->isb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
@@ -2503,7 +2507,7 @@ static void ic_folder(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Photos  1", "Albums  2", "People  3", "Places  4", "Favourites  5", "Folders  L", "Read the folders again  F5", "Help  F1" };
+    static const char *const tips[B_COUNT] = { N_("Photos  1"), N_("Albums  2"), N_("People  3"), N_("Places  4"), N_("Favourites  5"), N_("Folders  L"), N_("Read the folders again  F5"), N_("Help  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_photos, ic_albums, ic_people, ic_places, ic_favs, ic_folder, wlrail_ic_again, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_teal, lm_theme.btn_rose, lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_teal_lit, lm_theme.btn_rose_lit, lm_theme.btn_green_lit,
@@ -2563,8 +2567,8 @@ static void paint_folders(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     folders_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Photo folders", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, "The photos are the pictures in these folders and the folders inside them.", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    wlcard_frame(w, &c, c.w, c.h, tr("Photo folders"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, tr("The photos are the pictures in these folders and the folders inside them."), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     struct wlsbar sb;
     folders_sbar(a, &c, &sb);
     int right = folders_right(a, &c);
@@ -2579,8 +2583,8 @@ static void paint_folders(struct app *a)
     }
     wlsbar_paint(w, &sb, a->fsb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     if (!a->nfolders)
-        wlwin_text(w, c.x + WLCARD_PAD + 10, c.y + 81, "No folders: there are no photos.", 1, lm_theme.text_dim, 0);
-    const char *labels[2] = { "Add...", "Close" };
+        wlwin_text(w, c.x + WLCARD_PAD + 10, c.y + 81, tr("No folders: there are no photos."), 1, lm_theme.text_dim, 0);
+    const char *labels[2] = { N_("Add..."), N_("Close") };
     uint32_t colours[2] = { lm_theme.btn_green, lm_theme.btn_blue };
     wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -2615,8 +2619,8 @@ static void paint_pick(struct app *a)
     struct wlwin *w = &a->win;
     struct pick_geom g;
     pick_geom(a, &g);
-    wlcard_frame(w, &g.c, g.c.w, g.c.h, "Add a photo folder", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, g.fx, g.c.y + 46, "Go into the folder and press Add (Tab completes a name)", 1, lm_theme.text_dim, g.fw);
+    wlcard_frame(w, &g.c, g.c.w, g.c.h, tr("Add a photo folder"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, g.fx, g.c.y + 46, tr("Go into the folder and press Add (Tab completes a name)"), 1, lm_theme.text_dim, g.fw);
     wlwin_round_fill(w, g.fx, g.fy, g.fw, 26, 8, lm_theme.field);
     wltext_paint(w, g.fx + 8, g.fy + 5, g.fw - 16, a->field, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
     char base[PATH_MAX];
@@ -2625,7 +2629,7 @@ static void paint_pick(struct app *a)
         wlpicker_paint(w, &a->pick, base, a->field, g.fx, g.ly, g.fw, g.rows, a->px, a->py, a->has_pointer);
     if (a->card_err[0])
         wlwin_text(w, g.fx, g.c.y + g.c.h - WLCARD_PAD - WLCARD_BTN_H - 22, a->card_err, 1, lm_theme.error, g.fw);
-    const char *labels[2] = { "Cancel", "Add" };
+    const char *labels[2] = { N_("Cancel"), N_("Add") };
     uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_green };
     wlcard_buttons(w, &g.c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -2642,53 +2646,53 @@ static void paint_name(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     small_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Who is this?", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, "The name (the same name twice makes them one person; empty: no name):", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    wlcard_frame(w, &c, c.w, c.h, tr("Who is this?"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, tr("The name (the same name twice makes them one person; empty: no name):"), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     wlwin_round_fill(w, c.x + WLCARD_PAD, c.y + 76, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
     wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 81, c.w - 2 * WLCARD_PAD - 16, a->field, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
     if (a->card_err[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 108, a->card_err, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
-    const char *labels[2] = { "Cancel", "Save" };
+    const char *labels[2] = { N_("Cancel"), N_("Save") };
     uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_green };
     wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
 
 static const char *const HP_WELCOME[] = {
     "# The photos of this computer",
-    "Photos shows the pictures of your folders (JPEG, PNG and WebP) by the day they were taken, newest first. Which folders, the Folders button (L) says; at first it is your Pictures folder.",
-    "The day and the time come from what the camera wrote into the picture (EXIF); a picture without them counts by its file's time.",
+    N_("Photos shows the pictures of your folders (JPEG, PNG and WebP) by the day they were taken, newest first. Which folders, the Folders button (L) says; at first it is your Pictures folder."),
+    N_("The day and the time come from what the camera wrote into the picture (EXIF); a picture without them counts by its file's time."),
     "## The views",
-    "Photos (1): every photo, a day after another. Albums (2): a folder is an album. People (3): the faces found in the photos, grouped; give a group a name and the search finds that person's photos. Places (4): a map of where the photos were taken (a phone writes the place into its photos). Favourites (5): the photos with a heart.",
-    "A click opens a photo. The search finds words of the file's name and folder, the camera, the date (2024, May, Sunday) and the names of the people in it.",
+    N_("Photos (1): every photo, a day after another. Albums (2): a folder is an album. People (3): the faces found in the photos, grouped; give a group a name and the search finds that person's photos. Places (4): a map of where the photos were taken (a phone writes the place into its photos). Favourites (5): the photos with a heart."),
+    N_("A click opens a photo. The search finds words of the file's name and folder, the camera, the date (2024, May, Sunday) and the names of the people in it."),
 };
 
 static const char *const HP_KEYS[] = {
     "# Keys",
-    "**1 .. 5**  the views    **Ctrl+F** or **/**  search    **Esc**  back",
-    "**Arrows**  choose a photo    **Enter**  open it    **PgUp / PgDn, Home / End**  move",
-    "**L**  folders    **F5**  read the folders again    **F1**  help    **Ctrl+Q**  quit",
+    N_("**1 .. 5**  the views    **Ctrl+F** or **/**  search    **Esc**  back"),
+    N_("**Arrows**  choose a photo    **Enter**  open it    **PgUp / PgDn, Home / End**  move"),
+    N_("**L**  folders    **F5**  read the folders again    **F1**  help    **Ctrl+Q**  quit"),
     "## In a photo",
-    "**Left / Right**  the photo before / after    **F**  favourite    **I**  details and faces",
-    "**Space**  slide show    **+ / -** or the wheel  zoom    **0**  the whole picture    **Esc**  back",
-    "**O**  open it in the picture viewer",
+    N_("**Left / Right**  the photo before / after    **F**  favourite    **I**  details and faces"),
+    N_("**Space**  slide show    **+ / -** or the wheel  zoom    **0**  the whole picture    **Esc**  back"),
+    N_("**O**  open it in the picture viewer"),
     "## On the map",
-    "Drag it, zoom with the wheel or + / -; a click on a round picture shows the photos taken there.",
+    N_("Drag it, zoom with the wheel or + / -; a click on a round picture shows the photos taken there."),
 };
 
 static const char *const HP_MORE[] = {
     "# Faces and the map",
-    "Faces are found by the same two networks as the cameras' faces (YuNet and SFace), in the background, one photo after another; the first time it takes a while. What was found is kept, so a photo is looked at once.",
-    "The model files are not part of MellaGUI: face_detection_yunet_2023mar.onnx and face_recognition_sface_2021dec.onnx from the OpenCV Zoo belong in ~/.local/share/mellagui/models/.",
-    "The people the cameras know (their People page) name the groups that look like them.",
-    "A face that was seen only once is not shown as a person. Two groups of the same person: give them the same name.",
-    "The map is OpenStreetMap's (c) OpenStreetMap contributors; its pictures are fetched when they are needed and kept for 30 days.",
-    "Small copies of the photos are kept in ~/.cache/mellagui/photos, so the second time the grid is quick.",
+    N_("Faces are found by the same two networks as the cameras' faces (YuNet and SFace), in the background, one photo after another; the first time it takes a while. What was found is kept, so a photo is looked at once."),
+    N_("The model files are not part of MellaGUI: face_detection_yunet_2023mar.onnx and face_recognition_sface_2021dec.onnx from the OpenCV Zoo belong in ~/.local/share/mellagui/models/."),
+    N_("The people the cameras know (their People page) name the groups that look like them."),
+    N_("A face that was seen only once is not shown as a person. Two groups of the same person: give them the same name."),
+    N_("The map is OpenStreetMap's (c) OpenStreetMap contributors; its pictures are fetched when they are needed and kept for 30 days."),
+    N_("Small copies of the photos are kept in ~/.cache/mellagui/photos, so the second time the grid is quick."),
 };
 
 static const struct wlhelp_page HELP[] = {
-    { "Photos", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-    { "Keys", HP_KEYS, WLHELP_N(HP_KEYS) },
-    { "Faces, map", HP_MORE, WLHELP_N(HP_MORE) },
+    { N_("Photos"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { N_("Keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
+    { N_("Faces, map"), HP_MORE, WLHELP_N(HP_MORE) },
 };
 
 static void help_rect(const struct app *a, struct wlcard *c)
@@ -2702,9 +2706,9 @@ static void paint_help(struct app *a)
 {
     struct wlcard c;
     help_rect(a, &c);
-    wlcard_frame(&a->win, &c, c.w, c.h, "Photos - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(&a->win, &c, c.w, c.h, tr("Photos - help"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     wlhelp_paint(&a->help, &a->win, &c, a->px, a->py, a->has_pointer);
-    const char *label[1] = { "Close" };
+    const char *label[1] = { N_("Close") };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(&a->win, &c, label, 1, colour, a->c_hover, a->c_down, lm_theme.on_colour);
 }
@@ -2862,7 +2866,7 @@ static void paint(struct wlwin *w)
     clamp_scroll(a);
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     char sub[200] = "";
-    const char *title = "Photos";
+    const char *title = tr("Photos");
     if (viewing(a)) {
         paint_viewer(a);
     } else {
@@ -2871,8 +2875,8 @@ static void paint(struct wlwin *w)
             int n = 0;
             for (int i = 0; i < a->lib.n; i++)
                 n += a->lib.p[i].gps;
-            title = "Places";
-            snprintf(sub, sizeof(sub), "%d photo%s with a place", n, n == 1 ? "" : "s");
+            title = tr("Places");
+            snprintf(sub, sizeof(sub), trn("%d photo with a place", "%d photos with a place", n), n);
         } else {
             if (photo_grid(a))
                 paint_photo_grid(a);
@@ -2883,26 +2887,26 @@ static void paint(struct wlwin *w)
             wlwin_fill(w, WLRAIL_W, 0, w->bw - WLRAIL_W, HEAD_H + 8 + open_head_h(a), lm_theme.background);
             switch (a->view) {
             case V_PHOTOS: snprintf(sub, sizeof(sub), "%d", a->nrows); break;
-            case V_FAVS: title = "Favourites"; snprintf(sub, sizeof(sub), "%d", a->nrows); break;
+            case V_FAVS: title = tr("Favourites"); snprintf(sub, sizeof(sub), "%d", a->nrows); break;
             case V_ALBUMS:
                 if (a->album >= 0) {
                     title = a->lib.al[a->album].name;
-                    snprintf(sub, sizeof(sub), "%d   (Esc: all the albums)", a->nrows);
+                    snprintf(sub, sizeof(sub), tr("%d   (Esc: all the albums)"), a->nrows);
                 } else {
-                    title = "Albums";
+                    title = tr("Albums");
                     snprintf(sub, sizeof(sub), "%d", a->nrows);
                 }
                 break;
             case V_PEOPLE:
-                title = "People";
+                title = tr("People");
                 if (a->person >= 0)
-                    snprintf(sub, sizeof(sub), "(Esc: everybody)");
+                    snprintf(sub, sizeof(sub), tr("(Esc: everybody)"));
                 else
                     snprintf(sub, sizeof(sub), "%d", a->nrows);
                 break;
             case V_PLACES:
-                title = "Places";
-                snprintf(sub, sizeof(sub), "%d photo%s taken here   (Esc: the map)", a->nrows, a->nrows == 1 ? "" : "s");
+                title = tr("Places");
+                snprintf(sub, sizeof(sub), trn("%d photo taken here   (Esc: the map)", "%d photos taken here   (Esc: the map)", a->nrows), a->nrows);
                 break;
             default: break;
             }
@@ -3020,7 +3024,7 @@ static void toggle_fav(struct app *a, int photo)
             }
     }
     favs_save(a);
-    say(a, p->fav ? "Added to the favourites" : "Taken out of the favourites");
+    say(a, p->fav ? tr("Added to the favourites") : tr("Taken out of the favourites"));
     if (a->view == V_FAVS && a->vk < 0)
         view_rows(a);
 }
@@ -3127,7 +3131,7 @@ static void name_accept(struct app *a)
         for (int k = 0; k < a->npeople; k++)
             if (!strcmp(a->people[k].name, was) && a->person >= 0)
                 a->person = k;
-        say(a, "Named %s", was);
+        say(a, tr("Named %s"), was);
     }
     view_rows(a);
 }
@@ -3159,16 +3163,16 @@ static void pick_accept(struct app *a)
         full[--l] = 0;
     struct stat st;
     if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        snprintf(a->card_err, sizeof(a->card_err), "There is no such folder");
+        snprintf(a->card_err, sizeof(a->card_err), tr("There is no such folder"));
         return;
     }
     for (int i = 0; i < a->nfolders; i++)
         if (!strcmp(a->folders[i], full)) {
-            snprintf(a->card_err, sizeof(a->card_err), "It is in the list already");
+            snprintf(a->card_err, sizeof(a->card_err), tr("It is in the list already"));
             return;
         }
     if (a->nfolders >= MAX_FOLDERS) {
-        snprintf(a->card_err, sizeof(a->card_err), "That is %d folders already", MAX_FOLDERS);
+        snprintf(a->card_err, sizeof(a->card_err), tr("That is %d folders already"), MAX_FOLDERS);
         return;
     }
     snprintf(a->folders[a->nfolders++], PATH_MAX, "%s", full);
@@ -3281,12 +3285,12 @@ static void row_menu(struct app *a, int k)
     if (photo_grid(a)) {
         const struct photo *p = &a->lib.p[a->rows[k]];
         char m[200];
-        snprintf(m, sizeof(m), "Open\n%s\nOpen in the viewer\nShow the folder%s", p->fav ? "Take out of the favourites" : "Add to the favourites", p->gps ? "\nShow on the map" : "");
+        snprintf(m, sizeof(m), tr("Open\n%s\nOpen in the viewer\nShow the folder%s"), p->fav ? tr("Take out of the favourites") : tr("Add to the favourites"), p->gps ? tr("\nShow on the map") : "");
         wlwin_menu(&a->win, m);
     } else if (a->view == V_PEOPLE) {
-        wlwin_menu(&a->win, "Open\nName...");
+        wlwin_menu(&a->win, tr("Open\nName..."));
     } else if (a->view == V_ALBUMS) {
-        wlwin_menu(&a->win, "Open\nShow the folder");
+        wlwin_menu(&a->win, tr("Open\nShow the folder"));
     }
 }
 
@@ -3786,7 +3790,7 @@ static void card_key(struct app *a, uint32_t ks, char c)
         } else if (ks == LM_KS_Tab) {
             char list[160];
             int n = lm_complete_path(base, a->field, sizeof(a->field), true, list, sizeof(list));
-            snprintf(a->card_err, sizeof(a->card_err), "%s", n == 0 ? "Nothing here starts like that" : "");
+            snprintf(a->card_err, sizeof(a->card_err), "%s", n == 0 ? tr("Nothing here starts like that") : "");
             wltext_end(a->field);
             wlpicker_typed(&a->pick);
         } else if (wltext_edit(&a->clip, a->field, sizeof(a->field), ks, a->win.mods)) {
@@ -3816,7 +3820,7 @@ static void viewer_key(struct app *a, uint32_t ks, char c)
     else if (c == ' ') {
         a->slide = !a->slide;
         a->slide_ms = now_ms();
-        say(a, a->slide ? "Slide show: a photo every %d seconds" : "Slide show stopped", SLIDE_MS / 1000);
+        say(a, a->slide ? tr("Slide show: a photo every %d seconds") : tr("Slide show stopped"), SLIDE_MS / 1000);
     } else if (c == '+' || c == '=')
         a->zoom = LM_MIN(8.0, a->zoom * 1.25);
     else if (c == '-') {
@@ -4066,7 +4070,7 @@ int main(int argc, char **argv)
     if (wlwin_connect(&a.win, "mellagui-photos", &ops, &a) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
-    if (wlwin_open(&a.win, "Photos", "mellagui.photos", win_w, win_h, 640, 480) < 0)
+    if (wlwin_open(&a.win, N_("Photos"), "mellagui.photos", win_w, win_h, 640, 480) < 0)
         return 1;
     set_view(&a, view);
     scan_start(&a);

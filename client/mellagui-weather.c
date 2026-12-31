@@ -44,6 +44,7 @@
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define STAT_H 28
 #define PAD 18
@@ -212,7 +213,7 @@ static void card_toggle(struct app *a)
             unlink(path);
         kill(pid, SIGTERM);
         a->card_on = false;
-        say(a, "The weather card is off the desktop");
+        say(a, tr("The weather card is off the desktop"));
         return;
     }
     FILE *f = card_conf_path(path, sizeof(path)) ? fopen(path, "w") : NULL;
@@ -246,7 +247,7 @@ static void card_toggle(struct app *a)
     if (child > 0)
         waitpid(child, NULL, 0);
     a->card_on = true;
-    say(a, f ? "The weather is now a card on the desktop" : "The card shows now, but could not be saved for the next time");
+    say(a, f ? tr("The weather is now a card on the desktop") : tr("The card shows now, but could not be saved for the next time"));
 }
 
 /* ================================================================ the radar's files ================================================================ */
@@ -535,9 +536,9 @@ static void day_name(const char *date, char *out, size_t n, bool longer)
     localtime_r(&t, &tm);
     int diff = (int)lround(difftime(t, now) / 86400.0 + (12 - today.tm_hour) / 24.0);
     if (diff == 0 && !longer)
-        snprintf(out, n, "Today");
+        snprintf(out, n, tr("Today"));
     else if (diff == 1 && !longer)
-        snprintf(out, n, "Tomorrow");
+        snprintf(out, n, tr("Tomorrow"));
     else
         strftime(out, n, longer ? "%A %e %B" : "%A", &tm);
 }
@@ -620,9 +621,9 @@ static void stat_line(struct app *a)
     const struct wx_data *d = &a->wx.data;
     char st[120] = "";
     if (d->has_obs)
-        snprintf(st, sizeof(st), "   Station %s, %.0f km", d->obs.station, d->obs.dist_km);
-    snprintf(line, sizeof(line), "%s%s%s%s   Estonian Weather Service%s", a->wx.place.name, st, when[0] ? "   Fetched " : "", when,
-             wx_busy(&a->wx) || a->rf.pid > 0 ? "   Fetching..." : "");
+        snprintf(st, sizeof(st), tr("   Station %s, %.0f km"), d->obs.station, d->obs.dist_km);
+    snprintf(line, sizeof(line), tr("%s%s%s%s   Estonian Weather Service%s"), a->wx.place.name, st, when[0] ? tr("   Fetched ") : "", when,
+             wx_busy(&a->wx) || a->rf.pid > 0 ? tr("   Fetching...") : "");
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, lm_theme.text_soft, w->bw - WLRAIL_W - 24);
 }
 
@@ -649,9 +650,9 @@ static int warn_strip(struct app *a, int y)
         if (!d->warn[i].sea)
             first = &d->warn[i];
     if (first)
-        snprintf(line, sizeof(line), "Warning%s: %s - %s", land > 1 ? "s" : "", first->area, first->text);
+        snprintf(line, sizeof(line), land > 1 ? tr("Warnings: %s - %s") : tr("Warning: %s - %s"), first->area, first->text);
     else
-        snprintf(line, sizeof(line), "A %s warning for this place today. Press W for the warnings.", level >= 3 ? "red" : level == 2 ? "orange" : "yellow");
+        snprintf(line, sizeof(line), level >= 3 ? tr("A red warning for this place today. Press W for the warnings.") : level == 2 ? tr("An orange warning for this place today. Press W for the warnings.") : tr("A yellow warning for this place today. Press W for the warnings."));
     wlwin_text_bold(w, x + 14, y + 7, line, 1, 0x1a1a1a, wd - 28);
     return h + 12;
 }
@@ -664,7 +665,7 @@ static void paint_now(struct app *a)
     int x0 = content_x(), y = PAD, right = w->bw - PAD;
     y += warn_strip(a, y);
     if (!d->has_obs && !d->nhour) {
-        wlwin_text_sized(w, x0, y + 20, wx_busy(&a->wx) ? "Fetching the weather..." : "No weather yet: the service did not answer.", 1.4, false, lm_theme.text_dim, right - x0);
+        wlwin_text_sized(w, x0, y + 20, wx_busy(&a->wx) ? tr("Fetching the weather...") : tr("No weather yet: the service did not answer."), 1.4, false, lm_theme.text_dim, right - x0);
         return;
     }
     char phen[48], t[16];
@@ -685,7 +686,7 @@ static void paint_now(struct app *a)
     if (!isnan(feels) && lround(feels) != lround(temp)) {
         char f[64], ft[16];
         wx_temp_text(feels, ft, sizeof(ft));
-        snprintf(f, sizeof(f), "Feels like %s", ft);
+        snprintf(f, sizeof(f), tr("Feels like %s"), ft);
         wlwin_text(w, tx, ty + (int)(LM_FONT_H * 1.25) + 6, f, 1, lm_theme.text_dim, right - tx);
     }
     /* the details at the right */
@@ -696,36 +697,36 @@ static void paint_now(struct app *a)
     double gust = d->has_obs && !isnan(d->obs.gust) ? d->obs.gust : h >= 0 ? d->hour[h].gust : NAN;
     double wdir = d->has_obs && !isnan(d->obs.wdir) ? d->obs.wdir : h >= 0 ? d->hour[h].wdir : NAN;
     if (!isnan(wind)) {
-        k[n] = "Wind";
+        k[n] = tr("Wind");
         if (!isnan(gust))
             snprintf(v[n++], 96, "%.0f m/s %s, gusts %.0f", wind, wx_compass(wdir), gust);
         else
             snprintf(v[n++], 96, "%.0f m/s %s", wind, wx_compass(wdir));
     }
     if (d->has_obs && !isnan(d->obs.hum)) {
-        k[n] = "Humidity";
+        k[n] = tr("Humidity");
         snprintf(v[n++], 96, "%.0f %%", d->obs.hum);
     }
     double pr = d->has_obs && !isnan(d->obs.pressure) ? d->obs.pressure : h >= 0 ? d->hour[h].pressure : NAN;
     if (!isnan(pr)) {
-        k[n] = "Pressure";
+        k[n] = tr("Pressure");
         snprintf(v[n++], 96, "%.0f hPa", pr);
     }
     if (d->has_obs && !isnan(d->obs.vis)) {
-        k[n] = "Visibility";
+        k[n] = tr("Visibility");
         snprintf(v[n++], 96, "%.0f km", d->obs.vis);
     }
     if (d->has_obs && !isnan(d->obs.precip)) {
-        k[n] = "Precipitation";
-        snprintf(v[n++], 96, "%.1f mm in the last hour", d->obs.precip);
+        k[n] = tr("Precipitation");
+        snprintf(v[n++], 96, tr("%.1f mm in the last hour"), d->obs.precip);
     }
     int rise, set;
     if (sun_events(now, a->wx.place.lat, a->wx.place.lon, &rise, &set)) {
-        k[n] = "Sun";
+        k[n] = tr("Sun");
         snprintf(v[n++], 96, "up %02d:%02d, down %02d:%02d", rise / 60, rise % 60, set / 60, set % 60);
     }
     if (d->has_obs && !isnan(d->obs.water)) {
-        k[n] = "Water";
+        k[n] = tr("Water");
         char wt[16];
         wx_temp_text(d->obs.water, wt, sizeof(wt));
         snprintf(v[n++], 96, "%s", wt);
@@ -772,7 +773,7 @@ static void paint_now(struct app *a)
             localtime_r(&o->t, &tm);
             char hl[16];
             if (i == first && a->hscroll == 0)
-                snprintf(hl, sizeof(hl), "Now");
+                snprintf(hl, sizeof(hl), tr("Now"));
             else
                 snprintf(hl, sizeof(hl), "%02d", tm.tm_hour);
             if (tm.tm_hour == 0 && i > i0) {
@@ -811,7 +812,7 @@ static void paint_now(struct app *a)
                 wlwin_text_small(w, cx + 10, top + 223, ws, 0.75, lm_theme.text_soft, 0);
             }
         }
-        wlwin_text_small(w, x0 - 4, py0 + ph - LM_FONT_H + 2, "mm", 0.7, lm_theme.text_dim, 0);
+        wlwin_text_small(w, x0 - 4, py0 + ph - LM_FONT_H + 2, tr("mm"), 0.7, lm_theme.text_dim, 0);
         wlwin_text_small(w, x0 - 4, top + 223, "m/s", 0.7, lm_theme.text_dim, 0);
         if (a->hscroll > 0)
             wlwin_text_bold(w, x0 - 4, top + 54 - LM_FONT_H / 2, "<", 1, lm_theme.accent, 0);
@@ -819,7 +820,7 @@ static void paint_now(struct app *a)
             wlwin_text_bold(w, right - 4, top + 54 - LM_FONT_H / 2, ">", 1, lm_theme.accent, 0);
         y = top + card_h + 14;
     } else if (d->hours_failed) {
-        wlwin_text(w, x0, y, "The hours are known only for places in Estonia.", 1, lm_theme.text_dim, right - x0);
+        wlwin_text(w, x0, y, tr("The hours are known only for places in Estonia."), 1, lm_theme.text_dim, right - x0);
         y += LM_FONT_H + 14;
     }
     /* the days, small */
@@ -864,7 +865,7 @@ static void paint_days(struct app *a)
     const struct wx_data *d = &a->wx.data;
     int x0 = content_x(), right = w->bw - PAD - wlsbar_w(), y = PAD - a->vscroll, start = y;
     if (!d->nday) {
-        wlwin_text_sized(w, x0, PAD + 20, wx_busy(&a->wx) ? "Fetching the forecast..." : "No forecast yet.", 1.4, false, lm_theme.text_dim, right - x0);
+        wlwin_text_sized(w, x0, PAD + 20, wx_busy(&a->wx) ? tr("Fetching the forecast...") : tr("No forecast yet."), 1.4, false, lm_theme.text_dim, right - x0);
         a->vmax = 0;
         return;
     }
@@ -876,7 +877,7 @@ static void paint_days(struct app *a)
         int lv = wx_level(d, dd->date);
         wlwin_text_sized(w, x0, y, dn, 1.3, true, lm_theme.text_bright, right - x0);
         if (lv) {
-            const char *lt = lv >= 3 ? "Red warning" : lv == 2 ? "Orange warning" : "Yellow warning";
+            const char *lt = lv >= 3 ? tr("Red warning") : lv == 2 ? tr("Orange warning") : tr("Yellow warning");
             int lw = lm_font_text_width(lt) + 20, lx = x0 + wlwin_text_sized_w(w, dn, 1.3, true) + 14;
             wlwin_round_fill(w, lx, y + 2, lw, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, level_colour(lv));
             wlwin_text(w, lx + 10, y + 5, lt, 1, 0x1a1a1a, 0);
@@ -896,7 +897,7 @@ static void paint_days(struct app *a)
             int s;
             enum wx_icon hic = wx_icon_of(hf->phen, &s);
             wx_draw_icon(w, bx + 40, y + 40, 52, hic, s, !part, lm_theme.card);
-            wlwin_text(w, bx + 80, y + 14, part ? "Day" : "Night", 1, lm_theme.text_dim, 0);
+            wlwin_text(w, bx + 80, y + 14, part ? tr("Day") : tr("Night"), 1, lm_theme.text_dim, 0);
             char tr[48], t1[16], t2[16];
             wx_temp_text(hf->tmin, t1, sizeof(t1));
             wx_temp_text(hf->tmax, t2, sizeof(t2));
@@ -917,14 +918,14 @@ static void paint_warn(struct app *a)
     struct wlwin *w = &a->win;
     const struct wx_data *d = &a->wx.data;
     int x0 = content_x(), right = w->bw - PAD - wlsbar_w(), y = PAD - a->vscroll, start = y;
-    wlwin_text_sized(w, x0, y, "Warnings", 1.5, true, lm_theme.text_bright, 0);
+    wlwin_text_sized(w, x0, y, tr("Warnings"), 1.5, true, lm_theme.text_bright, 0);
     y += (int)(LM_FONT_H * 1.5) + 12;
     bool any_level = false;
     for (int i = 0; i < d->nlevel; i++)
         if (d->level[i] > 0) {
             char dn[64], line[160];
             day_name(d->level_date[i], dn, sizeof(dn), false);
-            snprintf(line, sizeof(line), "%s: a %s warning at %s", dn, d->level[i] >= 3 ? "red" : d->level[i] == 2 ? "orange" : "yellow", a->wx.place.name);
+            snprintf(line, sizeof(line), d->level[i] >= 3 ? tr("%s: a red warning at %s") : d->level[i] == 2 ? tr("%s: an orange warning at %s") : tr("%s: a yellow warning at %s"), dn, a->wx.place.name);
             wlwin_round_fill(w, x0, y + 3, 12, 12, 6, level_colour(d->level[i]));
             wlwin_text(w, x0 + 20, y, line, 1, lm_theme.text, right - x0 - 20);
             y += LM_FONT_H + 8;
@@ -933,7 +934,7 @@ static void paint_warn(struct app *a)
     if (any_level)
         y += 10;
     if (!d->nwarn) {
-        wlwin_text(w, x0, y, d->got_warn ? "No warnings are in force." : "The warnings have not been fetched yet.", 1, lm_theme.text_dim, right - x0);
+        wlwin_text(w, x0, y, d->got_warn ? tr("No warnings are in force.") : tr("The warnings have not been fetched yet."), 1, lm_theme.text_dim, right - x0);
         a->vmax = 0;
         return;
     }
@@ -943,7 +944,7 @@ static void paint_warn(struct app *a)
         if (o->sea && !sea_head) {
             sea_head = true;
             y += 8;
-            wlwin_text_bold(w, x0, y, "At sea and on the lakes", 1, lm_theme.text_dim, 0);
+            wlwin_text_bold(w, x0, y, tr("At sea and on the lakes"), 1, lm_theme.text_dim, 0);
             y += LM_FONT_H + 10;
         }
         const char *ls[16];
@@ -982,7 +983,7 @@ static void paint_radar(struct app *a)
 {
     struct wlwin *w = &a->win;
     int x0 = content_x(), right = w->bw - PAD;
-    wlwin_text_sized(w, x0, PAD - 4, "Rain radar", 1.5, true, lm_theme.text_bright, 0);
+    wlwin_text_sized(w, x0, PAD - 4, tr("Rain radar"), 1.5, true, lm_theme.text_bright, 0);
     int rx, ry, rw, rh;
     radar_rect(a, &rx, &ry, &rw, &rh);
     int ready = frames_ready(a);
@@ -990,15 +991,15 @@ static void paint_radar(struct app *a)
     if (a->nfr && a->cur >= 0 && a->cur < a->nfr) {
         char ct[16];
         clock_text(a->fr[a->cur].t, ct, sizeof(ct));
-        snprintf(line, sizeof(line), "%s   %s   picture %d of %d%s", ct, a->playing ? "Playing (Space stops)" : "Stopped (Space plays, Left / Right step)", a->cur + 1, a->nfr,
-                 ready < a->nfr ? "   fetching the rest..." : "");
+        snprintf(line, sizeof(line), tr("%s   %s   picture %d of %d%s"), ct, a->playing ? tr("Playing (Space stops)") : tr("Stopped (Space plays, Left / Right step)"), a->cur + 1, a->nfr,
+                 ready < a->nfr ? tr("   fetching the rest...") : "");
     } else {
-        snprintf(line, sizeof(line), "%s", a->rf.pid > 0 ? "Fetching the radar..." : "The radar's pictures could not be fetched.");
+        snprintf(line, sizeof(line), "%s", a->rf.pid > 0 ? tr("Fetching the radar...") : tr("The radar's pictures could not be fetched."));
     }
     wlwin_text(w, x0 + 170, PAD + 4, line, 1, lm_theme.text_soft, right - x0 - 170);
     if (!a->base || !radar_picture(a, a->cur)) {
         wlwin_round_fill(w, rx, ry, rw, rh, 12, lm_theme.card);
-        wlwin_text(w, rx + 20, ry + 20, a->rf.pid > 0 || !a->base_tried ? "Fetching the map..." : "No map.", 1, lm_theme.text_dim, rw - 40);
+        wlwin_text(w, rx + 20, ry + 20, a->rf.pid > 0 || !a->base_tried ? tr("Fetching the map...") : tr("No map."), 1, lm_theme.text_dim, rw - 40);
         return;
     }
     wlwin_blit(w, rx, ry, rw, rh, a->pic, RADAR_W, RADAR_H, RADAR_W);
@@ -1075,7 +1076,7 @@ static void ic_card(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Now  N", "Four days  D", "Rain radar  R", "Warnings  W", "Place  P", "Card on the desktop  C", "Fetch again  F5", "Help  F1" };
+    static const char *const tips[B_COUNT] = { N_("Now  N"), N_("Four days  D"), N_("Rain radar  R"), N_("Warnings  W"), N_("Place  P"), N_("Card on the desktop  C"), N_("Fetch again  F5"), N_("Help  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_now, ic_days, ic_radar, ic_warn, ic_place, ic_card, wlrail_ic_again, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_teal, lm_theme.btn_red, lm_theme.btn_purple, lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_teal_lit, lm_theme.btn_red_lit, lm_theme.btn_purple_lit, lm_theme.btn_green_lit,
@@ -1149,9 +1150,9 @@ static void paint_place(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     place_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Whose weather?", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, tr("Whose weather?"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     char line[120];
-    snprintf(line, sizeof(line), "Type to find a station: %s_", a->filter);
+    snprintf(line, sizeof(line), tr("Type to find a station: %s_"), a->filter);
     wlwin_text(w, c.x + WLCARD_PAD, c.y + 50, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     int y0 = c.y + 84, rows = place_rows(&c);
     a->ptop = LM_CLAMP(a->ptop, 0, LM_MAX(0, a->norder - rows));
@@ -1162,7 +1163,7 @@ static void paint_place(struct app *a)
         if (k == a->phover)
             wlwin_round_fill(w, c.x + WLCARD_PAD - 6, y, lw + 12 - (right < c.x + c.w - WLCARD_PAD ? 8 : 0), 24, 6, lm_theme.button_hover);
         if (i < 0) {
-            wlwin_text(w, c.x + WLCARD_PAD, y + 4, "Where the computer's clock is (the time zone)", 1, lm_theme.accent, lw);
+            wlwin_text(w, c.x + WLCARD_PAD, y + 4, tr("Where the computer's clock is (the time zone)"), 1, lm_theme.accent, lw);
             continue;
         }
         double km = wx_distance(a->wx.place.lat, a->wx.place.lon, d->st[i].lat, d->st[i].lon);
@@ -1176,8 +1177,8 @@ static void paint_place(struct app *a)
     place_sbar(a, &c, &sb);
     wlsbar_paint(w, &sb, a->psb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     if (!d->nst)
-        wlwin_text(w, c.x + WLCARD_PAD, y0 + 30, "The stations come with the observations: they have not been fetched yet.", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
-    const char *labels[1] = { "Close" };
+        wlwin_text(w, c.x + WLCARD_PAD, y0 + 30, tr("The stations come with the observations: they have not been fetched yet."), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    const char *labels[1] = { N_("Close") };
     uint32_t cols[1] = { lm_theme.btn_grey };
     wlcard_buttons(w, &c, labels, 1, cols, a->pc_hover, a->pc_down, lm_theme.on_colour);
 }
@@ -1209,54 +1210,54 @@ static void place_choose(struct app *a, int k)
     a->prompt = P_NONE;
     a->hscroll = 0;
     a->pic_of = -2;
-    say(a, "The weather of %s", p.name);
+    say(a, tr("The weather of %s"), p.name);
 }
 
 /* ---- help ---- */
 
 static const char *const HP_WELCOME[] = {
     "# The weather",
-    "The weather of one place in Estonia from the Estonian Weather Service (Keskkonnaagentuur): what a station near you measured, the forecast hour by hour for "
-    "three days, four days in words, the rain radar of the last two hours and the warnings in force.",
+    N_("The weather of one place in Estonia from the Estonian Weather Service (Keskkonnaagentuur): what a station near you measured, the forecast hour by hour for "
+    "three days, four days in words, the rain radar of the last two hours and the warnings in force."),
     "",
-    "- Now: the temperature (measured at the nearest station within 25 km, else the forecast's), the weather in words, the wind and its gusts, humidity, "
+    N_("- Now: the temperature (measured at the nearest station within 25 km, else the forecast's), the weather in words, the wind and its gusts, humidity, "
     "pressure, sunrise and sunset; under it the hours (temperature, precipitation in millimetres, wind in metres a second and where it blows to), "
-    "and the next four days, small.",
-    "- Four days: night and day with the lowest and highest temperature and the forecaster's text.",
-    "- Rain radar: the radars' composite every ten minutes for two hours, played as a film; your place is the red dot.",
-    "- Warnings: on land first, then at sea; a yellow, orange or red warning of your own place is said at the top.",
+    "and the next four days, small."),
+    N_("- Four days: night and day with the lowest and highest temperature and the forecaster's text."),
+    N_("- Rain radar: the radars' composite every ten minutes for two hours, played as a film; your place is the red dot."),
+    N_("- Warnings: on land first, then at sea; a yellow, orange or red warning of your own place is said at the top."),
 };
 static const char *const HP_KEYS[] = {
     "# Keys",
     "|1  N|Now",
-    "|2  D|Four days",
-    "|3  R|Rain radar",
+    N_("|2  D|Four days"),
+    N_("|3  R|Rain radar"),
     "|4  W|Warnings",
-    "|P|Choose the place",
-    "|C|Put the weather card on the desktop, or take it away",
-    "|F5  Ctrl+R|Fetch everything again",
-    "|Space|The radar: play or stop",
-    "|Left  Right|The radar: a picture back or on; Now: the hours",
-    "|Up  Down|Scroll the days and the warnings (the wheel too)",
-    "|F1|This help",
-    "|Ctrl+Q|Quit",
+    N_("|P|Choose the place"),
+    N_("|C|Put the weather card on the desktop, or take it away"),
+    N_("|F5  Ctrl+R|Fetch everything again"),
+    N_("|Space|The radar: play or stop"),
+    N_("|Left  Right|The radar: a picture back or on; Now: the hours"),
+    N_("|Up  Down|Scroll the days and the warnings (the wheel too)"),
+    N_("|F1|This help"),
+    N_("|Ctrl+Q|Quit"),
 };
 static const char *const HP_PLACE[] = {
     "# The place",
-    "At the start the place is the one of the computer's time zone (for Europe/Tallinn the middle of Tallinn), or the one chosen for the smart home's sunrise "
-    "and sunset. P opens the list of the service's stations: type a part of a name to find one, click it. The choice is kept in weather.conf.",
-    "The hours are known only for places in Estonia: elsewhere only the stations' measurements, the four days and the warnings are shown.",
+    N_("At the start the place is the one of the computer's time zone (for Europe/Tallinn the middle of Tallinn), or the one chosen for the smart home's sunrise "
+    "and sunset. P opens the list of the service's stations: type a part of a name to find one, click it. The choice is kept in weather.conf."),
+    N_("The hours are known only for places in Estonia: elsewhere only the stations' measurements, the four days and the warnings are shown."),
     "# The desktop card",
-    "C puts a small card on the desktop that shows the weather now, the next hours and a warning, and keeps it there when MellaGUI starts again. "
-    "A double click on it opens this window. C again takes it away.",
+    N_("C puts a small card on the desktop that shows the weather now, the next hours and a warning, and keeps it there when MellaGUI starts again. "
+    "A double click on it opens this window. C again takes it away."),
     "# Where it comes from",
-    "Everything comes from www.ilmateenistus.ee and its map servers, without a key. The measurements are fetched every 10 minutes, the hours every 30, "
-    "the days every hour, the warnings every 15 minutes; the window and the card share what was fetched.",
+    N_("Everything comes from www.ilmateenistus.ee and its map servers, without a key. The measurements are fetched every 10 minutes, the hours every 30, "
+    "the days every hour, the warnings every 15 minutes; the window and the card share what was fetched."),
 };
 static const struct wlhelp_page HELP[] = {
-    { "The weather", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-    { "Keys", HP_KEYS, WLHELP_N(HP_KEYS) },
-    { "Place and card", HP_PLACE, WLHELP_N(HP_PLACE) },
+    { N_("The weather"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { N_("Keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
+    { N_("Place and card"), HP_PLACE, WLHELP_N(HP_PLACE) },
 };
 
 static void help_rect(const struct app *a, struct wlcard *c)
@@ -1270,9 +1271,9 @@ static void paint_help(struct app *a)
 {
     struct wlcard c;
     help_rect(a, &c);
-    wlcard_frame(&a->win, &c, c.w, c.h, "Weather - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(&a->win, &c, c.w, c.h, tr("Weather - help"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     wlhelp_paint(&a->help, &a->win, &c, a->px, a->py, a->has_pointer);
-    const char *label[1] = { "Close" };
+    const char *label[1] = { N_("Close") };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(&a->win, &c, label, 1, colour, a->help_hover, a->help_down, lm_theme.on_colour);
 }
@@ -1409,7 +1410,7 @@ static void refresh(struct app *a)
     wx_refresh(&a->wx);
     a->caps_got = 0;
     a->caps_failed = a->radar_failed = 0;
-    say(a, "Fetching the weather again...");
+    say(a, tr("Fetching the weather again..."));
 }
 
 static void radar_step(struct app *a, int dir)
@@ -1804,7 +1805,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event };
     if (wlwin_connect(&a.win, "mellagui-weather", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Weather", "mellagui.weather", win_w, win_h, 640, 480) < 0)
+    if (wlwin_open(&a.win, N_("Weather"), "mellagui.weather", win_w, win_h, 640, 480) < 0)
         return 1;
     set_view(&a, view);
     while (a.win.running) {

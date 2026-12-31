@@ -39,6 +39,7 @@
 #include "wlpicker.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_PAGES  50
 #define PREVIEW    1400             /* the long side of a page's picture on the screen */
@@ -190,7 +191,7 @@ static void find_scanners(struct app *a)
         return;
     char *argv[] = { (char *)scanimage(), "--formatted-device-list", SCAN_LIST_FORMAT, NULL };
     a->searching = job_start(a, argv, 1);
-    say(a, !a->searching, "%s", a->searching ? "Looking for scanners..." : "Cannot start scanimage");
+    say(a, !a->searching, "%s", a->searching ? tr("Looking for scanners...") : tr("Cannot start scanimage"));
 }
 
 static void scan(struct app *a)
@@ -202,14 +203,14 @@ static void scan(struct app *a)
         return;
     }
     if (a->npages >= MAX_PAGES) {
-        say(a, true, "%s", "That is enough pages: save them first");
+        say(a, true, "%s", tr("That is enough pages: save them first"));
         return;
     }
     const char *rt = getenv("XDG_RUNTIME_DIR");
     snprintf(a->tmp, sizeof(a->tmp), "%s/mellagui-scan.XXXXXX", rt && *rt ? rt : "/tmp");
     int fd = mkstemp(a->tmp);
     if (fd < 0) {
-        say(a, true, "Cannot make a temporary file: %s", strerror(errno));
+        say(a, true, tr("Cannot make a temporary file: %s"), strerror(errno));
         return;
     }
     close(fd);
@@ -222,10 +223,10 @@ static void scan(struct app *a)
     a->searching = false;
     if (!job_start(a, argv, 2)) {
         unlink(a->tmp);
-        say(a, true, "%s", "Cannot start scanimage");
+        say(a, true, "%s", tr("Cannot start scanimage"));
         return;
     }
-    say(a, false, "%s", "Scanning...   Esc stops");
+    say(a, false, "%s", tr("Scanning...   Esc stops"));
 }
 
 static void stop_scan(struct app *a)
@@ -233,7 +234,7 @@ static void stop_scan(struct app *a)
     if (a->job && !a->searching) {
         a->stopped = true;
         kill(a->job, SIGINT);                                       /* (scanimage then parks the scanner's head) */
-        say(a, false, "%s", "Stopping...");
+        say(a, false, "%s", tr("Stopping..."));
     }
 }
 
@@ -296,10 +297,10 @@ static void add_page(struct app *a)
         a->cur = a->npages;
         a->page[a->npages++] = p;
         a->unsaved = true;
-        say(a, false, "%s", "Scanned. S scans the next page, Ctrl+S saves");
+        say(a, false, "%s", tr("Scanned. S scans the next page, Ctrl+S saves"));
     } else {
         free(p.jpeg);
-        say(a, true, "%s", "The scan could not be read");
+        say(a, true, "%s", tr("The scan could not be read"));
     }
     free(px);
 }
@@ -360,14 +361,14 @@ static void job_step(struct app *a)
         for (int i = 0; i < a->ndev; i++)
             if (!strcmp(a->dev[i].id, a->want_dev))
                 a->cur_dev = i;
-        say(a, !a->ndev, "%s", a->ndev ? "S scans a page" : ok ? "No scanner found. Is it on? F5 looks again" : "scanimage could not be run (sane-utils)");
+        say(a, !a->ndev, "%s", a->ndev ? tr("S scans a page") : ok ? tr("No scanner found. Is it on? F5 looks again") : tr("scanimage could not be run (sane-utils)"));
     } else {
         if (a->stopped)
-            say(a, false, "%s", "Stopped");
+            say(a, false, "%s", tr("Stopped"));
         else if (ok)
             add_page(a);
         else
-            say(a, true, "Scanning failed: %s", a->nout ? last_line(a->out) : "scanimage ended");
+            say(a, true, tr("Scanning failed: %s"), a->nout ? last_line(a->out) : tr("scanimage ended"));
         unlink(a->tmp);
     }
     a->win.redraw = true;
@@ -395,7 +396,7 @@ static void remove_page(struct app *a)
     memmove(&a->page[a->cur], &a->page[a->cur + 1], (size_t)(--a->npages - a->cur) * sizeof(a->page[0]));
     a->cur = LM_CLAMP(a->cur, 0, LM_MAX(a->npages - 1, 0));
     a->unsaved = a->npages > 0;
-    say(a, false, "%s", "Page removed");
+    say(a, false, "%s", tr("Page removed"));
 }
 
 /* ---- saving ----------------------------------------------------------------------------------------------------------------------- */
@@ -453,7 +454,7 @@ static void save(struct app *a)
     }
     if (there && strcmp(a->replace, path)) {
         snprintf(a->replace, sizeof(a->replace), "%s", path);
-        say(a, true, "%s", "The file is there already: Save again replaces it");
+        say(a, true, "%s", tr("The file is there already: Save again replaces it"));
         return;
     }
     bool ok = true;
@@ -491,13 +492,13 @@ static void save(struct app *a)
     }
     a->replace[0] = 0;
     if (!ok) {
-        say(a, true, "Cannot save: %s", strerror(errno));
+        say(a, true, tr("Cannot save: %s"), strerror(errno));
         return;
     }
     snprintf(a->saved, sizeof(a->saved), "%s", path);
     a->unsaved = false;
     a->card = C_NONE;
-    say(a, false, "Saved %s   (O opens it)", path);
+    say(a, false, tr("Saved %s   (O opens it)"), path);
 }
 
 static void open_save(struct app *a)
@@ -507,7 +508,7 @@ static void open_save(struct app *a)
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    strftime(a->offered, sizeof(a->offered), "Scan %Y-%m-%d %H.%M.pdf", &tm);
+    strftime(a->offered, sizeof(a->offered), tr("Scan %Y-%m-%d %H.%M.pdf"), &tm);
     a->card = C_SAVE;
     a->replace[0] = 0;
     wlpicker_reset(&a->pk);
@@ -556,8 +557,8 @@ static int thumb_first(const struct app *a)
 static void button(struct wlwin *w, const struct app *a, struct box b, const char *label)
 {
     wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), in(a, b) && a->card == C_NONE ? lm_theme.button_hover : lm_theme.button);
-    int tw = lm_font_text_width(label);
-    wlwin_text(w, b.x + LM_MAX((b.w - tw) / 2, 8), b.y + (b.h - LM_FONT_H) / 2, label, 1, lm_theme.text, b.w - 16);
+    int tw = lm_font_text_width(tr(label));
+    wlwin_text(w, b.x + LM_MAX((b.w - tw) / 2, 8), b.y + (b.h - LM_FONT_H) / 2, tr(label), 1, lm_theme.text, b.w - 16);
 }
 
 static void fit_picture(struct wlwin *w, const struct page *p, struct box area)
@@ -570,8 +571,8 @@ static void fit_picture(struct wlwin *w, const struct page *p, struct box area)
 static void rail_fill(struct app *a)
 {
     static const struct { const char *tip, *text; } it[R_COUNT] = {
-        [R_SCAN] = { "Scan a page (S)", "Scan" }, [R_SAVE] = { "Save (Ctrl+S)", NULL }, [R_TURN] = { "Turn the page (R)", NULL },
-        [R_REMOVE] = { "Remove the page (Delete)", NULL }, [R_FIND] = { "Look for scanners (F5)", NULL },
+        [R_SCAN] = { N_("Scan a page (S)"), N_("Scan") }, [R_SAVE] = { N_("Save (Ctrl+S)"), NULL }, [R_TURN] = { N_("Turn the page (R)"), NULL },
+        [R_REMOVE] = { N_("Remove the page (Delete)"), NULL }, [R_FIND] = { N_("Look for scanners (F5)"), NULL },
     };
     a->rail.n = R_COUNT;
     a->rail.x = 0;
@@ -622,8 +623,8 @@ static void paint(struct wlwin *w)
     struct app *a = w->data;
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     char t[64];
-    button(w, a, btn_dev(a), a->ndev ? a->dev[a->cur_dev].name : a->searching ? "Looking for scanners..." : "No scanner");
-    button(w, a, btn_mode(a), a->gray ? "Grey" : "Colour");
+    button(w, a, btn_dev(a), a->ndev ? a->dev[a->cur_dev].name : a->searching ? tr("Looking for scanners...") : tr("No scanner"));
+    button(w, a, btn_mode(a), a->gray ? tr("Grey") : tr("Colour"));
     snprintf(t, sizeof(t), "%d dpi", a->dpi);
     button(w, a, btn_dpi(a), t);
     struct box area = { 12, TOP_H, w->bw - 24, w->bh - TOP_H - FOOT_H - (a->npages ? STRIP_H : 0) - 6 };
@@ -638,7 +639,7 @@ static void paint(struct wlwin *w)
             fit_picture(w, &a->page[i], b);
         }
     } else {
-        const char *hint = "Put the paper on the glass and press Scan";
+        const char *hint = tr("Put the paper on the glass and press Scan");
         wlwin_text(w, LM_MAX((w->bw - lm_font_text_width(hint)) / 2, 12), w->bh / 2 - 8, hint, 1, lm_theme.text_dim, w->bw - 24);
     }
     if (a->job && !a->searching) {
@@ -647,7 +648,7 @@ static void paint(struct wlwin *w)
     }
     wlwin_text(w, 12, w->bh - FOOT_H + 5, a->msg, 1, a->error ? lm_theme.error : lm_theme.text_dim, w->bw - 24);
     if (a->npages) {
-        snprintf(t, sizeof(t), "Page %d / %d", a->cur + 1, a->npages);
+        snprintf(t, sizeof(t), tr("Page %d / %d"), a->cur + 1, a->npages);
         int tw = lm_font_text_width(t);
         if (lm_font_text_width(a->msg) + tw + 36 < w->bw)
             wlwin_text(w, w->bw - tw - 12, w->bh - FOOT_H + 5, t, 1, lm_theme.text, 0);
@@ -657,7 +658,7 @@ static void paint(struct wlwin *w)
                  lm_theme.accent, lm_theme.text);
     if (a->card == C_SAVE) {
         struct wlcard c = save_card(a);
-        wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Save as (.pdf or .jpg)", lm_theme.accent, lm_theme.card, lm_theme.text, true);
+        wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, tr("Save as (.pdf or .jpg)"), lm_theme.accent, lm_theme.card, lm_theme.text, true);
         int fx = c.x + WLCARD_PAD, fw = c.w - 2 * WLCARD_PAD;
         wlwin_fill(w, fx, c.y + 40, fw, 26, lm_theme.field);
         wlwin_text(w, fx + 6, c.y + 45, a->field[0] ? a->field : a->offered, 1, a->field[0] ? lm_theme.text : lm_theme.text_dim, fw - 12);
@@ -666,14 +667,14 @@ static void paint(struct wlwin *w)
             wlpicker_paint(w, &a->pk, a->base, a->field, fx, c.y + 70, fw, card_rows(a), a->px, a->py, a->inside);
         if (a->error)
             wlwin_text(w, fx, c.y + c.h - 30, a->msg, 1, lm_theme.error, fw - 2 * (WLCARD_BTN_W + 8));
-        const char *labels[] = { "Cancel", "Save" };
+        const char *labels[] = { N_("Cancel"), N_("Save") };
         const uint32_t colours[] = { lm_theme.button, lm_theme.ok };
         wlcard_buttons(w, &c, labels, 2, colours, wlcard_button_at(&c, 2, (int)a->px, (int)a->py), -1, lm_theme.text);
     } else if (a->card == C_QUIT) {
         struct wlcard c;
-        wlcard_frame(w, &c, 380, 130, "Close without saving?", lm_theme.accent, lm_theme.card, lm_theme.text);
-        wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, "The scanned pages will be lost.", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
-        const char *labels[] = { "Discard", "Keep" };
+        wlcard_frame(w, &c, 380, 130, tr("Close without saving?"), lm_theme.accent, lm_theme.card, lm_theme.text);
+        wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, tr("The scanned pages will be lost."), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+        const char *labels[] = { N_("Discard"), N_("Keep") };
         const uint32_t colours[] = { lm_theme.alert, lm_theme.button };
         wlcard_buttons(w, &c, labels, 2, colours, wlcard_button_at(&c, 2, (int)a->px, (int)a->py), -1, lm_theme.text);
     }
@@ -929,7 +930,7 @@ int main(int argc, char **argv)
     if (wlwin_connect(&a.win, "mellagui-scan", &ops, &a) < 0)
         return 1;
     wlwin_set_inset(&a.win, WLRAIL_W);
-    if (wlwin_open(&a.win, "Scanner", "mellagui.scan", 640, 720, 420, 360) < 0) {
+    if (wlwin_open(&a.win, N_("Scanner"), "mellagui.scan", 640, 720, 420, 360) < 0) {
         wlwin_destroy(&a.win);
         return 1;
     }

@@ -146,7 +146,7 @@ static inline void wlhelp_layout(struct wlhelp *h, int width)
     int y = 0;
     const struct wlhelp_page *hp = &h->pages[h->page];
     for (int i = 0; i < hp->n; i++) {
-        const char *s = hp->lines[i];
+        const char *s = tr(hp->lines[i]);
         if (!*s) {
             y += 8;
         } else if (s[0] == '#') {
@@ -239,7 +239,7 @@ static inline void wlhelp_paint(struct wlhelp *h, struct wlwin *w, const struct 
         else if (hot)
             wlwin_round_fill(w, g.sx - 4, y, g.sw + 4, g.rowh - 2, 7, lm_theme.control);
         char t[96];
-        snprintf(t, sizeof(t), "%d  %s", i + 1, h->pages[i].title);
+        snprintf(t, sizeof(t), "%d  %s", i + 1, tr(h->pages[i].title));
         if (cur)
             wlwin_text_bold(w, g.sx + 2, y + (g.rowh - 2 - LM_FONT_H) / 2, t, 1, lm_theme.text_bright, g.sw - 4);
         else

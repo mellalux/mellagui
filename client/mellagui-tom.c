@@ -40,6 +40,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "theme.h"
+#include "wlwin.h"
 #include "audiocap.h"
 #include "matrixcat.h"
 #include "meow.h"
@@ -54,6 +56,7 @@
 #include "../src/util.h"
 #include "../src/wlc.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define TOM_W 240                       /* the window, logical pixels */
 #define TOM_H 184
@@ -3827,7 +3830,7 @@ static int run(uint32_t seed)
 		return 1;
 	}
 	wlc_roundtrip(a.win.c);                 /* the settings' first values: tom-span */
-	if (wlwin_open(&a.win, "Tom da Cat", "mellagui.tom", TOM_W, TOM_H, TOM_W, TOM_H) < 0)
+	if (wlwin_open(&a.win, tr("Tom da Cat"), "mellagui.tom", TOM_W, TOM_H, TOM_W, TOM_H) < 0)
 		return 1;
 	wlwin_input_through(&a.win);            /* a click on him goes to what is under him */
 	a.t0 = a.last = cli_now_s();
@@ -5107,6 +5110,7 @@ static int selftest(void)
 
 int main(int argc, char **argv)
 {
+	lm_theme_load_env();                    /* the look and the language of the config */
 	uint32_t seed = (uint32_t)time(NULL) ^ (uint32_t)getpid() << 12;
 	seed = (seed ^ seed >> 16) * 0x85ebca6bu;       /* (two started in the same second: nothing alike) */
 	seed = (seed ^ seed >> 13) * 0xc2b2ae35u;

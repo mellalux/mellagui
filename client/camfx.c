@@ -2,6 +2,7 @@
 #include "camfx.h"
 
 #include "font.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <stdbool.h>
@@ -26,25 +27,25 @@ static inline int lerp_i(int a, int b, float t);
 #define F_PIC 16                                        /* wants a backdrop picture */
 
 static const struct { const char *id, *name; int flags; } k_fx[CAMFX_COUNT] = {
-    [CAMFX_NORMAL] = { "normal", "Normal", 0 },       [CAMFX_BW] = { "bw", "Black & White", 0 },       [CAMFX_SEPIA] = { "sepia", "Sepia", 0 },
-    [CAMFX_PENCIL] = { "pencil", "Pencil", 0 },       [CAMFX_COMIC] = { "comic", "Comic Book", 0 },    [CAMFX_POP] = { "pop", "Pop Art", 0 },
-    [CAMFX_THERMAL] = { "thermal", "Thermal", 0 },    [CAMFX_XRAY] = { "xray", "X-Ray", 0 },           [CAMFX_GLOW] = { "glow", "Glow", 0 },
-    [CAMFX_MIRROR] = { "mirror", "Mirror", F_FOCUS }, [CAMFX_KALEIDO] = { "kaleidoscope", "Kaleidoscope", F_FOCUS },
-    [CAMFX_TUNNEL] = { "tunnel", "Light Tunnel", F_FOCUS },
-    [CAMFX_SQUEEZE] = { "squeeze", "Squeeze", F_FOCUS }, [CAMFX_STRETCH] = { "stretch", "Stretch", F_FOCUS }, [CAMFX_BULGE] = { "bulge", "Bulge", F_FOCUS },
-    [CAMFX_DENT] = { "dent", "Dent", F_FOCUS },       [CAMFX_TWIRL] = { "twirl", "Twirl", F_FOCUS },   [CAMFX_VINTAGE] = { "vintage", "Vintage", F_FOCUS },
-    [CAMFX_NEGATIVE] = { "negative", "Negative", 0 }, [CAMFX_SOLARIZE] = { "solarize", "Solarize", 0 }, [CAMFX_DUOTONE] = { "duotone", "Duotone", 0 },
-    [CAMFX_EMBOSS] = { "emboss", "Emboss", 0 },       [CAMFX_NIGHT] = { "night", "Night Vision", 0 },  [CAMFX_PIXEL] = { "pixel", "Pixels", 0 },
-    [CAMFX_HALFTONE] = { "halftone", "Halftone", 0 }, [CAMFX_GLITCH] = { "glitch", "Glitch", 0 },      [CAMFX_ASCII] = { "ascii", "ASCII", 0 },
-    [CAMFX_TRIPLE] = { "triple", "Triple", F_FOCUS }, [CAMFX_MANDALA] = { "mandala", "Mandala", F_FOCUS }, [CAMFX_FISHEYE] = { "fisheye", "Fisheye", F_FOCUS },
-    [CAMFX_RIPPLE] = { "ripple", "Ripple", F_FOCUS }, [CAMFX_WATER] = { "water", "Water", F_FOCUS },   [CAMFX_TILTSHIFT] = { "tiltshift", "Tilt Shift", F_FOCUS },
-    [CAMFX_TRAILS] = { "trails", "Light Trails", F_HIST }, [CAMFX_ECHO] = { "echo", "Echo", F_HIST },  [CAMFX_MOTION] = { "motion", "Motion", F_HIST },
-    [CAMFX_SUNSET] = { "sunset", "Sunset", F_BACKDROP }, [CAMFX_SPACE] = { "space", "Space", F_BACKDROP }, [CAMFX_NEON] = { "neon", "Neon", F_BACKDROP },
-    [CAMFX_GHOST] = { "ghost", "Ghost", F_BACKDROP }, [CAMFX_RAIN] = { "rain", "Rainy Window", F_BACKDROP }, [CAMFX_SKY] = { "sky", "Blue Sky", F_BACKDROP },
-    [CAMFX_MATRIX] = { "matrix", "Matrix", F_BACKDROP }, [CAMFX_TIMEWARP] = { "timewarp", "Time Warp", F_HIST },
-    [CAMFX_PICTURE] = { "picture", "Your Picture", F_BACKDROP | F_PIC }, [CAMFX_ROOM] = { "room", "Tom's Room", F_BACKDROP | F_PIC },
-    [CAMFX_HAT] = { "hat", "Top Hat", F_FACE }, [CAMFX_SHADES] = { "shades", "Sunglasses", F_FACE }, [CAMFX_MOUSTACHE] = { "moustache", "Moustache", F_FACE },
-    [CAMFX_CLOWN] = { "clown", "Clown", F_FACE },
+    [CAMFX_NORMAL] = { "normal", N_("Normal"), 0 },       [CAMFX_BW] = { "bw", N_("Black & White"), 0 },       [CAMFX_SEPIA] = { "sepia", N_("Sepia"), 0 },
+    [CAMFX_PENCIL] = { "pencil", N_("Pencil"), 0 },       [CAMFX_COMIC] = { "comic", N_("Comic Book"), 0 },    [CAMFX_POP] = { "pop", N_("Pop Art"), 0 },
+    [CAMFX_THERMAL] = { "thermal", N_("Thermal"), 0 },    [CAMFX_XRAY] = { "xray", "X-Ray", 0 },           [CAMFX_GLOW] = { "glow", N_("Glow"), 0 },
+    [CAMFX_MIRROR] = { "mirror", N_("Mirror"), F_FOCUS }, [CAMFX_KALEIDO] = { "kaleidoscope", N_("Kaleidoscope"), F_FOCUS },
+    [CAMFX_TUNNEL] = { "tunnel", N_("Light Tunnel"), F_FOCUS },
+    [CAMFX_SQUEEZE] = { "squeeze", N_("Squeeze"), F_FOCUS }, [CAMFX_STRETCH] = { "stretch", N_("Stretch"), F_FOCUS }, [CAMFX_BULGE] = { "bulge", N_("Bulge"), F_FOCUS },
+    [CAMFX_DENT] = { "dent", N_("Dent"), F_FOCUS },       [CAMFX_TWIRL] = { "twirl", N_("Twirl"), F_FOCUS },   [CAMFX_VINTAGE] = { "vintage", N_("Vintage"), F_FOCUS },
+    [CAMFX_NEGATIVE] = { "negative", N_("Negative"), 0 }, [CAMFX_SOLARIZE] = { "solarize", N_("Solarize"), 0 }, [CAMFX_DUOTONE] = { "duotone", N_("Duotone"), 0 },
+    [CAMFX_EMBOSS] = { "emboss", N_("Emboss"), 0 },       [CAMFX_NIGHT] = { "night", N_("Night Vision"), 0 },  [CAMFX_PIXEL] = { "pixel", N_("Pixels"), 0 },
+    [CAMFX_HALFTONE] = { "halftone", N_("Halftone"), 0 }, [CAMFX_GLITCH] = { "glitch", N_("Glitch"), 0 },      [CAMFX_ASCII] = { "ascii", "ASCII", 0 },
+    [CAMFX_TRIPLE] = { "triple", N_("Triple"), F_FOCUS }, [CAMFX_MANDALA] = { "mandala", N_("Mandala"), F_FOCUS }, [CAMFX_FISHEYE] = { "fisheye", N_("Fisheye"), F_FOCUS },
+    [CAMFX_RIPPLE] = { "ripple", N_("Ripple"), F_FOCUS }, [CAMFX_WATER] = { "water", N_("Water"), F_FOCUS },   [CAMFX_TILTSHIFT] = { "tiltshift", N_("Tilt Shift"), F_FOCUS },
+    [CAMFX_TRAILS] = { "trails", N_("Light Trails"), F_HIST }, [CAMFX_ECHO] = { "echo", N_("Echo"), F_HIST },  [CAMFX_MOTION] = { "motion", N_("Motion"), F_HIST },
+    [CAMFX_SUNSET] = { "sunset", N_("Sunset"), F_BACKDROP }, [CAMFX_SPACE] = { "space", N_("Space"), F_BACKDROP }, [CAMFX_NEON] = { "neon", N_("Neon"), F_BACKDROP },
+    [CAMFX_GHOST] = { "ghost", N_("Ghost"), F_BACKDROP }, [CAMFX_RAIN] = { "rain", N_("Rainy Window"), F_BACKDROP }, [CAMFX_SKY] = { "sky", N_("Blue Sky"), F_BACKDROP },
+    [CAMFX_MATRIX] = { "matrix", N_("Matrix"), F_BACKDROP }, [CAMFX_TIMEWARP] = { "timewarp", N_("Time Warp"), F_HIST },
+    [CAMFX_PICTURE] = { "picture", N_("Your Picture"), F_BACKDROP | F_PIC }, [CAMFX_ROOM] = { "room", N_("Tom's Room"), F_BACKDROP | F_PIC },
+    [CAMFX_HAT] = { "hat", N_("Top Hat"), F_FACE }, [CAMFX_SHADES] = { "shades", N_("Sunglasses"), F_FACE }, [CAMFX_MOUSTACHE] = { "moustache", N_("Moustache"), F_FACE },
+    [CAMFX_CLOWN] = { "clown", N_("Clown"), F_FACE },
 };
 
 int camfx_is_backdrop(int fx) { return fx >= 0 && fx < CAMFX_COUNT && (k_fx[fx].flags & F_BACKDROP) != 0; }

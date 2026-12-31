@@ -14,6 +14,7 @@
 
 #include "json.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 #include "srvai.h"                      /* the curl settings: the same as the server program's (and aiconf.h) */
 
 #define OUT_MAX (1u << 20)
@@ -61,14 +62,14 @@ struct askclaude *askclaude_start(const char *body, const char *model, int max_s
 {
     char key[256];
     if (!aiconf_enabled() || !aiconf_key_read(key, sizeof(key))) {
-        snprintf(err, en, "%s", "Switch the assistant on and give a key in Settings > Assistant.");
+        snprintf(err, en, "%s", tr("Switch the assistant on and give a key in Settings > Assistant."));
         return NULL;
     }
     const char *url = getenv("MELLAGUI_AI_URL"), *curl = getenv("MELLAGUI_CURL");
     struct askclaude *c = calloc(1, sizeof(*c));
     char *cfg = NULL;
     int in[2] = { -1, -1 }, out[2] = { -1, -1 };
-    snprintf(err, en, "%s", "Cannot ask Claude.");
+    snprintf(err, en, "%s", tr("Cannot ask Claude."));
     if (!c || !body || body_file(body, c->body, sizeof(c->body)) < 0)
         goto fail;
     c->fd = -1;
@@ -213,7 +214,7 @@ int askclaude_move_read(const char *out, const char *const *moves, int n, char *
     comment[0] = 0;
     struct json *j = json_parse(out);
     const char *stop = j ? json_str(j, "stop_reason", "") : "";
-    const char *why = !strcmp(stop, "refusal") ? "Claude declined to answer." : !strcmp(stop, "max_tokens") ? "The answer was cut off." : NULL;
+    const char *why = !strcmp(stop, "refusal") ? tr("Claude declined to answer.") : !strcmp(stop, "max_tokens") ? tr("The answer was cut off.") : NULL;
     if (why)
         snprintf(err, en, "%s", why);
     json_free(j);
@@ -231,7 +232,7 @@ int askclaude_move_read(const char *out, const char *const *moves, int n, char *
     if (found >= 0)
         cli_one_line(json_str(a, "comment", ""), comment, cn);
     else
-        snprintf(err, en, "%s", "The answer held no legal move.");
+        snprintf(err, en, "%s", tr("The answer held no legal move."));
     json_free(a);
     return found;
 }

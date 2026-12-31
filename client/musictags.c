@@ -15,6 +15,7 @@
 
 #include "img.h"
 #include "png.h"
+#include "../src/lang.h"
 
 #define MIN_SZ(a, b) ((size_t)(a) < (size_t)(b) ? (size_t)(a) : (size_t)(b))
 

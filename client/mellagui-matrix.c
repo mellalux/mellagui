@@ -37,6 +37,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../src/lang.h"
 #include "font.h"
 #include "keymap.h"
 #include "matrixcat.h"
@@ -2244,7 +2245,7 @@ int main(int argc, char **argv)
     if (wlwin_connect(&a.win, "mellagui-matrix", &ops, &a) < 0)
         return 1;
     a.win.want_fullscreen = !a.windowed;
-    if (wlwin_open(&a.win, "Matrix", "mellagui.matrix", 960, 540, 160, 100) < 0)
+    if (wlwin_open(&a.win, N_("Matrix"), "mellagui.matrix", 960, 540, 160, 100) < 0)
         return 1;
     a.last_ms = lm_mono_ms();
     a.win.redraw = true;

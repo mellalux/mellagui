@@ -27,6 +27,7 @@
 #include "keymap.h"
 #include "util.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define COL_BG      (lm_theme.background)
 #define COL_KEY     (lm_theme.button)
@@ -46,8 +47,8 @@
 enum { C_BRIGHT, C_CONTRAST, C_VOLUME, C_MUTE, C_INPUT, C_PRESET, C_POWER, NCTL };
 
 static const struct { uint8_t code; const char *name; } CTL[NCTL] = {
-    { LM_VCP_BRIGHTNESS, "Brightness" }, { LM_VCP_CONTRAST, "Contrast" }, { LM_VCP_VOLUME, "Volume" },
-    { LM_VCP_MUTE, "Mute" }, { LM_VCP_INPUT, "Input" }, { LM_VCP_PRESET, "Colour" }, { LM_VCP_POWER, "Power" },
+    { LM_VCP_BRIGHTNESS, N_("Brightness") }, { LM_VCP_CONTRAST, N_("Contrast") }, { LM_VCP_VOLUME, N_("Loudness") },
+    { LM_VCP_MUTE, N_("Mute") }, { LM_VCP_INPUT, N_("Input") }, { LM_VCP_PRESET, N_("Colour") }, { LM_VCP_POWER, N_("Power") },
 };
 
 /* Names of the values (MCCS); the first entries are what is offered when the monitor does not list its own values. */
@@ -57,8 +58,8 @@ static const struct vname INPUTS[] = {
     { 0x02, "VGA 2" }, { 0x04, "DVI 2" }, { 0x13, "HDMI 3" }, { 0x19, "USB-C" },
 };
 static const struct vname PRESETS[] = {
-    { 0x01, "sRGB" }, { 0x02, "Native" }, { 0x04, "5000 K" }, { 0x05, "6500 K" }, { 0x06, "7500 K" }, { 0x08, "9300 K" }, { 0x0b, "User 1" },
-    { 0x03, "4000 K" }, { 0x07, "8200 K" }, { 0x09, "10000 K" }, { 0x0a, "11500 K" }, { 0x0c, "User 2" }, { 0x0d, "User 3" },
+    { 0x01, "sRGB" }, { 0x02, N_("Native") }, { 0x04, "5000 K" }, { 0x05, "6500 K" }, { 0x06, "7500 K" }, { 0x08, "9300 K" }, { 0x0b, N_("User 1") },
+    { 0x03, "4000 K" }, { 0x07, "8200 K" }, { 0x09, "10000 K" }, { 0x0a, "11500 K" }, { 0x0c, N_("User 2") }, { 0x0d, N_("User 3") },
 };
 #define N_INPUTS_DEFAULT 6
 #define N_PRESETS_DEFAULT 7
@@ -201,9 +202,9 @@ static void add_drm_monitor(const char *dirname, const char *connector)
     m->fd = lm_ddc_open(m->bus);
     if (m->fd < 0) {
         int e = errno;
-        snprintf(m->err, sizeof(m->err), "Cannot open /dev/i2c-%d: %s. %s", m->bus, strerror(e),
-                 e == ENOENT ? "Load the kernel module: modprobe i2c-dev." :
-                 e == EACCES ? "Your user needs access: join the i2c group (or a udev ACL)." : "");
+        snprintf(m->err, sizeof(m->err), tr("Cannot open /dev/i2c-%d: %s. %s"), m->bus, strerror(e),
+                 e == ENOENT ? tr("Load the kernel module: modprobe i2c-dev.") :
+                 e == EACCES ? tr("Your user needs access: join the i2c group (or a udev ACL).") : "");
         m->probed = NCTL;
     }
 }
@@ -228,7 +229,7 @@ static void add_backlight(void)
         m->fd = -1;
         snprintf(m->path, sizeof(m->path), "%s", dir);
         snprintf(m->name, sizeof(m->name), "backlight");
-        snprintf(m->label, sizeof(m->label), "Built-in display (%.40s)", e->d_name);
+        snprintf(m->label, sizeof(m->label), tr("Built-in display (%.40s)"), e->d_name);
         m->c[C_BRIGHT].max = atoi(buf);
         m->probed = 0;
         break;                                                      /* the first one is the panel's */
@@ -326,11 +327,11 @@ static bool set_control(struct mon *m, int i, int value)
                 ok = false;
         }
         if (!ok)
-            snprintf(m->err, sizeof(m->err), "Cannot write the backlight: %s. A udev rule or the video group gives access.", strerror(errno));
+            snprintf(m->err, sizeof(m->err), tr("Cannot write the backlight: %s. A udev rule or the video group gives access."), strerror(errno));
     } else if (m->kind == B_DDC) {
         ok = m->fd >= 0 && lm_ddc_set(m->fd, CTL[i].code, value);
         if (!ok)
-            snprintf(m->err, sizeof(m->err), "The monitor did not take the %s setting.", CTL[i].name);
+            snprintf(m->err, sizeof(m->err), tr("The monitor did not take the %s setting."), tr(CTL[i].name));
     }
     if (ok)
         c->cur = value;
@@ -499,7 +500,7 @@ static void value_name(const struct vname *tab, int n, int value, char out[16])
 {
     for (int i = 0; i < n; i++)
         if (tab[i].value == value) {
-            snprintf(out, 16, "%s", tab[i].name);
+            snprintf(out, 16, "%s", tr(tab[i].name));
             return;
         }
     snprintf(out, 16, "0x%02x", value);
@@ -524,9 +525,9 @@ static void build(struct app *a)
     a->nw = 0;
     int x = PAD, y = 16, w = a->win.bw - 2 * PAD;
     if (nmon == 0) {
-        add(a, W_HEADING, (struct rect){ x, y, w, 20 }, "No monitor found");
-        add(a, W_LABEL, (struct rect){ x, y + 30, w, 20 }, "A monitor must be connected and speak DDC/CI (HDMI, DisplayPort, DVI, VGA).");
-        add(a, W_LABEL, (struct rect){ x, y + 54, w, 20 }, "Needs the kernel module i2c-dev and access to /dev/i2c-* (group i2c).");
+        add(a, W_HEADING, (struct rect){ x, y, w, 20 }, tr("No monitor found"));
+        add(a, W_LABEL, (struct rect){ x, y + 30, w, 20 }, tr("A monitor must be connected and speak DDC/CI (HDMI, DisplayPort, DVI, VGA)."));
+        add(a, W_LABEL, (struct rect){ x, y + 54, w, 20 }, tr("Needs the kernel module i2c-dev and access to /dev/i2c-* (group i2c)."));
         return;
     }
     if (a->sel >= nmon)
@@ -546,12 +547,12 @@ static void build(struct app *a)
     add(a, W_HEADING, (struct rect){ x, y, w, 20 }, m->label);
     y += 24;
     char sub[128];
-    snprintf(sub, sizeof(sub), m->kind == B_DDC ? "%s   DDC/CI on /dev/i2c-%d" : m->kind == B_BACKLIGHT ? "%s   backlight" : "%s", m->name, m->bus);
+    snprintf(sub, sizeof(sub), m->kind == B_DDC ? tr("%s   DDC/CI on /dev/i2c-%d") : m->kind == B_BACKLIGHT ? "%s   backlight" : "%s", m->name, m->bus);
     add(a, W_LABEL, (struct rect){ x, y, w, 20 }, sub);
     y += 30;
     if (m->probed < NCTL) {
         char msg[96];
-        snprintf(msg, sizeof(msg), "Reading the monitor's settings... (%d/%d)", m->probed, NCTL);
+        snprintf(msg, sizeof(msg), tr("Reading the monitor's settings... (%d/%d)"), m->probed, NCTL);
         add(a, W_LABEL, (struct rect){ x, y, w, 20 }, msg);
         return;
     }
@@ -559,13 +560,13 @@ static void build(struct app *a)
     for (int i = C_BRIGHT; i <= C_VOLUME; i++) {
         if (!m->c[i].ok)
             continue;
-        struct widget *s = add(a, W_SLIDER, (struct rect){ x, y, w, 30 }, CTL[i].name);
+        struct widget *s = add(a, W_SLIDER, (struct rect){ x, y, w, 30 }, tr(CTL[i].name));
         s->ctl = i;
         y += 34;
         shown++;
     }
     if (mute_available(m)) {
-        struct widget *c = add(a, W_CHECK, (struct rect){ x, y, w, 26 }, "Mute the speakers");
+        struct widget *c = add(a, W_CHECK, (struct rect){ x, y, w, 26 }, tr("Mute the speakers"));
         c->ctl = C_MUTE;
         c->on = is_muted(m);
         y += 32;
@@ -576,8 +577,8 @@ static void build(struct app *a)
         char names[MAX_VALUES][16];
         for (int i = 0; i < n; i++)
             value_name(INPUTS, (int)(sizeof(INPUTS) / sizeof(INPUTS[0])), values[i], names[i]);
-        y = add_chips(a, x, y + 6, w, C_INPUT, &m->c[C_INPUT], "Input", values, names, n);
-        add(a, W_LABEL, (struct rect){ x, y - 8, w, 16 }, "An input without a signal blanks this screen.");
+        y = add_chips(a, x, y + 6, w, C_INPUT, &m->c[C_INPUT], tr("Input"), values, names, n);
+        add(a, W_LABEL, (struct rect){ x, y - 8, w, 16 }, tr("An input without a signal blanks this screen."));
         y += 16;
         shown++;
     }
@@ -586,19 +587,19 @@ static void build(struct app *a)
         char names[MAX_VALUES][16];
         for (int i = 0; i < n; i++)
             value_name(PRESETS, (int)(sizeof(PRESETS) / sizeof(PRESETS[0])), values[i], names[i]);
-        y = add_chips(a, x, y, w, C_PRESET, &m->c[C_PRESET], "Colour", values, names, n);
+        y = add_chips(a, x, y, w, C_PRESET, &m->c[C_PRESET], tr("Colour"), values, names, n);
         shown++;
     }
     if (m->c[C_POWER].ok) {
         struct widget *b = add(a, W_BUTTON, (struct rect){ x, y, 300, 28 },
-                               a->standby_armed ? "Click again: the monitor goes to standby" : "Standby (turn the monitor off)");
+                               a->standby_armed ? tr("Click again: the monitor goes to standby") : tr("Standby (turn the monitor off)"));
         b->ctl = C_POWER;
         b->on = a->standby_armed;
         shown++;
     }
     if (!shown && !m->err[0])
-        add(a, W_LABEL, (struct rect){ x, y, w, 20 }, "This monitor does not answer to any setting.");
-    struct widget *rb = add(a, W_BUTTON, (struct rect){ a->win.bw - PAD - 90, a->win.bh - 44, 90, 28 }, "Reload");
+        add(a, W_LABEL, (struct rect){ x, y, w, 20 }, tr("This monitor does not answer to any setting."));
+    struct widget *rb = add(a, W_BUTTON, (struct rect){ a->win.bw - PAD - 90, a->win.bh - 44, 90, 28 }, tr("Reload"));
     rb->ctl = -1;
     if (m->err[0]) {
         struct widget *e = add(a, W_LABEL, (struct rect){ x, a->win.bh - 44, a->win.bw - 2 * PAD - 100, 20 }, m->err);
@@ -894,7 +895,7 @@ int main(int argc, char **argv)
     struct app a = { .drag = -1, .focus = -1 };
     if (wlwin_connect(&a.win, "mellagui-monitor", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Monitor", "mellagui.monitor", 560, 520, 420, 360) < 0)
+    if (wlwin_open(&a.win, N_("Monitor"), "mellagui.monitor", 560, 520, 420, 360) < 0)
         return 1;
     bool probing = true;
     while (wlwin_step(&a.win, probing ? 0 : (a.dirty ? SEND_GAP_MS : -1))) {

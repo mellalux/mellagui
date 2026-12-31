@@ -43,6 +43,7 @@
 #include "wlwin.h"
 #include "img.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define BAR_H 38
 static bool g_fill;                     /* the second row of the toolbar is out */
@@ -352,7 +353,7 @@ static void doc_open(struct app *a, const char *path, const char *secret)
 		fclose(mf);
 	if (ps && !wlconvert_ps(real, a->file, sizeof(a->file))) {         /* (an old Illustrator file) */
 		a->file[0] = 0;
-		snprintf(a->error, sizeof(a->error), "ghostscript could not convert this PostScript file");
+		snprintf(a->error, sizeof(a->error), tr("ghostscript could not convert this PostScript file"));
 		return;
 	}
 	struct job j = { 0 };
@@ -367,7 +368,7 @@ static void doc_open(struct app *a, const char *path, const char *secret)
 		tool_argv(a, argv, (char *[]){ "pdfinfo", "-f", "1", "-l", "20000", NULL }, (char *[]){ a->file, NULL });
 		job_kill(&j);
 		if (!job_start_err(&j, argv, true)) {
-			snprintf(a->error, sizeof(a->error), "pdfinfo could not be started");
+			snprintf(a->error, sizeof(a->error), tr("pdfinfo could not be started"));
 			return;
 		}
 		fcntl(j.fd, F_SETFL, 0);
@@ -380,13 +381,13 @@ static void doc_open(struct app *a, const char *path, const char *secret)
 		snprintf(a->locked, sizeof(a->locked), "%s", real);
 		card_password(a);
 		if (secret)
-			snprintf(a->perr, sizeof(a->perr), "That is not the password");
+			snprintf(a->perr, sizeof(a->perr), tr("That is not the password"));
 		return;
 	}
 	const char *s = r == 1 ? strstr(j.buf, "Pages:") : NULL;
 	int n = s ? atoi(s + 6) : 0;
 	if (n < 1 || n > 20000 || !(a->pg = calloc((size_t)n, sizeof(*a->pg)))) {
-		snprintf(a->error, sizeof(a->error), "This file cannot be opened: it is damaged or not a PDF");
+		snprintf(a->error, sizeof(a->error), tr("This file cannot be opened: it is damaged or not a PDF"));
 		job_kill(&j);
 		return;
 	}
@@ -870,7 +871,7 @@ static void copy_marked(struct app *a)
 	out[o] = 0;
 	if (o) {
 		wlclip_copy(&a->clip, out);
-		toast(a, "Copied%s", "");
+		toast(a, tr("Copied%s"), "");
 	}
 	free(out);
 }
@@ -1009,7 +1010,7 @@ static void paint_note(struct app *a)
 	char t[540] = "";
 	int l = a->inside && !a->drag ? link_at(a, a->px, a->py) : -1;
 	if (l >= 0 && a->link[l].to >= 0)
-		snprintf(t, sizeof(t), "Page %d", a->link[l].to + 1);
+		snprintf(t, sizeof(t), tr("Page %d"), a->link[l].to + 1);
 	else if (l >= 0)
 		snprintf(t, sizeof(t), "%s", a->link[l].url);
 	else if (a->toast[0])
@@ -1028,7 +1029,7 @@ static void print_open(struct app *a)
 	if (!a->n)
 		return;
 	if (a->lp.pid) {
-		toast(a, "Still sending the last one%s", "");
+		toast(a, tr("Still sending the last one%s"), "");
 		return;
 	}
 	a->card = CARD_PRINT;
@@ -1038,7 +1039,7 @@ static void print_open(struct app *a)
 	a->pr_drag = false;
 	a->copies = 1;
 	a->range[0] = 0;
-	snprintf(a->perr, sizeof(a->perr), "Looking for printers...");
+	snprintf(a->perr, sizeof(a->perr), tr("Looking for printers..."));
 	const char *own = getenv("MELLAGUI_PDF_LPSTAT");
 	char *argv[] = { "sh", "-c", "LC_ALL=C; export LC_ALL; \"$0\" -d; \"$0\" -e", own && *own ? (char *)own : "lpstat", NULL };
 	job_kill(&a->lpstat);
@@ -1075,7 +1076,7 @@ static void print_send(struct app *a)
 				range[o++] = *s;
 		range[o] = 0;
 		if (!o || range[strspn(range, "0123456789,-")] || range[0] < '1' || range[0] > '9') {
-			snprintf(a->perr, sizeof(a->perr), "Write the pages like 1-3,5");
+			snprintf(a->perr, sizeof(a->perr), tr("Write the pages like 1-3,5"));
 			return;
 		}
 	}
@@ -1112,9 +1113,9 @@ static void print_send(struct app *a)
 	argv[n] = NULL;
 	a->card = CARD_NONE;
 	if (job_start(&a->lp, argv))
-		toast(a, "Sending to %s...", a->printer[a->pr]);
+		toast(a, tr("Sending to %s..."), a->printer[a->pr]);
 	else
-		toast(a, "Printing could not be started%s", "");
+		toast(a, tr("Printing could not be started%s"), "");
 }
 
 /* ---- filling in --------------------------------------------------------------------------------------------------- */
@@ -1285,7 +1286,7 @@ static void edit_end(struct app *a)
 static void item_new(struct app *a, double x, double y)
 {
 	if (a->nitems == MAX_ITEMS) {
-		toast(a, "That is as much as fits on one go: save first%s", "");
+		toast(a, tr("That is as much as fits on one go: save first%s"), "");
 		return;
 	}
 	double px, py;
@@ -1320,7 +1321,7 @@ static bool may_leave(struct app *a, const char *what)
 	if (!a->nitems || a->sure)
 		return true;
 	a->sure = true;
-	toast(a, "Not saved. %s again to throw away what you wrote", what);
+	toast(a, tr("Not saved. %s again to throw away what you wrote"), what);
 	return false;
 }
 
@@ -1354,7 +1355,7 @@ static void save_start(struct app *a)
 	if (!a->n || a->save.pid)
 		return;
 	if (!a->nitems) {
-		toast(a, "There is nothing to save yet%s", "");
+		toast(a, tr("There is nothing to save yet%s"), "");
 		return;
 	}
 	const char *run = getenv("XDG_RUNTIME_DIR"), *slash = strrchr(a->path, '/');
@@ -1362,7 +1363,7 @@ static void save_start(struct app *a)
 	int fd = mkstemp(a->save_ps);
 	FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
 	if (!f) {
-		toast(a, "Could not save%s", "");
+		toast(a, tr("Could not save%s"), "");
 		return;
 	}
 	fputs("/MEnc ISOLatin1Encoding 256 array copy def\n"
@@ -1394,14 +1395,14 @@ static void save_start(struct app *a)
 	fputs("pop true } { pop false } ifelse } >> setpagedevice\n", f);
 	if (fclose(f) || !ok) {
 		unlink(a->save_ps);
-		toast(a, "%s", ok ? "Could not save" : "Only Latin letters can be written into a PDF for now");
+		toast(a, "%s", ok ? tr("Could not save") : tr("Only Latin letters can be written into a PDF for now"));
 		return;
 	}
 	snprintf(a->save_tmp, sizeof(a->save_tmp), "%.*s/.mellagui-pdf.XXXXXX", (int)(slash - a->path), a->path);
 	fd = mkstemp(a->save_tmp);
 	if (fd < 0) {
 		unlink(a->save_ps);
-		toast(a, "Could not save in this folder: %s", strerror(errno));
+		toast(a, tr("Could not save in this folder: %s"), strerror(errno));
 		return;
 	}
 	close(fd);
@@ -1427,11 +1428,11 @@ static void save_start(struct app *a)
 	argv[n++] = a->file;
 	argv[n] = NULL;
 	if (job_start(&a->save, argv)) {
-		toast(a, "Saving...%s", "");
+		toast(a, tr("Saving...%s"), "");
 	} else {
 		unlink(a->save_ps);
 		unlink(a->save_tmp);
-		toast(a, "gs could not be started%s", "");
+		toast(a, tr("gs could not be started%s"), "");
 	}
 }
 
@@ -1457,14 +1458,14 @@ static void save_done(struct app *a, bool ok)
 	}
 	if (!placed) {
 		unlink(a->save_tmp);
-		toast(a, "Could not save the PDF%s", "");
+		toast(a, tr("Could not save the PDF%s"), "");
 		return;
 	}
 	doc_open(a, name, NULL);
-	toast(a, "Saved as %s", strrchr(name, '/') + 1);
+	toast(a, tr("Saved as %s"), strrchr(name, '/') + 1);
 }
 
-static const char *const k_fill[NFILL] = { "Text", "Date", "Signature", "New signature", "A-", "A+", "Delete", "Save" };
+static const char *const k_fill[NFILL] = { N_("Text"), N_("Date"), N_("Signature"), N_("New signature"), "A-", "A+", N_("Delete"), N_("Save") };
 static const int k_fx[NFILL] = { 8, 66, 124, 216, 338, 376, 414, 478 };
 static const int k_fw[NFILL] = { 54, 54, 88, 118, 34, 34, 60, 54 };
 
@@ -1516,10 +1517,10 @@ static void paint_fill_bar(struct app *a)
 	for (int i = 0; i < NFILL; i++) {
 		bool on = i == a->tool || (i == F_SAVE && a->nitems);
 		wlwin_drop(w, k_fx[i], BAR_H + 4, k_fw[i], BAR_H - 14, lm_button_radius((BAR_H - 14) / 2), on ? lm_theme.btn_blue : lm_theme.btn_grey);
-		int tw = lm_font_text_width(k_fill[i]);
-		wlwin_text(w, k_fx[i] + (k_fw[i] - tw) / 2, BAR_H + 4 + (BAR_H - 14 - LM_FONT_H) / 2, k_fill[i], 1, lm_theme.text_bright, k_fw[i]);
+		int tw = lm_font_text_width(tr(k_fill[i]));
+		wlwin_text(w, k_fx[i] + (k_fw[i] - tw) / 2, BAR_H + 4 + (BAR_H - 14 - LM_FONT_H) / 2, tr(k_fill[i]), 1, lm_theme.text_bright, k_fw[i]);
 	}
-	const char *hint = a->tool == F_TEXT ? "Click where to write" : a->tool == F_DATE ? "Click where the date goes" : a->tool == F_SIGN ? "Click where to sign" : "";
+	const char *hint = a->tool == F_TEXT ? tr("Click where to write") : a->tool == F_DATE ? tr("Click where the date goes") : a->tool == F_SIGN ? tr("Click where to sign") : "";
 	if (hint[0] && w->bw > 600)
 		wlwin_text(w, 546, BAR_H + 4 + (BAR_H - 14 - LM_FONT_H) / 2, hint, 1, lm_theme.text_dim, w->bw - 554);
 }
@@ -1564,7 +1565,7 @@ static void paint_items(struct app *a)
 
 /* ---- the toolbar -------------------------------------------------------------------------------------------------- */
 
-static const char *const k_label[NBTN] = { "Open", "Pages", "<", ">", "-", "+", "Width", "Page", "Print", "Fill" };
+static const char *const k_label[NBTN] = { N_("Open"), N_("Pages"), "<", ">", "-", "+", N_("Width"), N_("Page"), N_("Print"), N_("Fill") };
 static const int k_bx[NBTN] = { 8, 66, 134, 246, 286, 372, 406, 468, 522, 576 };
 static const int k_bw[NBTN] = { 54, 58, 28, 28, 28, 28, 58, 50, 50, 42 };
 #define FIND_X 626
@@ -1585,7 +1586,7 @@ static void press_btn(struct app *a, int b)
 {
 	switch (b) {
 	case B_OPEN:
-		if (may_leave(a, "Press Open"))
+		if (may_leave(a, tr("Press Open")))
 			card_open(a);
 		break;
 	case B_FILL:
@@ -1619,8 +1620,8 @@ static void paint_top(struct app *a)
 	for (int i = 0; i < NBTN; i++) {
 		bool on = (i == B_SIDE && a->side) || (i == B_WIDTH && a->fit == FIT_WIDTH) || (i == B_PAGE && a->fit == FIT_PAGE) || (i == B_FILL && g_fill);
 		wlwin_drop(w, k_bx[i], 7, k_bw[i], BAR_H - 14, lm_button_radius((BAR_H - 14) / 2), i == B_OPEN || on ? lm_theme.btn_blue : lm_theme.btn_grey);
-		int tw = lm_font_text_width(k_label[i]);
-		wlwin_text(w, k_bx[i] + (k_bw[i] - tw) / 2, (BAR_H - LM_FONT_H) / 2, k_label[i], 1, lm_theme.text_bright, k_bw[i]);
+		int tw = lm_font_text_width(tr(k_label[i]));
+		wlwin_text(w, k_bx[i] + (k_bw[i] - tw) / 2, (BAR_H - LM_FONT_H) / 2, tr(k_label[i]), 1, lm_theme.text_bright, k_bw[i]);
 	}
 	char s[64];
 	if (a->n) {
@@ -1650,7 +1651,7 @@ static void paint_top(struct app *a)
 	if (a->typing || a->query[0])
 		wltext_paint(w, FIND_X + 9, (BAR_H - LM_FONT_H) / 2, fw - 18 - nw, a->query, a->typing, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
 	else
-		wlwin_text(w, FIND_X + 9, (BAR_H - LM_FONT_H) / 2, "Search  Ctrl+F", 1, lm_theme.text_dim, fw - 18);
+		wlwin_text(w, FIND_X + 9, (BAR_H - LM_FONT_H) / 2, tr("Search  Ctrl+F"), 1, lm_theme.text_dim, fw - 18);
 	if (nw)
 		wlwin_text(w, FIND_X + fw - nw, (BAR_H - LM_FONT_H) / 2, note, 1, lm_theme.text_dim, nw);
 }
@@ -1710,12 +1711,12 @@ static void card_accept(struct app *a)
 	struct stat st;
 	a->win.redraw = true;
 	if (!a->pbuf[0] || stat(path, &st) < 0 || !S_ISREG(st.st_mode)) {
-		snprintf(a->perr, sizeof(a->perr), "Pick a file");
+		snprintf(a->perr, sizeof(a->perr), tr("Pick a file"));
 		return;
 	}
 	if (a->pick_sig) {
 		if (!sig_from_picture(a, path)) {
-			snprintf(a->perr, sizeof(a->perr), "No signature was found in that picture");
+			snprintf(a->perr, sizeof(a->perr), tr("No signature was found in that picture"));
 			return;
 		}
 		a->card = CARD_NONE;
@@ -1807,8 +1808,8 @@ static void paint_card(struct app *a)
 	struct wlwin *w = &a->win;
 	struct wlcard c;
 	card_rect(a, &c);
-	wlcard_frame(w, &c, c.w, c.h, a->pick_sig ? "A picture of your signature" : "Open a PDF", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
-	wlwin_text(w, c.x + WLCARD_PAD, c.y + 42, "Pick a file below, or type a path (Tab completes)", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+	wlcard_frame(w, &c, c.w, c.h, a->pick_sig ? tr("A picture of your signature") : tr("Open a PDF"), lm_theme.accent, lm_theme.card, lm_theme.text_bright);
+	wlwin_text(w, c.x + WLCARD_PAD, c.y + 42, tr("Pick a file below, or type a path (Tab completes)"), 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
 	int fy = card_field_y(&c), rows = card_rows(a);
 	wlwin_round_fill(w, c.x + WLCARD_PAD, fy, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
 	wltext_paint(w, c.x + WLCARD_PAD + 8, fy + 5, c.w - 2 * WLCARD_PAD - 16, a->pbuf, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
@@ -1818,12 +1819,12 @@ static void paint_card(struct app *a)
 		wlpicker_paint(w, &a->pk, base, a->pbuf, c.x + WLCARD_PAD, card_list_y(&c), c.w - 2 * WLCARD_PAD, rows, a->px, a->py, a->inside);
 	if (a->perr[0])
 		wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 22, a->perr, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
-	const char *labels[2] = { "Cancel", "Open" };
+	const char *labels[2] = { N_("Cancel"), N_("Open") };
 	const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
 	for (int i = 0; i < 2; i++) {
 		int x = c.x + c.w - WLCARD_PAD - (2 - i) * WLCARD_BTN_W - (1 - i) * 10, y = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H;
 		wlwin_drop(w, x, y, WLCARD_BTN_W, WLCARD_BTN_H, lm_button_radius(WLCARD_BTN_H / 2), cols[i]);
-		wlwin_text(w, x + (WLCARD_BTN_W - lm_font_text_width(labels[i])) / 2, y + (WLCARD_BTN_H - LM_FONT_H) / 2, labels[i], 1, lm_theme.text_bright, WLCARD_BTN_W);
+		wlwin_text(w, x + (WLCARD_BTN_W - lm_font_text_width(tr(labels[i]))) / 2, y + (WLCARD_BTN_H - LM_FONT_H) / 2, tr(labels[i]), 1, lm_theme.text_bright, WLCARD_BTN_W);
 	}
 }
 
@@ -1857,7 +1858,7 @@ static void ink(struct app *a, double x0, double y0, double x1, double y1)
 static void sign_accept(struct app *a)
 {
 	if (!sig_take(a, a->pad, SIG_W, SIG_H)) {
-		snprintf(a->perr, sizeof(a->perr), "Sign in the white box first");
+		snprintf(a->perr, sizeof(a->perr), tr("Sign in the white box first"));
 		return;
 	}
 	a->card = CARD_NONE;
@@ -1924,8 +1925,8 @@ static void paint_sign(struct app *a)
 	struct wlcard c;
 	sign_rect(a, &c);
 	int x0 = c.x + WLCARD_PAD, y0 = c.y + 66, by = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H;
-	wlcard_frame(w, &c, c.w, c.h, "Your signature", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
-	wlwin_text(w, x0, c.y + 42, a->perr[0] ? a->perr : "Sign here with the mouse. It is kept for the next time.", 1, a->perr[0] ? lm_theme.error : lm_theme.text_dim, PAD_W);
+	wlcard_frame(w, &c, c.w, c.h, tr("Your signature"), lm_theme.accent, lm_theme.card, lm_theme.text_bright);
+	wlwin_text(w, x0, c.y + 42, a->perr[0] ? a->perr : tr("Sign here with the mouse. It is kept for the next time."), 1, a->perr[0] ? lm_theme.error : lm_theme.text_dim, PAD_W);
 	wlwin_round_fill(w, x0, y0, PAD_W, PAD_H, 8, 0xffffff);
 	wlwin_fill(w, x0 + 30, y0 + PAD_H * 3 / 4, PAD_W - 60, 1, 0xc9ced8);
 	int sc = wlwin_scale(w), dw = PAD_W * sc, dh = PAD_H * sc;
@@ -1937,18 +1938,18 @@ static void paint_sign(struct app *a)
 		wlwin_blit_px_over(w, x0, y0, px, dw, dh, dw);
 		free(px);
 	}
-	const char *left[2] = { "Clear", "From a picture..." };
+	const char *left[2] = { N_("Clear"), N_("From a picture...") };
 	int lx[2] = { x0, x0 + 80 }, lw[2] = { 70, 150 };
 	for (int i = 0; i < 2; i++) {
 		wlwin_drop(w, lx[i], by, lw[i], WLCARD_BTN_H, lm_button_radius(WLCARD_BTN_H / 2), lm_theme.btn_grey);
 		wlwin_text(w, lx[i] + (lw[i] - lm_font_text_width(left[i])) / 2, by + (WLCARD_BTN_H - LM_FONT_H) / 2, left[i], 1, lm_theme.text_bright, lw[i]);
 	}
-	const char *labels[2] = { "Cancel", "Use" };
+	const char *labels[2] = { N_("Cancel"), N_("Use") };
 	const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
 	for (int i = 0; i < 2; i++) {
 		int bx = c.x + c.w - WLCARD_PAD - (2 - i) * WLCARD_BTN_W - (1 - i) * 10;
 		wlwin_drop(w, bx, by, WLCARD_BTN_W, WLCARD_BTN_H, lm_button_radius(WLCARD_BTN_H / 2), cols[i]);
-		wlwin_text(w, bx + (WLCARD_BTN_W - lm_font_text_width(labels[i])) / 2, by + (WLCARD_BTN_H - LM_FONT_H) / 2, labels[i], 1, lm_theme.text_bright, WLCARD_BTN_W);
+		wlwin_text(w, bx + (WLCARD_BTN_W - lm_font_text_width(tr(labels[i]))) / 2, by + (WLCARD_BTN_H - LM_FONT_H) / 2, tr(labels[i]), 1, lm_theme.text_bright, WLCARD_BTN_W);
 	}
 }
 
@@ -1981,7 +1982,7 @@ static void small_accept(struct app *a)
 		snprintf(secret, sizeof(secret), "%s", a->secret);
 		snprintf(path, sizeof(path), "%s", a->locked);
 		if (!secret[0]) {
-			snprintf(a->perr, sizeof(a->perr), "Type the password");
+			snprintf(a->perr, sizeof(a->perr), tr("Type the password"));
 			return;
 		}
 		a->card = CARD_NONE;
@@ -1997,7 +1998,7 @@ static void small_cancel(struct app *a)
 {
 	if (a->card == CARD_PASSWORD) {
 		memset(a->secret, 0, sizeof(a->secret));
-		snprintf(a->error, sizeof(a->error), "This PDF is locked with a password");
+		snprintf(a->error, sizeof(a->error), tr("This PDF is locked with a password"));
 	}
 	a->card = CARD_NONE;
 }
@@ -2091,15 +2092,15 @@ static void paint_small(struct app *a)
 	small_rect(a, &c);
 	bool print = a->card == CARD_PRINT;
 	int x = c.x + WLCARD_PAD, inner = c.w - 2 * WLCARD_PAD;
-	wlcard_frame(w, &c, c.w, c.h, print ? "Print" : "This PDF is locked", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
+	wlcard_frame(w, &c, c.w, c.h, print ? tr("Print") : tr("This PDF is locked"), lm_theme.accent, lm_theme.card, lm_theme.text_bright);
 	if (!print) {
-		wlwin_text(w, x, c.y + 46, "Type the password of the file", 1, lm_theme.text_dim, inner);
+		wlwin_text(w, x, c.y + 46, tr("Type the password of the file"), 1, lm_theme.text_dim, inner);
 		wlwin_round_fill(w, x, c.y + 74, inner, 28, 8, lm_theme.field);
 		wltext_paint_secret(w, x + 8, c.y + 74 + (28 - LM_FONT_H) / 2, inner - 16, a->secret, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
 		if (a->perr[0])
 			wlwin_text(w, x, c.y + 112, a->perr, 1, lm_theme.error, inner);
 	} else {
-		wlwin_text(w, x, c.y + 42, "Printer", 1, lm_theme.text_dim, inner);
+		wlwin_text(w, x, c.y + 42, tr("Printer"), 1, lm_theme.text_dim, inner);
 		struct wlsbar sb = printers_bar(a, &c);
 		wlwin_round_fill(w, x, c.y + 64, inner, PR_ROWS * PR_ROW_H + 4, 8, lm_theme.field);
 		for (int i = a->pr_top; i < a->nprinters && i < a->pr_top + PR_ROWS; i++) {
@@ -2109,8 +2110,8 @@ static void paint_small(struct app *a)
 			wlwin_text(w, x + 12, ry + (PR_ROW_H - LM_FONT_H) / 2, a->printer[i], 1, lm_theme.text_bright, rw - 16);
 		}
 		wlsbar_paint(w, &sb, a->pr_drag);
-		wlwin_text(w, x, c.y + 209, "Pages", 1, lm_theme.text_dim, inner);
-		const char *which[3] = { "All", "This page", "These:" };
+		wlwin_text(w, x, c.y + 209, tr("Pages"), 1, lm_theme.text_dim, inner);
+		const char *which[3] = { N_("All"), N_("This page"), N_("These:") };
 		for (int i = 0; i < 3; i++) {
 			wlwin_drop(w, x + i * 122, c.y + 232, 114, 28, lm_button_radius(14), i == a->which ? lm_theme.btn_blue : lm_theme.btn_grey);
 			wlwin_text(w, x + i * 122 + (114 - lm_font_text_width(which[i])) / 2, c.y + 232 + (28 - LM_FONT_H) / 2, which[i], 1, lm_theme.text_bright, 112);
@@ -2122,7 +2123,7 @@ static void paint_small(struct app *a)
 			else
 				wlwin_text(w, x + 8, c.y + 268 + (28 - LM_FONT_H) / 2, "1-3,5", 1, lm_theme.text_dim, inner - 16);
 		}
-		wlwin_text(w, x, c.y + 312 + (28 - LM_FONT_H) / 2, "Copies", 1, lm_theme.text_dim, 66);
+		wlwin_text(w, x, c.y + 312 + (28 - LM_FONT_H) / 2, tr("Copies"), 1, lm_theme.text_dim, 66);
 		const char *pm[2] = { "-", "+" };
 		for (int i = 0; i < 2; i++) {
 			wlwin_drop(w, x + 70 + i * 70, c.y + 312, 28, 28, lm_button_radius(14), lm_theme.btn_grey);
@@ -2134,12 +2135,12 @@ static void paint_small(struct app *a)
 		if (a->perr[0])
 			wlwin_text(w, x + 182, c.y + 312 + (28 - LM_FONT_H) / 2, a->perr, 1, a->nprinters ? lm_theme.error : lm_theme.text_dim, inner - 182);
 	}
-	const char *labels[2] = { "Cancel", print ? "Print" : "Open" };
+	const char *labels[2] = { N_("Cancel"), print ? N_("Print") : N_("Open") };
 	const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
 	for (int i = 0; i < 2; i++) {
 		int bx = c.x + c.w - WLCARD_PAD - (2 - i) * WLCARD_BTN_W - (1 - i) * 10, by = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H;
 		wlwin_drop(w, bx, by, WLCARD_BTN_W, WLCARD_BTN_H, lm_button_radius(WLCARD_BTN_H / 2), cols[i]);
-		wlwin_text(w, bx + (WLCARD_BTN_W - lm_font_text_width(labels[i])) / 2, by + (WLCARD_BTN_H - LM_FONT_H) / 2, labels[i], 1, lm_theme.text_bright, WLCARD_BTN_W);
+		wlwin_text(w, bx + (WLCARD_BTN_W - lm_font_text_width(tr(labels[i]))) / 2, by + (WLCARD_BTN_H - LM_FONT_H) / 2, tr(labels[i]), 1, lm_theme.text_bright, WLCARD_BTN_W);
 	}
 }
 
@@ -2170,7 +2171,7 @@ static void paint(struct wlwin *w)
 			else
 				wlwin_fill(w, x, y, pw, ph, 0xf4f4f4);
 			if (!a->pg[i].full.px && (a->pg[i].bad & 1))
-				wlwin_text(w, x + 12, LM_MAX(y, TOP_H) + 12, "This page cannot be drawn", 1, 0x803030, pw - 20);
+				wlwin_text(w, x + 12, LM_MAX(y, TOP_H) + 12, tr("This page cannot be drawn"), 1, 0x803030, pw - 20);
 			for (int h = 0; h < a->nhits; h++)
 				for (int k = a->hit[h].first; k <= a->hit[h].last; k++) {
 					const struct word *wd = &a->word[k];
@@ -2200,7 +2201,7 @@ static void paint(struct wlwin *w)
 		y += ph + GAP;
 	}
 	if (!a->n) {
-		const char *t = a->error[0] ? a->error : "Open a PDF with the Open button or Ctrl+O";
+		const char *t = a->error[0] ? a->error : tr("Open a PDF with the Open button or Ctrl+O");
 		int tw = lm_font_text_width(t);
 		wlwin_text(w, LM_MAX((w->bw - tw) / 2, 10), w->bh / 2, t, 1, a->error[0] ? lm_theme.error : lm_theme.text_dim, w->bw - 20);
 	}
@@ -2514,12 +2515,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		return;
 	}
 	if (ctrl && (ks == 'o' || ks == 'O')) {
-		if (may_leave(a, "Press Ctrl+O"))
+		if (may_leave(a, tr("Press Ctrl+O")))
 			card_open(a);
 		return;
 	}
 	if (ctrl && (ks == 'w' || ks == 'W' || ks == 'q' || ks == 'Q')) {
-		if (may_leave(a, "Close"))
+		if (may_leave(a, tr("Close")))
 			w->running = false;
 		return;
 	}
@@ -2603,7 +2604,7 @@ static void dump(struct app *a, const char *file)
 
 static bool close_event(struct wlwin *w)
 {
-	return may_leave(w->data, "Close");
+	return may_leave(w->data, tr("Close"));
 }
 
 static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t version)
@@ -2614,6 +2615,7 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 
 int main(int argc, char **argv)
 {
+	lm_theme_load_env();                    /* the look and the language of the config */
 	static struct app a;
 	wlwin_hidpi();
 	signal(SIGCHLD, SIG_DFL);               /* (Files starts us with it ignored) */

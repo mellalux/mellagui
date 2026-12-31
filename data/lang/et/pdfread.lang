@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, pdfread
+
+"An encrypted PDF: its text is not shown." = "Krüptitud PDF: selle teksti ei näidata."
+"A PDF in which no pages were found." = "PDF, milles ei leitud ühtegi lehekülge."
+"%s=== Page %d ===\n" = "%s=== Lehekülg %d ===\n"
+"(no text on this page)" = "(sellel leheküljel teksti pole)"
+"\n(the fonts of this PDF have no text map: its letters cannot be shown)\n" = "\n(selle PDF-i fontidel pole tekstivastavust: selle tähti ei saa näidata)\n"

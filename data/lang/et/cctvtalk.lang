@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, cctvtalk
+
+"The sound could not be sent to the camera" = "Heli ei saanud kaamerale saata"
+"There is no microphone to use (the input is off in the settings?)" = "Pole ühtki mikrofoni (kas sisend on seadetes välja lülitatud?)"
+"The camera ended the connection" = "Kaamera lõpetas ühenduse"
+"No sound comes from the microphone (is one connected and chosen as the input?)" = "Mikrofonist ei tule heli (kas mõni on ühendatud ja sisendiks valitud?)"
+"The microphone was switched off after 5 minutes" = "Mikrofon lülitati 5 minuti järel välja"

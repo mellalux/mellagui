@@ -1,0 +1,4 @@
+# MellaGUI: eesti keel, tvremind
+
+"%s started at %s." = "%s algas kell %s."
+"%s starts in %d minute." "%s starts in %d minutes." = "%s algab %d minuti pärast." "%s algab %d minuti pärast."

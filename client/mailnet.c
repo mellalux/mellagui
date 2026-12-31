@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "mailnet.h"
+#include "../src/lang.h"
 
 /* What openssl s_client complained about, in words. */
 void mailnet_explain(const char *e, char *out, size_t n)
@@ -26,19 +27,19 @@ void mailnet_explain(const char *e, char *out, size_t n)
         const char *w = strrchr(v, ':');
         char t[200];
         snprintf(t, sizeof(t), "%.*s", (int)strcspn(w ? w + 1 : v, "\r\n"), w ? w + 1 : v);
-        snprintf(out, n, "The server's certificate is not trusted (%s)", t);
+        snprintf(out, n, tr("The server's certificate is not trusted (%s)"), t);
     } else if (strstr(e, "hostname mismatch") || strstr(e, "Hostname mismatch")) {
-        snprintf(out, n, "The server's certificate is not for this host name");
+        snprintf(out, n, tr("The server's certificate is not for this host name"));
     } else if (strstr(e, "onnection refused") || strstr(e, "errno=111")) {
-        snprintf(out, n, "The server refused the connection (is the port right?)");
+        snprintf(out, n, tr("The server refused the connection (is the port right?)"));
     } else if (strstr(e, "Name or service not known") || strstr(e, "getaddrinfo") || strstr(e, "nodename nor servname")) {
-        snprintf(out, n, "Cannot find that server (check the name)");
+        snprintf(out, n, tr("Cannot find that server (check the name)"));
     } else if (strstr(e, "timed out") || strstr(e, "errno=110")) {
-        snprintf(out, n, "The server did not answer");
+        snprintf(out, n, tr("The server did not answer"));
     } else if (strstr(e, "wrong version number") || strstr(e, "packet length too long")) {
-        snprintf(out, n, "The server does not speak TLS on this port (try STARTTLS or another port)");
+        snprintf(out, n, tr("The server does not speak TLS on this port (try STARTTLS or another port)"));
     } else if (strstr(e, "No such file") || strstr(e, "not found")) {
-        snprintf(out, n, "openssl is not installed");
+        snprintf(out, n, tr("openssl is not installed"));
     } else {
         const char *l = e;
         const char *last = e;
@@ -50,7 +51,7 @@ void mailnet_explain(const char *e, char *out, size_t n)
                 last = l;
             l = nl + 1;
         }
-        snprintf(out, n, "The connection was closed%s%.*s", *last ? ": " : "", (int)strcspn(last, "\r\n"), last);
+        snprintf(out, n, tr("The connection was closed%s%.*s"), *last ? ": " : "", (int)strcspn(last, "\r\n"), last);
     }
 }
 
@@ -155,7 +156,7 @@ bool mailnet_connect_plain(const char *host, int port, int *fdp, bool *connectin
     char ps[16];
     snprintf(ps, sizeof(ps), "%d", port);
     if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) {
-        snprintf(err, en, "Cannot find that server (check the name)");
+        snprintf(err, en, tr("Cannot find that server (check the name)"));
         return false;
     }
     int fd = socket(res->ai_family, res->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -166,7 +167,7 @@ bool mailnet_connect_plain(const char *host, int port, int *fdp, bool *connectin
     int r = connect(fd, res->ai_addr, res->ai_addrlen);
     freeaddrinfo(res);
     if (r < 0 && errno != EINPROGRESS) {
-        snprintf(err, en, "The server refused the connection (is the port right?)");
+        snprintf(err, en, tr("The server refused the connection (is the port right?)"));
         close(fd);
         return false;
     }

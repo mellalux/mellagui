@@ -16,6 +16,7 @@
 #include "srvrules.h"
 #include "srvsess.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define LOGIN_MS 30000
 
@@ -80,7 +81,7 @@ bool srvsess_login(struct srvsess *s, const char *password, char *why, size_t n)
     char helper[PATH_MAX];
     helper_path(helper, sizeof(helper));
     if (access(helper, X_OK) != 0) {
-        snprintf(why, n, "%.200s is not there (make mellagui-server)", helper);
+        snprintf(why, n, tr("%.200s is not there (make mellagui-server)"), helper);
         return false;
     }
     const char *sudo = getenv("MELLAGUI_SUDO");
@@ -91,6 +92,8 @@ bool srvsess_login(struct srvsess *s, const char *password, char *why, size_t n)
         snprintf(why, n, "pipe: %s", strerror(errno));
         goto fail;
     }
+    char lang[LM_LANG_CODE_MAX];                                       /* (the helper speaks the window's language) */
+    snprintf(lang, sizeof(lang), "%s", lm_lang());
     pid_t pid = fork();
     if (pid < 0) {
         snprintf(why, n, "fork: %s", strerror(errno));
@@ -104,7 +107,7 @@ bool srvsess_login(struct srvsess *s, const char *password, char *why, size_t n)
         signal(SIGPIPE, SIG_DFL);
         signal(SIGCHLD, SIG_DFL);
         setenv("LC_ALL", "C", 1);
-        execlp(sudo, sudo, "-S", "-k", "-p", "Password: ", "--", helper, (char *)NULL);
+        execlp(sudo, sudo, "-S", "-k", "-p", "Password: ", "--", helper, strcmp(lang, "en") ? lang : (char *)NULL, (char *)NULL);
         fprintf(stderr, "sudo cannot be started: %s\n", strerror(errno));
         _exit(127);
     }
@@ -230,7 +233,7 @@ void srvsess_poll(struct srvsess *s, srv_event_fn event, void *user)
             if (write(s->in, SRV_HELLO "\n", strlen(SRV_HELLO) + 1) < 0) {}
             event(user, SE_LOGIN, 0, "", "", 0);
         } else if (s->nsaid && (strstr(s->said, "try again") || strstr(s->said, "ncorrect") || strstr(s->said, "uthentication failed"))) {
-            login_failed(s, "Wrong password", event, user);
+            login_failed(s, tr("Wrong password"), event, user);
             return;
         } else if (!open) {
             char why[300];
@@ -238,10 +241,10 @@ void srvsess_poll(struct srvsess *s, srv_event_fn event, void *user)
             if (!strncmp(t, "Password: ", 10))
                 t += 10;
             snprintf(why, sizeof(why), "%.*s", (int)strcspn(t, "\n"), t);
-            login_failed(s, why[0] ? why : err_open ? "sudo gave no answer" : "sudo refused", event, user);
+            login_failed(s, why[0] ? why : err_open ? tr("sudo gave no answer") : tr("sudo refused"), event, user);
             return;
         } else if (lm_mono_ms() - s->t0 > LOGIN_MS) {
-            login_failed(s, "sudo gave no answer", event, user);
+            login_failed(s, tr("sudo gave no answer"), event, user);
             return;
         } else {
             return;

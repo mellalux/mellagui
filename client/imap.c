@@ -29,6 +29,7 @@
 #include "mailnet.h"
 #include "util.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define IMAP_RMAX (96u << 20)           /* the most one response may be */
 #define IMAP_IDLE_MS 90000              /* a command that gets no word for this long: the line is dead */
@@ -595,7 +596,7 @@ static void login_done(struct imap *c, bool ok, const char *text, const struct i
     }
     if (!ok) {
         char t[360];
-        snprintf(t, sizeof(t), "The server refused the login%s%s", *text ? ": " : "", text);
+        snprintf(t, sizeof(t), tr("The server refused the login%s%s"), *text ? ": " : "", text);
         fail(c, t);
         return;
     }
@@ -609,7 +610,7 @@ static void login_cap_done(struct imap *c, bool ok, const char *text, const stru
     (void)ud;
     if (!ok) {
         char t[400];
-        snprintf(t, sizeof(t), "The server did not answer properly: %s", text);
+        snprintf(t, sizeof(t), tr("The server did not answer properly: %s"), text);
         fail(c, t);
         return;
     }
@@ -703,7 +704,7 @@ bool imap_open(struct imap *c, const char *host, int port, enum imap_security se
     }
     if (!ok) {
         if (!c->err[0])
-            snprintf(c->err, sizeof(c->err), "Cannot start the connection");
+            snprintf(c->err, sizeof(c->err), tr("Cannot start the connection"));
         c->state = IMAP_DEAD;
         return false;
     }
@@ -870,12 +871,12 @@ bool imap_pump(struct imap *c)
             reap(c);
             char why[400];
             if (c->err[0] && c->state != IMAP_DEAD) {
-                snprintf(why, sizeof(why), "The server closed the connection: %s", c->err);
+                snprintf(why, sizeof(why), tr("The server closed the connection: %s"), c->err);
                 c->err[0] = 0;
             } else {
                 mailnet_explain(c->ebuf, why, sizeof(why));
                 if (!c->pid && !c->ebuf[0])
-                    snprintf(why, sizeof(why), "The server closed the connection");
+                    snprintf(why, sizeof(why), tr("The server closed the connection"));
             }
             fail(c, why);
             return true;
@@ -889,7 +890,7 @@ bool imap_pump(struct imap *c)
         if (c->ebuf[0])
             mailnet_explain(c->ebuf, why, sizeof(why));
         else
-            snprintf(why, sizeof(why), "The server did not answer");
+            snprintf(why, sizeof(why), tr("The server did not answer"));
         fail(c, why);
         return true;
     }

@@ -53756,6 +53756,29 @@ class TestLang(Base):
         with self.assertRaises(RuntimeError):
             ctl.cmd('settings language nothere')
 
+    def test_open_programs_change_at_once(self):
+        """A window that is open takes the new language: a title given once to wlwin_open (calendar), a title the program
+        makes itself (disk usage)."""
+        conf = os.path.join(tmp, 'live-lang.conf')
+        with open(conf, 'w') as f:
+            f.write('[language]\nname = et\n')
+        _, ctl, _ = self.private_compositor('mellagui-live', '--config', conf,
+                                            '--exec', '%s & exec %s %s' % (os.path.join(ROOT, 'build', 'mellagui-calendar'),
+                                                                         os.path.join(ROOT, 'build', 'mellagui-du'), tmp))
+
+        def becomes(*want):
+            for _ in range(250):
+                got = {w['title'].split(' - ')[-1] for w in ctl.windows()['windows']}
+                if got == set(want):
+                    break
+                time.sleep(0.02)
+            self.assertEqual(got, set(want))
+        becomes('Kalender', 'Kettakasutus')
+        ctl.cmd('settings language en')
+        becomes('Calendar', 'Disk usage')
+        ctl.cmd('settings language et')
+        becomes('Kalender', 'Kettakasutus')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

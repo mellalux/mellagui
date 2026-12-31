@@ -27,8 +27,8 @@ their switches, shortcuts list, timer, screenshot (`SCOPE` in `tools/i18n.py`; a
 marked). Of the applications: the file manager (with the network drives), editor, viewer, archiver, disk usage, terminal,
 and the games solitaire, mahjong, sokoban, reversi, tetris, Nine Lives, Rooftop Tom, chess, draughts, gomoku. Also the PDF viewer, scanning,
 screen recorder, camera, Bluetooth, monitor, processes and services, login screen, weather, stocks, music, photos and
-equalizer. Still English: mail, Paint, Draw, the server settings, network cameras (cctv), TV, smart home, synth, blocks,
-the cellar. What is sent to Claude by the games (the prompts) stays English: not on screen. Left English on
+equalizer. Then mail, Paint, Draw, the server settings (with its helper), network cameras (cctv), TV, smart home, synth,
+Blocks and the cellar (with its editor). What is sent to Claude by the games (the prompts) stays English: not on screen. Left English on
 purpose: logs, `--help` and other command line output, the control socket, protocol errors, comments written into
 configuration files; also not marked: the error texts of the file format readers (`NOT_GUI` in `tools/i18n.py`), and
 messages that come from other programs (lpstat, CUPS).
@@ -41,8 +41,12 @@ gaze button label) is stored in English. A plural is `trn()`, never an "%s" for 
 **Width**: a translated text is often longer. Where a button or a column has a fixed width, measure the text
 (`pill_w` in the calculator, the label column of About, the session dialog's names).
 
-A window title that stays goes into `wlwin.title_key` after `wlwin_open` (it follows a change of language); any other
-kept translated string is redone in `wlwin_ops.look`. The program selftests compare English: run them with
+**A change of language reaches open programs at once** (the `look` event). The title given to `wlwin_open` (English)
+follows by itself. A title the program makes (a file's name in it) is set with `wlwin_set_title` and made again in
+`wlwin_ops.look`, as is any other kept translated string. A program with a window of its own, not `wlwin` (the terminal),
+has to call `lm_lang_reset()` before it loads the config again. Text already written (a status message, a history line)
+and a name a program gave something ("Layer 1") keep the language they were written in. `mellagui-server-helper` gets the
+language as its argument when it starts (it does not read the user's config) and keeps it. Test: `TestLang`. The program selftests compare English: run them with
 `MELLAGUI_LANG=en` inside a session that uses another language.
 
 ## Where a table's text gets translated

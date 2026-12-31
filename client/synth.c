@@ -1,6 +1,7 @@
 /* synth.c - see synth.h. */
 #include "synth.h"
 #include "sf2.h"
+#include "../src/lang.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -186,7 +187,7 @@ void synth_free(struct synth *s) { free(s); }
 
 const char *synth_inst_name(int inst)
 {
-    static const char *const names[SYNTH_INSTRUMENTS] = { "E-Piano", "Piano", "Organ" };
+    static const char *const names[SYNTH_INSTRUMENTS] = { "E-Piano", N_("Piano"), N_("Organ") };
     return inst >= 0 && inst < SYNTH_INSTRUMENTS ? names[inst] : "";
 }
 

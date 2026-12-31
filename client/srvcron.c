@@ -1,4 +1,5 @@
 #include "srvcron.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -202,7 +203,7 @@ int srv_cron_parse_spool(const char *text, struct srv_cron *out, int max)
         if (n >= 3 && l[0] == '@' && l[1] == '@') {
             if (sec && k < max) {
                 char file[100];
-                snprintf(file, sizeof(file), "crontab of %s", user);
+                snprintf(file, sizeof(file), tr("crontab of %s"), user);
                 k += parse(sec, (size_t)(l - sec), file, user, out + k, max - k);
             }
             snprintf(user, sizeof(user), "%.*s", (int)(n - 2 < 31 ? n - 2 : 31), l + 2);
@@ -212,7 +213,7 @@ int srv_cron_parse_spool(const char *text, struct srv_cron *out, int max)
     }
     if (sec && k < max) {
         char file[100];
-        snprintf(file, sizeof(file), "crontab of %s", user);
+        snprintf(file, sizeof(file), tr("crontab of %s"), user);
         k += parse(sec, strlen(sec), file, user, out + k, max - k);
     }
     return k;
@@ -230,29 +231,29 @@ static int is_num(const char *s)
 
 void srv_cron_describe(const char *when, char *out, size_t n)
 {
-    static const char *const DAYS[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
+    static const char *const DAYS[] = { N_("Sunday"), N_("Monday"), N_("Tuesday"), N_("Wednesday"), N_("Thursday"), N_("Friday"), N_("Saturday"), N_("Sunday") };
     if (!strcmp(when, "@reboot")) {
-        snprintf(out, n, "at start-up");
+        snprintf(out, n, tr("at start-up"));
         return;
     }
     if (!strcmp(when, "@hourly")) {
-        snprintf(out, n, "every hour");
+        snprintf(out, n, tr("every hour"));
         return;
     }
     if (!strcmp(when, "@daily") || !strcmp(when, "@midnight")) {
-        snprintf(out, n, "every day at 00:00");
+        snprintf(out, n, tr("every day at 00:00"));
         return;
     }
     if (!strcmp(when, "@weekly")) {
-        snprintf(out, n, "every Sunday at 00:00");
+        snprintf(out, n, tr("every Sunday at 00:00"));
         return;
     }
     if (!strcmp(when, "@monthly")) {
-        snprintf(out, n, "on the 1st of every month at 00:00");
+        snprintf(out, n, tr("on the 1st of every month at 00:00"));
         return;
     }
     if (!strcmp(when, "@yearly") || !strcmp(when, "@annually")) {
-        snprintf(out, n, "every year on 1 January at 00:00");
+        snprintf(out, n, tr("every year on 1 January at 00:00"));
         return;
     }
     char f[5][24];
@@ -264,32 +265,32 @@ void srv_cron_describe(const char *when, char *out, size_t n)
     int m = is_num(f[0]) ? atoi(f[0]) : -1, h = is_num(f[1]) ? atoi(f[1]) : -1;
     if (rest_star && !strcmp(f[4], "*")) {
         if (!strcmp(f[0], "*") && !strcmp(f[1], "*")) {
-            snprintf(out, n, "every minute");
+            snprintf(out, n, tr("every minute"));
             return;
         }
         if (!strncmp(f[0], "*/", 2) && is_num(f[0] + 2) && !strcmp(f[1], "*")) {
-            snprintf(out, n, "every %s minutes", f[0] + 2);
+            snprintf(out, n, tr("every %s minutes"), f[0] + 2);
             return;
         }
         if (m >= 0 && m < 60 && !strcmp(f[1], "*")) {
-            snprintf(out, n, "every hour at :%02d", m);
+            snprintf(out, n, tr("every hour at :%02d"), m);
             return;
         }
         if (m >= 0 && m < 60 && !strncmp(f[1], "*/", 2) && is_num(f[1] + 2)) {
-            snprintf(out, n, "every %s hours at :%02d", f[1] + 2, m);
+            snprintf(out, n, tr("every %s hours at :%02d"), f[1] + 2, m);
             return;
         }
         if (m >= 0 && m < 60 && h >= 0 && h < 24) {
-            snprintf(out, n, "every day at %02d:%02d", h, m);
+            snprintf(out, n, tr("every day at %02d:%02d"), h, m);
             return;
         }
     }
     if (rest_star && m >= 0 && m < 60 && h >= 0 && h < 24 && is_num(f[4]) && atoi(f[4]) <= 7) {
-        snprintf(out, n, "every %s at %02d:%02d", DAYS[atoi(f[4])], h, m);
+        snprintf(out, n, tr("every %s at %02d:%02d"), tr(DAYS[atoi(f[4])]), h, m);
         return;
     }
     if (m >= 0 && m < 60 && h >= 0 && h < 24 && is_num(f[2]) && !strcmp(f[3], "*") && !strcmp(f[4], "*")) {
-        snprintf(out, n, "on day %s of every month at %02d:%02d", f[2], h, m);
+        snprintf(out, n, tr("on day %s of every month at %02d:%02d"), f[2], h, m);
         return;
     }
     snprintf(out, n, "%s", when);

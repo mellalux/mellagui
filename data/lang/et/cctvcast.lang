@@ -1,0 +1,13 @@
+# MellaGUI: eesti keel, cctvcast
+
+"ffmpeg stopped" = "ffmpeg peatus"
+"ffmpeg could not be started" = "ffmpeg'i ei saanud käivitada"
+"ffmpeg stopped (is libx264 in it?)" = "ffmpeg peatus (kas selles on libx264?)"
+" NOT SENT" = " EI SAADETUD"
+"This computer is not on the TV's network" = "See arvuti pole teleri võrgus"
+"Port %d is taken (is a camera on a TV already?)" = "Port %d on hõivatud (kas mõni kaamera on juba teleris?)"
+"The camera: %s" = "Kaamera: %s"
+"The camera sent something that is not understood" = "Kaamera saatis midagi arusaamatut"
+"The connection to the camera was lost" = "Ühendus kaameraga katkes"
+"No picture comes from the camera" = "Kaamerast ei tule pilti"
+"The TV could not reach this computer. The firewall must let it in: sudo ufw allow from %s to any port %s proto tcp" = "Teler ei saanud selle arvutiga ühendust. Tulemüür peab selle sisse laskma: sudo ufw allow from %s to any port %s proto tcp"

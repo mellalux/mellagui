@@ -767,6 +767,13 @@ static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
         w->ops->menu(w, -1);
 }
 
+void wlwin_set_title(struct wlwin *w, const char *title)
+{
+    w->title_key = NULL;
+    if (w->toplevel)
+        WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = title });
+}
+
 void wlwin_reload_look(uint32_t generation)
 {
     static bool seen;
@@ -971,6 +978,8 @@ int wlwin_open(struct wlwin *w, const char *title, const char *app_id, int def_w
     w->toplevel = wlc_alloc(w->c, &lm_xdg_toplevel_interface, toplevel_event, w);
     WLC_SEND(w->c, w->xsurface, LM_XDG_SURFACE_REQ_GET_TOPLEVEL, { .n = w->toplevel });
     WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = tr(title) });
+    snprintf(w->title_own, sizeof(w->title_own), "%s", title);
+    w->title_key = w->title_own;
     WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_APP_ID, { .s = app_id });
     if (w->want_fullscreen)
         WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_FULLSCREEN, { .o = 0 });

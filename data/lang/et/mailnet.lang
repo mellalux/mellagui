@@ -1,0 +1,9 @@
+# MellaGUI: eesti keel, mailnet
+
+"The server's certificate is not trusted (%s)" = "Serveri sert pole usaldusväärne (%s)"
+"The server's certificate is not for this host name" = "Serveri sert pole selle hostinime jaoks"
+"The server refused the connection (is the port right?)" = "Server keeldus ühendusest (kas port on õige?)"
+"Cannot find that server (check the name)" = "Seda serverit ei leitud (kontrolli nime)"
+"The server does not speak TLS on this port (try STARTTLS or another port)" = "Server ei räägi sellel pordil TLS-i (proovi STARTTLS-i või muud porti)"
+"openssl is not installed" = "openssl pole paigaldatud"
+"The connection was closed%s%.*s" = "Ühendus suleti%s%.*s"

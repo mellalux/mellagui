@@ -1,0 +1,10 @@
+# MellaGUI: eesti keel, cctvarch
+
+"the folder cannot be made" = "kausta ei saa teha"
+"no file can be made in the folder" = "kausta ei saa faili teha"
+"the file cannot be written (is the disk full?)" = "faili ei saa kirjutada (kas ketas on täis?)"
+"the file has no picture" = "failis pole pilti"
+"ffmpeg could not make the file" = "ffmpeg ei saanud faili teha"
+"no name is free for the file" = "faili jaoks pole ühtki vaba nime"
+"the file cannot be given its name" = "failile ei saa nime anda"
+"the camera did not answer" = "kaamera ei vastanud"

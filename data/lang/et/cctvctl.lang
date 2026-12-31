@@ -1,0 +1,15 @@
+# MellaGUI: eesti keel, cctvctl
+
+"The camera could not be told to stop moving" = "Kaamerale ei saanud öelda, et ta liikumise lõpetaks"
+"The camera did not answer" = "Kaamera ei vastanud"
+"Saved; the camera wants to be restarted for it" = "Salvestatud; kaamera tahab selleks taaskäivitust"
+"The camera did not take the setting" = "Kaamera ei võtnud seadet vastu"
+"The camera did not take the volume" = "Kaamera ei võtnud helitugevust vastu"
+"The camera's clock is set" = "Kaamera kell on seatud"
+"The camera did not take the time" = "Kaamera ei võtnud aega vastu"
+"The camera is restarting" = "Kaamera taaskäivitub"
+"The camera did not take the order to restart" = "Kaamera ei võtnud taaskäivituse käsku vastu"
+"The camera does not move that way" = "Kaamera nii ei liigu"
+"This view is now position %s" = "See vaade on nüüd asend %s"
+"Going to position %s" = "Liigun asendisse %s"
+"The camera did not take the position" = "Kaamera ei võtnud asendit vastu"

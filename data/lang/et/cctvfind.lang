@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, cctvfind
+
+"It works: the camera let us in." = "Töötab: kaamera lasi meid sisse."
+"The connection failed" = "Ühendus nurjus"
+"MELLAGUI_CCTV_SCAN is not understood" = "MELLAGUI_CCTV_SCAN on arusaamatu"
+"The network cannot be looked at: %s" = "Võrku ei saa vaadata: %s"
+"This computer is on no local network" = "See arvuti pole üheski kohtvõrgus"

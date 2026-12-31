@@ -1,0 +1,12 @@
+# MellaGUI: eesti keel, dvrip
+
+"cannot connect to %s: %s" = "ei saa ühendust: %s: %s"
+"wrong password" = "vale parool"
+"unknown user" = "tundmatu kasutaja"
+"unknown user, or the account is locked" = "tundmatu kasutaja või konto on lukus"
+"this computer is blocked by the camera" = "kaamera on selle arvuti blokeerinud"
+"the camera refused the login" = "kaamera keeldus sisselogimisest"
+"no answer to the login" = "sisselogimisele ei vastatud"
+"the camera did not give the %s stream (code %lld)" = "kaamera ei andnud voogu %s (kood %lld)"
+"the camera did not take the sound (code %lld)" = "kaamera ei võtnud heli vastu (kood %lld)"
+"the camera did not give the file (code %lld)" = "kaamera ei andnud faili (kood %lld)"

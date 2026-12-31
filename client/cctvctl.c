@@ -13,6 +13,7 @@
 
 #include "json.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define QUEUE 32
 #define IDLE_MS 60000                   /* a session with nothing to do is closed after this */
@@ -98,7 +99,7 @@ static void stop_now(struct cctv_ctl *c)
             poll(NULL, 0, 200);
     }
     if (r != 0)
-        say(c, "The camera could not be told to stop moving");
+        say(c, tr("The camera could not be told to stop moving"));
     c->moving[0] = 0;
 }
 
@@ -145,7 +146,7 @@ static bool query(struct cctv_ctl *c)
     free(reply);
     if (r < 0) {
         dv_close(&c->s);
-        say(c, "The camera did not answer");
+        say(c, tr("The camera did not answer"));
         return false;
     }
     pthread_mutex_lock(&c->lock);
@@ -174,9 +175,9 @@ static void change(struct cctv_ctl *c, const char *name, const char *key, const 
     if (r < 0)
         dv_close(&c->s);
     if (r == 603)
-        say(c, "Saved; the camera wants to be restarted for it");
+        say(c, tr("Saved; the camera wants to be restarted for it"));
     else if (r != 0)
-        say(c, "The camera did not take the setting");
+        say(c, tr("The camera did not take the setting"));
     query(c);
 }
 
@@ -210,7 +211,7 @@ static void set_volume(struct cctv_ctl *c, int volume)
         c->view.serial++;
         pthread_mutex_unlock(&c->lock);
     } else {
-        say(c, "The camera did not take the volume");
+        say(c, tr("The camera did not take the volume"));
         query(c);
     }
 }
@@ -299,7 +300,7 @@ static bool setup_query(struct cctv_ctl *c)
     free(reply);
     if (r < 0) {
         dv_close(&c->s);
-        say(c, "The camera did not answer");
+        say(c, tr("The camera did not answer"));
         return false;
     }
     pthread_mutex_lock(&c->lock);
@@ -334,9 +335,9 @@ static void setup_change(struct cctv_ctl *c, int which, int value)
     if (r < 0)
         dv_close(&c->s);
     if (r == 603)
-        say(c, "Saved; the camera wants to be restarted for it");
+        say(c, tr("Saved; the camera wants to be restarted for it"));
     else if (r != 0)
-        say(c, "The camera did not take the setting");
+        say(c, tr("The camera did not take the setting"));
     setup_query(c);
 }
 
@@ -352,7 +353,7 @@ static void set_clock(struct cctv_ctl *c)
     int r = dv_command(&c->s, "OPTimeSetting", text, -1);
     if (r < 0)
         dv_close(&c->s);
-    say(c, r == 0 ? "The camera's clock is set" : "The camera did not take the time");
+    say(c, r == 0 ? tr("The camera's clock is set") : tr("The camera did not take the time"));
     setup_query(c);
 }
 
@@ -363,7 +364,7 @@ static void restart(struct cctv_ctl *c)
         return;
     int r = dv_command(&c->s, "OPMachine", "{\"Action\":\"Reboot\"}", -1);
     dv_close(&c->s);                        /* (it goes away) */
-    say(c, r == 0 ? "The camera is restarting" : "The camera did not take the order to restart");
+    say(c, r == 0 ? tr("The camera is restarting") : tr("The camera did not take the order to restart"));
 }
 
 static void do_op(struct cctv_ctl *c, const struct op *o)
@@ -377,7 +378,7 @@ static void do_op(struct cctv_ctl *c, const struct op *o)
         c->move_ms = lm_mono_ms();
         r = command(c, o->text, PRESET_START);
         if (r > 0) {
-            say(c, "The camera does not move that way");
+            say(c, tr("The camera does not move that way"));
             c->moving[0] = 0;
         } else if (r < 0) {
             stop_now(c);                    /* (it may have heard the command all the same) */
@@ -398,10 +399,10 @@ static void do_op(struct cctv_ctl *c, const struct op *o)
         }
         if (r == 0) {
             char m[80];
-            snprintf(m, sizeof(m), o->kind == OP_SAVE ? "This view is now position %s" : "Going to position %s", text);
+            snprintf(m, sizeof(m), o->kind == OP_SAVE ? tr("This view is now position %s") : tr("Going to position %s"), text);
             say(c, m);
         } else if (r > 0) {
-            say(c, "The camera did not take the position");
+            say(c, tr("The camera did not take the position"));
         }
         break;
     case OP_NIGHT:

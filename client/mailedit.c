@@ -21,6 +21,7 @@
 #include "wlclip.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define ME_MAX 200000
 #define ME_UNDO 100

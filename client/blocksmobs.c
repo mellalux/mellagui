@@ -1,6 +1,7 @@
 /* blocksmobs.c - goblins, workers and soldiers in a block world. See blocksmobs.h. */
 #include "blocksmobs.h"
 #include "blocksview.h"
+#include "../src/lang.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -35,12 +36,12 @@
 
 static const struct bl_weapon_info k_weapons[BL_WP_COUNT] = {
 	/*  name        dmg   reach  cool   keep splash  shot            chief: dmg cool keep */
-	{ "sword",      4.0f,  3.6f, 0.40f,  3.0f, 0.0f, -1,             3.0f, 1.0f, 2.0f },
-	{ "spear",      3.5f,  5.5f, 0.45f,  2.5f, 0.0f, -1,             3.0f, 1.1f, 2.0f },
-	{ "war hammer", 9.0f,  3.2f, 0.90f, 10.0f, 0.0f, -1,             6.0f, 1.6f, 5.0f },
-	{ "bow",        4.0f, 30.0f, 0.80f,  1.0f, 0.0f, BL_SHOT_ARROW,  3.0f, 1.8f, 1.0f },
-	{ "fire staff", 7.0f, 26.0f, 1.40f,  8.0f, 3.0f, BL_SHOT_FIRE,   4.0f, 2.8f, 4.0f },
-	{ "laser",      2.0f, 44.0f, 0.15f,  1.2f, 0.0f, BL_SHOT_LASER,  3.0f, 1.2f, 2.0f },
+	{ N_("sword"),      4.0f,  3.6f, 0.40f,  3.0f, 0.0f, -1,             3.0f, 1.0f, 2.0f },
+	{ N_("spear"),      3.5f,  5.5f, 0.45f,  2.5f, 0.0f, -1,             3.0f, 1.1f, 2.0f },
+	{ N_("war hammer"), 9.0f,  3.2f, 0.90f, 10.0f, 0.0f, -1,             6.0f, 1.6f, 5.0f },
+	{ N_("bow"),        4.0f, 30.0f, 0.80f,  1.0f, 0.0f, BL_SHOT_ARROW,  3.0f, 1.8f, 1.0f },
+	{ N_("fire staff"), 7.0f, 26.0f, 1.40f,  8.0f, 3.0f, BL_SHOT_FIRE,   4.0f, 2.8f, 4.0f },
+	{ N_("laser"),      2.0f, 44.0f, 0.15f,  1.2f, 0.0f, BL_SHOT_LASER,  3.0f, 1.2f, 2.0f },
 };
 
 const struct bl_weapon_info *bl_weapon(int weapon)

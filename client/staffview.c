@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "font.h"
+#include "../src/lang.h"
 
 #define PAPER 0xf2eee1u
 #define INK 0x23262eu
@@ -865,7 +866,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                 stroke(p, x, above, arc, 5, 0.14, INK);
                 ellipse(p, x, above - (int)(0.2 * p->s), 0.17 * p->s, 0.17 * p->s, INK);
             } else if (nt->art & SCORE_TRILL) {
-                wlwin_text_sized(w, x - (int)(0.6 * p->s), above - (int)(0.9 * p->s), "tr", p->s / 10.0, true, 0x5a3a9au, 40);
+                wlwin_text_sized(w, x - (int)(0.6 * p->s), above - (int)(0.9 * p->s), tr("tr"), p->s / 10.0, true, 0x5a3a9au, 40);
             } else if (nt->art & (SCORE_TURN | SCORE_ITURN)) {         /* a lying S (an inverted turn: with a stroke through it) */
                 static const double sw[6][2] = { { -0.9, 0.1 }, { -0.5, 0.65 }, { -0.05, 0.45 }, { 0.05, 0.05 }, { 0.5, -0.1 }, { 0.9, 0.45 } };
                 stroke(p, x, above, sw, 6, 0.14, INK);
@@ -978,7 +979,7 @@ void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score 
                 }
             }
             if (new_ramp)
-                wlwin_text_sized(w, x + 2 + (int)(1.6 * p.s), p.treble - (int)(6 * p.s), ramp > 0 ? "accel." : "rit.", 0.85, true, 0xa03a00u, 80);
+                wlwin_text_sized(w, x + 2 + (int)(1.6 * p.s), p.treble - (int)(6 * p.s), ramp > 0 ? tr("accel.") : tr("rit."), 0.85, true, 0xa03a00u, 80);
             if (new_bpm) {
                 char tp[16];
                 snprintf(tp, sizeof(tp), "= %d", bpm);
@@ -1000,7 +1001,7 @@ void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score 
         int x = now + (int)(k->tick * ppt) - scroll - (int)(1.2 * p.s);
         int y0 = p.treble - (int)(4 * p.s), h = (int)(4 * p.s), y1 = p.bass - (int)(4 * p.s), y2 = p.pedal - (int)(4 * p.s);
         if (k->kind >= MARK_SEGNO) {                                /* jumps: words under the staves, at the bar's start, or ending at its closing line */
-            static const char *const word[] = { "Segno", "Coda", "Fine", "D.C.", "D.S.", "To Coda" };
+            static const char *const word[] = { N_("Segno"), N_("Coda"), N_("Fine"), N_("D.C."), N_("D.S."), N_("To Coda") };
             const char *t = word[k->kind - MARK_SEGNO];
             int tw = (int)(strlen(t) * 7.2 * 0.95) + 6, y = lowest(&p) + (int)(0.7 * p.s);
             int tx = k->kind <= MARK_CODA ? x + 5 : x - tw;

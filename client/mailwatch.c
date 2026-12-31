@@ -5,6 +5,7 @@
 #include "deskcard.h"
 #include "mailoauth.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -251,7 +252,7 @@ static void on_unread_rows(struct imap *im, bool ok, const char *text, const str
             continue;
         b->list[b->nlist].uid = m.uid;
         plain(b->list[b->nlist].from, sizeof(b->list[0].from), m.from && *m.from ? m.from : m.from_addr);
-        plain(b->list[b->nlist].subject, sizeof(b->list[0].subject), m.subject && *m.subject ? m.subject : "(no subject)");
+        plain(b->list[b->nlist].subject, sizeof(b->list[0].subject), m.subject && *m.subject ? m.subject : tr("(no subject)"));
         b->nlist++;
         imap_msg_free(&m);
     }
@@ -361,10 +362,10 @@ static void on_followup(struct imap *im, bool ok, const char *text, const struct
     key_of(&b->a, key, sizeof(key));
     if (ok && !n && g_tell) {
         char title[260];
-        snprintf(title, sizeof(title), "%sNo answer yet", g_n > 1 ? b->a.name : "");
+        snprintf(title, sizeof(title), tr("%sNo answer yet"), g_n > 1 ? b->a.name : "");
         if (g_n > 1)
-            snprintf(title, sizeof(title), "%.80s: No answer yet", b->a.name);
-        notify(title, b->fu_subj[0] ? b->fu_subj : "(no subject)", b->a.index, 0, b->a.color);
+            snprintf(title, sizeof(title), tr("%.80s: No answer yet"), b->a.name);
+        notify(title, b->fu_subj[0] ? b->fu_subj : tr("(no subject)"), b->a.index, 0, b->a.color);
     }
     if (ok)
         fu_drop(key, b->fu_id);
@@ -434,7 +435,7 @@ static void on_looked(struct imap *im, bool ok, const char *text, const struct i
                 if (m.uid > newest)
                     newest = m.uid;
                 snprintf(who, sizeof(who), "%.119s", m.from && *m.from ? m.from : m.from_addr ? m.from_addr : "?");
-                snprintf(what, sizeof(what), "%.199s", m.subject && *m.subject ? m.subject : "(no subject)");
+                snprintf(what, sizeof(what), "%.199s", m.subject && *m.subject ? m.subject : tr("(no subject)"));
                 size_t l = strlen(list);
                 if (l + 8 < sizeof(list))
                     snprintf(list + l, sizeof(list) - l, "%s%.40s: %.60s", l ? "; " : "", who, what);
@@ -451,9 +452,9 @@ static void on_looked(struct imap *im, bool ok, const char *text, const struct i
     char title[220];
     const char *at = g_n > 1 ? b->a.name : "";
     if (n == 1)
-        snprintf(title, sizeof(title), "%s%s%.100s", at, *at ? ": " : "New mail from ", who);
+        snprintf(title, sizeof(title), "%s%s%.100s", at, *at ? ": " : tr("New mail from "), who);
     else
-        snprintf(title, sizeof(title), "%s%s%d new messages", at, *at ? ": " : "", n);
+        snprintf(title, sizeof(title), tr("%s%s%d new messages"), at, *at ? ": " : "", n);
     notify(title, n == 1 ? what : list, b->a.index, newest, b->a.color);
 }
 

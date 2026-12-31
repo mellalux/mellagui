@@ -24,6 +24,7 @@
 #include "cctvtalk.h"
 #include "dvrip.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define MAX_WATCHED CCTV_MAX
 
@@ -462,8 +463,8 @@ static void mail_child(const struct alert *m)
     run_wait(argv, &status);
     if (status < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) {
         char title[96];
-        snprintf(title, sizeof(title), "Camera %s", m->camera);
-        notify(title, "The mail could not be sent", NULL);
+        snprintf(title, sizeof(title), tr("Camera %s"), m->camera);
+        notify(title, tr("The mail could not be sent"), NULL);
     }
     if (dir[0]) {
         for (int i = 0; i < CCTV_SERIES; i++)
@@ -540,7 +541,7 @@ static void mail_gone(struct watched *w, const struct cctv_want *want, const cha
     char when[32], date[32], subject[128], text[200];
     clock_text(w->gone_at, "%H:%M:%S", when, sizeof(when));
     clock_text(w->gone_at, "%d.%m.%Y", date, sizeof(date));
-    snprintf(subject, sizeof(subject), w->by_path ? "Camera %s: the person left, %s %s" : "Camera %s: no person seen since %s %s", w->t.name, date, when);
+    snprintf(subject, sizeof(subject), w->by_path ? tr("Camera %s: the person left, %s %s") : tr("Camera %s: no person seen since %s %s"), w->t.name, date, when);
     snprintf(text, sizeof(text), "%s\n", subject);
     struct alert m = { .camera = w->t.name, .to = want->mail, .subject = subject, .text = text, .ffmpeg = ffmpeg, .film = w->film[0] ? w->film : NULL,
                        .from = from > 0 ? from : 0, .len = len };
@@ -565,8 +566,8 @@ static void mail_due(struct watched *w, const struct cctv_want *want, const char
         bool picture = s.state == CCTV_DONE && s.file[0];
         char when[32], subject[128], text[256];
         clock_text(w->mail_since, "%d.%m.%Y %H:%M", when, sizeof(when));
-        snprintf(subject, sizeof(subject), "Camera %s: a person at %s", w->t.name, when);
-        snprintf(text, sizeof(text), "The camera %s saw a person (%s).%s\n", w->t.name, when, picture ? "" : " No picture could be taken.");
+        snprintf(subject, sizeof(subject), tr("Camera %s: a person at %s"), w->t.name, when);
+        snprintf(text, sizeof(text), tr("The camera %s saw a person (%s).%s\n"), w->t.name, when, picture ? "" : tr(" No picture could be taken."));
         struct alert m = { .camera = w->t.name, .to = want->mail, .subject = subject, .text = text, .picture = picture ? s.file : NULL };
         mail_send(&m);
     } else {
@@ -597,7 +598,7 @@ static void tell(const char *camera, const char *text, const char *sound, bool m
 {
     char title[96], body[256], name[40], action[64];
     snprintf(action, sizeof(action), "cctv/%s", camera);
-    snprintf(title, sizeof(title), "Camera %s", camera);
+    snprintf(title, sizeof(title), tr("Camera %s"), camera);
     snprintf(name, sizeof(name), "%s", sound);
     for (char *p = name; *p; p++)
         if (*p == '_')
@@ -642,14 +643,14 @@ static void camera_there(struct watched *w, const struct cctv_want *want, const 
         w->down_since = now;
     } else if (!w->told_lost && now - w->down_since >= (env && atoi(env) > 0 ? atoi(env) : CCTV_LOST_MS)) {
         w->told_lost = lost = true;
-        tell(w->t.name, "The camera cannot be reached", "", false);
+        tell(w->t.name, tr("The camera cannot be reached"), "", false);
     }
     if ((!back && !lost) || cctv_home(conf))
         return;
     char when[32], subject[128], text[256];
     clock_text(lost ? w->down_since : now, "%d.%m.%Y %H:%M", when, sizeof(when));
-    snprintf(subject, sizeof(subject), lost ? "Camera %s cannot be reached since %s" : "Camera %s is back, %s", w->t.name, when);
-    snprintf(text, sizeof(text), "%s\n%s", subject, lost && w->last[0] ? "The picture is the last one kept of it, at most 10 minutes older than that.\n" : "");
+    snprintf(subject, sizeof(subject), lost ? tr("Camera %s cannot be reached since %s") : tr("Camera %s is back, %s"), w->t.name, when);
+    snprintf(text, sizeof(text), "%s\n%s", subject, lost && w->last[0] ? tr("The picture is the last one kept of it, at most 10 minutes older than that.\n") : "");
     struct alert m = { .camera = w->t.name, .to = want->mail, .subject = subject, .text = text, .picture = lost && w->last[0] ? w->last : NULL };
     mail_send(&m);
 }
@@ -726,9 +727,9 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
     *told = now;
     char text[160];
     if (motion)
-        snprintf(text, sizeof(text), "%s%s", human ? "A person is moving" : "Something is moving", h->want->record ? " - recording" : "");
+        snprintf(text, sizeof(text), "%s%s", human ? tr("A person is moving") : tr("Something is moving"), h->want->record ? " - recording" : "");
     else
-        snprintf(text, sizeof(text), "Alarm: %s", event);
+        snprintf(text, sizeof(text), tr("Alarm: %s"), event);
     tell(w->t.name, text, sound, motion);
 }
 
@@ -874,7 +875,7 @@ static void arrival_told(const struct heard *h, bool stranger, const char *text,
     const struct cctv_side *s = &h->want->side[stranger ? CCTV_STRANGER : CCTV_ARRIVING];
     const char *sound = quiet ? "" : s->sound;
     wlog("%s: %s, sound: %s%s", w->t.name, text, sound[0] ? sound : "none",
-         sound[0] || !s->sound[0] ? "" : " (the same one was just played)");
+         sound[0] || !s->sound[0] ? "" : tr(" (the same one was just played)"));
     if (s->notify)
         tell(w->t.name, text, sound, true);
     if (sound[0])
@@ -902,7 +903,7 @@ static void greet(const struct heard *h)
     } else {
         bool stranger = unknown && cctv_side_wanted(&h->want->side[CCTV_STRANGER]);
         if (!w->unseen || stranger)
-            arrival_told(h, stranger, stranger ? "A stranger is arriving" : unknown ? "Someone is arriving (not recognised)" : "Someone is arriving (no face seen)",
+            arrival_told(h, stranger, stranger ? tr("A stranger is arriving") : unknown ? tr("Someone is arriving (not recognised)") : tr("Someone is arriving (no face seen)"),
                          w->unseen && !strcmp(s_arrive(h), h->want->side[CCTV_STRANGER].sound));      /* (the same warning was just played) */
     }
     w->greet = w->unseen = false;
@@ -942,7 +943,7 @@ static void walked(const struct heard *h, int way)
         const char *sound = s->sound;
         wlog("%s: sound: %s", w->t.name, sound[0] ? sound : "none");
         if (s->notify)
-            tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", sound, true);
+            tell(w->t.name, way == CCTV_LEAVING ? tr("Someone is leaving") : tr("Someone is arriving"), sound, true);
         if (sound[0])
             sound_in_turn(h, sound);
         return;
@@ -1118,7 +1119,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 greet(&h);                  /* known: no need to know the way */
             } else if (w[i].greet && !w[i].unseen && now >= w[i].greet_by) {
                 w[i].unseen = true;
-                arrival_told(&h, false, "Someone is arriving (no face seen yet)", false);
+                arrival_told(&h, false, tr("Someone is arriving (no face seen yet)"), false);
             }
             mail_due(&w[i], &want[i], conf_path, now);
             mail_gone(&w[i], &want[i], conf_path, ffmpeg, now);
@@ -1160,10 +1161,10 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 cctv_lamp_off(w[i].lamp);
             int news = w[i].lamp ? cctv_lamp_news(w[i].lamp) : 0;
             if (news > 0)
-                tell(w[i].t.name, "Lamp switched on for a person", "", true);
+                tell(w[i].t.name, tr("Lamp switched on for a person"), "", true);
             else if (news < 0 && (!w[i].told_lamp || now - w[i].told_lamp >= CCTV_NOTIFY_EVERY_MS)) {
                 w[i].told_lamp = now;
-                tell(w[i].t.name, "The lamp could not be switched on", "", true);
+                tell(w[i].t.name, tr("The lamp could not be switched on"), "", true);
             }
             if (w[i].lamp && cctv_lamp_done(w[i].lamp)) {
                 cctv_lamp_free(w[i].lamp);
@@ -1194,7 +1195,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 w[i].refused = true;
                 wlog("%s: not watched, the login was refused: %s", w[i].t.name, err);
                 char title[96];
-                snprintf(title, sizeof(title), "Camera %s is not watched", w[i].t.name);
+                snprintf(title, sizeof(title), tr("Camera %s is not watched"), w[i].t.name);
                 notify(title, err, NULL);
                 continue;
             }

@@ -1,0 +1,6 @@
+# MellaGUI: eesti keel, mailwatch
+
+"%sNo answer yet" = "%sVeel pole vastust"
+"%.80s: No answer yet" = "%.80s: veel pole vastust"
+"New mail from " = "Uus kiri saatjalt "
+"%s%s%d new messages" = "%s%s%d uut kirja"

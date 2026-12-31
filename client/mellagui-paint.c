@@ -75,6 +75,7 @@
 #include "wltext.h"
 #include "wlwin.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define MAX_UNDO 32
 #define UNDO_BYTES (768u * 1024u * 1024u)
@@ -612,8 +613,8 @@ enum { GR_LINEAR, GR_RADIAL, GR_ANGLE, GR_DIAMOND, GR_MIRRORED, GR_SHAPES };
 enum { GR_ONCE, GR_REPEAT, GR_PINGPONG, GR_REPEATS };
 #define MAX_STOPS 16
 #define GR_END 10000                                                    /* a stop's place: 0 .. GR_END along the line; the first is at 0, the last at the end */
-static const char *const GR_SHAPE_NAMES[GR_SHAPES] = { "Linear", "Radial", "Angle", "Diamond", "Mirrored" };
-static const char *const GR_REPEAT_NAMES[GR_REPEATS] = { "Once", "Repeat", "Ping-pong" };
+static const char *const GR_SHAPE_NAMES[GR_SHAPES] = { N_("Linear"), N_("Radial"), N_("Angle"), N_("Diamond"), N_("Mirrored") };
+static const char *const GR_REPEAT_NAMES[GR_REPEATS] = { N_("Once"), N_("Repeat"), N_("Ping-pong") };
 
 struct gstop { int pos; uint32_t c; int src; };
 struct grad { int n, shape, repeat; struct gstop s[MAX_STOPS]; };       /* (all ints: it is compared byte for byte) */
@@ -711,7 +712,7 @@ static void gradient_commit(struct pix *dst, const struct pix *before, struct ir
 }
 
 /* The ready made colours. */
-static const char *const GR_PRESET_MENU = "Pen colour to second colour\nPen colour to clear\nBlack to white\nRainbow\nSunset\nSky\nFire\nOcean\nSteel\nGold";
+static const char *const GR_PRESET_MENU = N_("Pen colour to second colour\nPen colour to clear\nBlack to white\nRainbow\nSunset\nSky\nFire\nOcean\nSteel\nGold");
 #define GR_PRESETS 10
 static void grad_preset(struct grad *g, int which)
 {
@@ -786,7 +787,7 @@ static bool grad_parse(struct grad *g, const char *v)
 /* ---- effects and changes of the whole picture ------------------------------------------------------------------------------------ */
 
 enum fx { FX_GRAY, FX_SEPIA, FX_INVERT, FX_BRIGHTER, FX_DARKER, FX_MORE_CONTRAST, FX_LESS_CONTRAST, FX_BLUR, FX_SHARPEN, FX_PIXELATE, FX_EMBOSS, FX_EDGES, FX_NOISE, FX_COUNT };
-static const char *const FX_NAMES[FX_COUNT] = { "Grayscale", "Sepia", "Invert", "Brighter", "Darker", "More contrast", "Less contrast", "Blur", "Sharpen", "Pixelate", "Emboss", "Edges", "Noise" };
+static const char *const FX_NAMES[FX_COUNT] = { N_("Grayscale"), N_("Sepia"), N_("Invert"), N_("Brighter"), N_("Darker"), N_("More contrast"), N_("Less contrast"), N_("Blur"), N_("Sharpen"), N_("Pixelate"), N_("Emboss"), N_("Edges"), N_("Noise") };
 static const char *const FX_OPS[FX_COUNT] = { "gray", "sepia", "invert", "brighter", "darker", "more-contrast", "less-contrast", "blur", "sharpen", "pixelate", "emboss", "edges", "noise" };
 
 static void clip_rect(const struct pix *im, struct irect *r)
@@ -1318,15 +1319,15 @@ enum fmt { FMT_ORA, FMT_PNG, FMT_JPEG, FMT_WEBP, FMT_GIF, FMT_BMP, FMT_TGA, FMT_
 
 /* What can be saved: the chips of the Save as card (label, the extension a chip writes, what the file keeps). */
 static const struct { const char *label, *ext, *note; } SAVEFMTS[FMT_COUNT] = {
-    { "ORA", ".ora", ".ora keeps every layer, its opacity, blend mode and the paper (GIMP, Krita and MyPaint open it)" },
-    { "PNG", ".png", ".png: one flat picture, transparency stays" },
-    { "JPG", ".jpg", ".jpg: one flat picture laid on white, no transparency, small files" },
-    { "WEBP", ".webp", ".webp: one flat picture, lossless, transparency stays" },
-    { "GIF", ".gif", ".gif: one flat picture of at most 256 colours, a see-through pixel stays see-through" },
-    { "BMP", ".bmp", ".bmp: a plain Windows bitmap, transparency stays (32 bit)" },
-    { "TGA", ".tga", ".tga: a Targa picture, transparency stays" },
-    { "TIFF", ".tif", ".tif: a TIFF picture packed with deflate, transparency stays" },
-    { "PPM", ".ppm", ".ppm: the simplest picture file, no transparency (laid on white)" },
+    { "ORA", ".ora", N_(".ora keeps every layer, its opacity, blend mode and the paper (GIMP, Krita and MyPaint open it)") },
+    { "PNG", ".png", N_(".png: one flat picture, transparency stays") },
+    { "JPG", ".jpg", N_(".jpg: one flat picture laid on white, no transparency, small files") },
+    { "WEBP", ".webp", N_(".webp: one flat picture, lossless, transparency stays") },
+    { "GIF", ".gif", N_(".gif: one flat picture of at most 256 colours, a see-through pixel stays see-through") },
+    { "BMP", ".bmp", N_(".bmp: a plain Windows bitmap, transparency stays (32 bit)") },
+    { "TGA", ".tga", N_(".tga: a Targa picture, transparency stays") },
+    { "TIFF", ".tif", N_(".tif: a TIFF picture packed with deflate, transparency stays") },
+    { "PPM", ".ppm", N_(".ppm: the simplest picture file, no transparency (laid on white)") },
 };
 
 /* The format an extension asks for, -1 when it is none of them (.jpeg / .jpe / .tiff count, too). */
@@ -1374,7 +1375,7 @@ static bool save_file(const struct pix *im, const char *path, char *err, size_t 
     if (fmt == FMT_JPEG) {
         uint32_t *flat = malloc((size_t)im->w * (size_t)im->h * 4);
         if (!flat) {
-            snprintf(err, errsz, "out of memory");
+            snprintf(err, errsz, tr("out of memory"));
             return false;
         }
         for (size_t i = 0; i < (size_t)im->w * (size_t)im->h; i++)
@@ -1401,7 +1402,7 @@ static bool save_file(const struct pix *im, const char *path, char *err, size_t 
         data = png_encode(im, &n, NULL);
     }
     if (!data) {
-        snprintf(err, errsz, "could not make the file");
+        snprintf(err, errsz, tr("could not make the file"));
         return false;
     }
     char tmp[PATH_MAX + 32];
@@ -1431,7 +1432,7 @@ static bool load_file(const char *path, struct pix *im, char *err, size_t errsz)
         return false;
     if (li.w > MAX_SIDE || li.h > MAX_SIDE) {
         lm_img_free(&li);
-        snprintf(err, errsz, "the picture is too big (%d x %d)", li.w, li.h);
+        snprintf(err, errsz, tr("the picture is too big (%d x %d)"), li.w, li.h);
         return false;
     }
     im->p = li.px;
@@ -1443,7 +1444,7 @@ static bool load_file(const char *path, struct pix *im, char *err, size_t errsz)
 /* ---- the document: layers of one size, composited bottom to top ------------------------------------------------------------------- */
 
 enum blendm { BM_NORMAL, BM_MULTIPLY, BM_SCREEN, BM_OVERLAY, BM_DARKEN, BM_LIGHTEN, BM_DIFFERENCE, BM_COUNT, BM_PASS = BM_COUNT };   /* (BM_PASS = pass through: only a group has it) */
-static const char *const BM_NAMES[BM_COUNT] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Difference" };
+static const char *const BM_NAMES[BM_COUNT] = { N_("Normal"), N_("Multiply"), N_("Screen"), N_("Overlay"), N_("Darken"), N_("Lighten"), N_("Difference") };
 static const char *const BM_ORA[BM_COUNT] = { "svg:src-over", "svg:multiply", "svg:screen", "svg:overlay", "svg:darken", "svg:lighten", "svg:difference" };
 
 #define MAX_LAYERS 32
@@ -1552,7 +1553,7 @@ static void doc_from_pix(struct doc *d, struct pix *im)
 {
     memset(d, 0, sizeof(*d));
     d->n = 1;
-    layer_init(&d->L[0], "Background");
+    layer_init(&d->L[0], tr("Background"));
     d->L[0].im = *im;
     *im = (struct pix){ 0 };
 }
@@ -1586,7 +1587,7 @@ static bool doc_dup(struct doc *d)
     int at = d->cur + 1;
     memmove(&d->L[at + 1], &d->L[at], sizeof(d->L[0]) * (size_t)(d->n - at));
     char nm[40];
-    snprintf(nm, sizeof(nm), "%.30s copy", d->L[d->cur].name);
+    snprintf(nm, sizeof(nm), tr("%.30s copy"), d->L[d->cur].name);
     struct pix mk = { 0 };
     if (d->L[d->cur].mask.p && !pix_copy(&d->L[d->cur].mask, &mk)) {
         pix_free(&im);
@@ -1771,7 +1772,7 @@ static void doc_prune_groups(struct doc *d)
 
 static const char *bm_name(int b)
 {
-    return b == BM_PASS ? "Pass through" : b >= 0 && b < BM_COUNT ? BM_NAMES[b] : "?";
+    return b == BM_PASS ? tr("Pass through") : b >= 0 && b < BM_COUNT ? tr(BM_NAMES[b]) : "?";
 }
 
 /* A new group round the chosen layer (inside the group the layer is in, if it is in one). */
@@ -1781,7 +1782,7 @@ static bool doc_group_layer(struct doc *d)
     if (!slot || !d->n)
         return false;
     char nm[40];
-    snprintf(nm, sizeof(nm), "Group %d", groups_used(d) + 1);
+    snprintf(nm, sizeof(nm), tr("Group %d"), groups_used(d) + 1);
     group_init(&d->G[slot - 1], nm, d->L[d->cur].gid);
     d->L[d->cur].gid = slot;
     return true;
@@ -2059,7 +2060,7 @@ static int doc_dup_group(struct doc *d, int g)
             ng->parent = s == g ? d->G[g - 1].parent : map[d->G[s - 1].parent] ? map[d->G[s - 1].parent] : d->G[s - 1].parent;
             if (s == g) {
                 char nm[40];
-                snprintf(nm, sizeof(nm), "%.30s copy", d->G[g - 1].name);
+                snprintf(nm, sizeof(nm), tr("%.30s copy"), d->G[g - 1].name);
                 memcpy(ng->name, nm, sizeof(nm));
             }
         }
@@ -2396,7 +2397,7 @@ static bool write_ora(const struct doc *d, const char *path, const struct guides
     if (ok && rename(tmp, path) != 0)
         ok = false;
     if (!ok) {
-        snprintf(err, errsz, "could not write the file");
+        snprintf(err, errsz, tr("could not write the file"));
         unlink(tmp);
     }
     return ok;
@@ -2457,7 +2458,7 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
     struct aio *ar = NULL;
     if (aio_open(path, &ar, err, errsz) != 0) {
         if (!*err)
-            snprintf(err, errsz, "not an OpenRaster file");
+            snprintf(err, errsz, tr("not an OpenRaster file"));
         return false;
     }
     const char *base = getenv("XDG_RUNTIME_DIR");
@@ -2465,7 +2466,7 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
     snprintf(dir, sizeof(dir), "%s/mellagui-ora-XXXXXX", base && *base ? base : "/tmp");
     if (!mkdtemp(dir)) {
         aio_close(ar);
-        snprintf(err, errsz, "no room for a temporary folder");
+        snprintf(err, errsz, tr("no room for a temporary folder"));
         return false;
     }
     struct aio_progress pr;
@@ -2489,7 +2490,7 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
         fclose(f);
     }
     if (!xml) {
-        snprintf(err, errsz, "no stack.xml in the file");
+        snprintf(err, errsz, tr("no stack.xml in the file"));
     } else {
         memset(d, 0, sizeof(*d));
         int w = 0, h = 0;
@@ -2545,9 +2546,9 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
                     gstk[sp++] = nstack == 1 ? 0 : curg;
                 } else {
                     struct lgroup *gr = &rg[ng];
-                    group_init(gr, "Group", curg);
+                    group_init(gr, tr("Group"), curg);
                     if (!xml_attr(ts, e0, "name", gr->name, sizeof(gr->name)))
-                        snprintf(gr->name, sizeof(gr->name), "Group %d", ng + 1);
+                        snprintf(gr->name, sizeof(gr->name), tr("Group %d"), ng + 1);
                     gr->opacity = xml_attr(ts, e0, "opacity", val, sizeof(val)) ? LM_CLAMP((int)(atof(val) * 100.0 + 0.5), 0, 100) : 100;
                     gr->visible = !(xml_attr(ts, e0, "visibility", val, sizeof(val)) && !strcmp(val, "hidden"));
                     gr->collapsed = xml_attr(ts, e0, "mellagui-collapsed", val, sizeof(val)) && atoi(val) != 0;
@@ -2569,7 +2570,7 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
             if (!xml_attr(p, e, "src", ent[ne].src, sizeof(ent[ne].src)) || !ora_name_ok(ent[ne].src))
                 continue;
             if (!xml_attr(p, e, "name", ent[ne].name, sizeof(ent[ne].name)))
-                snprintf(ent[ne].name, sizeof(ent[ne].name), "Layer %d", ne + 1);
+                snprintf(ent[ne].name, sizeof(ent[ne].name), tr("Layer %d"), ne + 1);
             ent[ne].x = xml_attr(p, e, "x", val, sizeof(val)) ? atoi(val) : 0;
             ent[ne].y = xml_attr(p, e, "y", val, sizeof(val)) ? atoi(val) : 0;
             ent[ne].opacity = xml_attr(p, e, "opacity", val, sizeof(val)) ? LM_CLAMP((int)(atof(val) * 100.0 + 0.5), 0, 100) : 100;
@@ -2591,7 +2592,7 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
             ne++;
         }
         if (w < 1 || h < 1 || ne == 0)
-            snprintf(err, errsz, "the file has no layers");
+            snprintf(err, errsz, tr("the file has no layers"));
         else {
             ok = true;
             for (int i = ne - 1; i >= 0 && ok; i--) {                  /* stack.xml lists the top layer first */
@@ -2600,7 +2601,7 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
                 struct pix src = { 0 };
                 struct layer *l = &d->L[d->n];
                 if (!pix_alloc(&l->im, w, h, 0)) {
-                    snprintf(err, errsz, "that size is not possible");
+                    snprintf(err, errsz, tr("that size is not possible"));
                     ok = false;
                     break;
                 }
@@ -2701,13 +2702,13 @@ static int load_gif_frames(const char *path, struct doc *d, char *err, size_t er
     for (int i = 0; i < g.n && ok; i++) {
         struct layer *l = &d->L[d->n];
         if (!pix_alloc(&l->im, g.w, g.h, 0)) {
-            snprintf(err, errsz, "that size is not possible");
+            snprintf(err, errsz, tr("that size is not possible"));
             ok = false;
             break;
         }
         memcpy(l->im.p, g.px[i], (size_t)g.w * (size_t)g.h * 4);
         char nm[40];
-        snprintf(nm, sizeof(nm), "Frame %d @%d", i + 1, g.delay_ms[i]);
+        snprintf(nm, sizeof(nm), tr("Frame %d @%d"), i + 1, g.delay_ms[i]);
         layer_init(l, nm);
         d->n++;
     }
@@ -2763,7 +2764,7 @@ static bool apply_op(struct pix *im, const char *op, char *err, size_t errsz)
         return resize(im, LM_MAX(im->w * a / 100, 1), LM_MAX(im->h * a / 100, 1));
     if (sscanf(op, "crop=%d,%d,%d,%d%c", &a, &b, &c, &d, &junk) == 4)
         return crop(im, (struct irect){ a, b, a + c, b + d });
-    snprintf(err, errsz, "unknown operation '%s'", op);
+    snprintf(err, errsz, tr("unknown operation '%s'"), op);
     return false;
 }
 
@@ -2798,47 +2799,47 @@ static int apply_cmd(int argc, char **argv)
 /* ---- the window ------------------------------------------------------------------------------------------------------------------ */
 
 enum tool { T_SELECT, T_ELLIPSE_SEL, T_LASSO, T_WAND, T_MOVE, T_PEN, T_SPRAY, T_ERASER, T_LINE, T_BOX, T_CIRCLE, T_POLY, T_FILL, T_GRADIENT, T_TEXT, T_PICK, T_FREEPOLY, T_CURVE, T_CLONE, T_SMUDGE, T_BLURBR, T_HAND, T_ARROW, T_COUNT };
-static const char *const TOOL_NAMES[T_COUNT] = { "Select", "EllipseSelect", "Lasso", "Wand", "Move", "Pen", "Airbrush", "Eraser", "Line", "Box", "Circle", "Shape", "Fill",
-                                                 "Gradient", "Text", "Picker", "FreePolygon", "Curve", "Clone", "Smudge", "BlurBrush", "Hand", "Transform" };
-static const char *const TOOL_TITLES[T_COUNT] = { "Select a rectangle", "Select an ellipse", "Lasso", "Magic wand", "Move", "Pen", "Airbrush", "Eraser", "Line", "Box", "Circle",
-                                                  "Polygon / star", "Fill", "Gradient", "Text", "Picker", "Free polygon", "Curve", "Clone stamp", "Smudge", "Blur brush", "Hand", "Transform" };
+static const char *const TOOL_NAMES[T_COUNT] = { N_("Select"), "EllipseSelect", "Lasso", "Wand", N_("Move"), N_("Pen"), "Airbrush", "Eraser", "Line", N_("Box"), "Circle", "Shape", N_("Fill"),
+                                                 "Gradient", N_("Text"), "Picker", "FreePolygon", "Curve", "Clone", "Smudge", "BlurBrush", "Hand", "Transform" };
+static const char *const TOOL_TITLES[T_COUNT] = { N_("Select a rectangle"), N_("Select an ellipse"), "Lasso", N_("Magic wand"), N_("Move"), N_("Pen"), "Airbrush", "Eraser", "Line", N_("Box"), "Circle",
+                                                  N_("Polygon / star"), N_("Fill"), "Gradient", N_("Text"), "Picker", N_("Free polygon"), "Curve", N_("Clone stamp"), "Smudge", N_("Blur brush"), "Hand", "Transform" };
 static const char TOOL_KEYS[T_COUNT] = { 's', 'o', 'q', 'w', 'm', 'p', 'a', 'e', 'l', 'b', 'c', 'n', 'f', 'g', 't', 'i', 'j', 'v', 'k', 'r', 'h', 'y', 'u' };
 static const char *const TOOL_HINTS[T_COUNT] = {
-    "Drag a rectangle: Enter crops to it, Delete clears it, Backspace fills it, effects work on it",
-    "Drag an ellipse (Shift: a circle) to select it",
-    "Drag round what you want: it is selected when you let go",
-    "Click to select the area of a similar colour (Tolerance in the strip; Shift: all of them)",
-    "Drag to move the selection, or the whole layer when nothing is selected",
-    "Drag to draw (the left button: pen colour, the right one: the second colour); Size, Opacity and Hardness are in the strip",
-    "Hold the button to spray; Density in the strip",
-    "Drag to rub out: it takes the layer's colour away (Opacity and Hardness in the strip)",
-    "Drag a line (Shift: 45 degrees); Arrow gives it a head",
-    "Drag a box (Shift: a square); Corner rounds it, Filled makes it solid",
-    "Drag a circle (Shift: round); Filled makes it solid",
-    "Drag a polygon or a star; Sides and Star are in the strip",
-    "Click to fill an area with the pen colour (right click: the second colour); Tolerance in the strip",
-    "Drag from where the colour starts to where it ends (Radial: round about the start)",
-    "Click where the text begins and type; Enter a new line, Esc cancels, Ctrl+Enter or a click elsewhere puts it down",
-    "Click a pixel to take its colour (right click: as the second colour)",
-    "Click the corners; Enter, a double click or a click on the first corner closes it (Esc cancels); Filled makes it solid",
-    "Drag a line, then drag the two handles to bend it; drag any point again to change it; Enter puts it down (Esc cancels), and a click on a point opens it again",
-    "Alt+click (or the right button) takes the spot to copy from, then paint: the picture there is painted here",
-    "Drag to smudge the colours along (Opacity is the strength)",
-    "Drag to blur what the brush touches (Opacity is the strength)",
-    "Drag to move the picture about in the window (any tool does it while Space is held, or with the middle button); the layers stay where they are",
-    "Click a drawing to choose its layer; drag to move it, drag a square handle to scale it, the round one to turn it (Shift: keeps the shape / 15 degrees steps)",
+    N_("Drag a rectangle: Enter crops to it, Delete clears it, Backspace fills it, effects work on it"),
+    N_("Drag an ellipse (Shift: a circle) to select it"),
+    N_("Drag round what you want: it is selected when you let go"),
+    N_("Click to select the area of a similar colour (Tolerance in the strip; Shift: all of them)"),
+    N_("Drag to move the selection, or the whole layer when nothing is selected"),
+    N_("Drag to draw (the left button: pen colour, the right one: the second colour); Size, Opacity and Hardness are in the strip"),
+    N_("Hold the button to spray; Density in the strip"),
+    N_("Drag to rub out: it takes the layer's colour away (Opacity and Hardness in the strip)"),
+    N_("Drag a line (Shift: 45 degrees); Arrow gives it a head"),
+    N_("Drag a box (Shift: a square); Corner rounds it, Filled makes it solid"),
+    N_("Drag a circle (Shift: round); Filled makes it solid"),
+    N_("Drag a polygon or a star; Sides and Star are in the strip"),
+    N_("Click to fill an area with the pen colour (right click: the second colour); Tolerance in the strip"),
+    N_("Drag from where the colour starts to where it ends (Radial: round about the start)"),
+    N_("Click where the text begins and type; Enter a new line, Esc cancels, Ctrl+Enter or a click elsewhere puts it down"),
+    N_("Click a pixel to take its colour (right click: as the second colour)"),
+    N_("Click the corners; Enter, a double click or a click on the first corner closes it (Esc cancels); Filled makes it solid"),
+    N_("Drag a line, then drag the two handles to bend it; drag any point again to change it; Enter puts it down (Esc cancels), and a click on a point opens it again"),
+    N_("Alt+click (or the right button) takes the spot to copy from, then paint: the picture there is painted here"),
+    N_("Drag to smudge the colours along (Opacity is the strength)"),
+    N_("Drag to blur what the brush touches (Opacity is the strength)"),
+    N_("Drag to move the picture about in the window (any tool does it while Space is held, or with the middle button); the layers stay where they are"),
+    N_("Click a drawing to choose its layer; drag to move it, drag a square handle to scale it, the round one to turn it (Shift: keeps the shape / 15 degrees steps)"),
 };
 
 enum slider { S_SIZE, S_OPACITY, S_HARD, S_TOL, S_CORNER, S_SIDES, S_DENSITY, S_LINE, S_LETTER, S_OUTLINE, S_SHADOW, S_ANGLE, S_SMOOTH, S_SYM, S_BEND, S_COUNT };
 static const struct { const char *name; int mn, mx, def; const char *unit; } SLIDERS[S_COUNT] = {
-    { "Size", 1, 200, 4, " px" }, { "Opacity", 1, 100, 100, "%" }, { "Hardness", 0, 100, 100, "%" }, { "Tolerance", 0, 100, 10, "%" },
-    { "Corner", 0, 200, 0, " px" }, { "Sides", 3, 12, 5, "" }, { "Density", 5, 100, 40, "%" },
-    { "Line", 50, 300, 100, "%" }, { "Letters", -5, 40, 0, " px" }, { "Outline", 0, 16, 0, " px" }, { "Shadow", 0, 30, 0, " px" }, { "Angle", -180, 180, 0, " deg" },
-    { "Smooth", 0, 100, 0, "%" }, { "Symmetry", 1, 16, 1, "" }, { "Bend", -100, 100, 0, "%" },
+    { N_("Size"), 1, 200, 4, " px" }, { N_("Opacity"), 1, 100, 100, "%" }, { N_("Hardness"), 0, 100, 100, "%" }, { N_("Tolerance"), 0, 100, 10, "%" },
+    { N_("Corner"), 0, 200, 0, " px" }, { N_("Sides"), 3, 12, 5, "" }, { N_("Density"), 5, 100, 40, "%" },
+    { "Line", 50, 300, 100, "%" }, { N_("Letters"), -5, 40, 0, " px" }, { N_("Outline"), 0, 16, 0, " px" }, { N_("Shadow"), 0, 30, 0, " px" }, { N_("Angle"), -180, 180, 0, " deg" },
+    { N_("Smooth"), 0, 100, 0, "%" }, { N_("Symmetry"), 1, 16, 1, "" }, { N_("Bend"), -100, 100, 0, "%" },
 };
 
 enum toggle { TG_FILLED, TG_STAR, TG_ARROW, TG_GCOL, TG_GSHAPE, TG_GREPEAT, TG_GREV, TG_GAREA, TG_BOLD, TG_GLOBAL, TG_IMAGE, TG_ITALIC, TG_UNDER, TG_STRIKE, TG_BOX, TG_MIRROR, TG_PIXEL, TG_ADD, TG_SUB, TG_RATIO, TG_TLAYER, TG_NEWLAYER, TG_COUNT };
-static const char *const TG_NAMES[TG_COUNT] = { "Filled", "Star", "Arrow", "Colours", "Shape", "Repeat", "Reverse", "InLines", "Bold", "All of it", "Image", "Italic", "Underline", "Strike", "Box", "Mirror", "Pixel", "Add", "Subtract", "Ratio", "Layer", "New layer" };
+static const char *const TG_NAMES[TG_COUNT] = { N_("Filled"), N_("Star"), N_("Arrow"), N_("Colours"), "Shape", N_("Repeat"), N_("Reverse"), N_("InLines"), N_("Bold"), N_("All of it"), N_("Image"), N_("Italic"), N_("Underline"), N_("Strike"), N_("Box"), N_("Mirror"), N_("Pixel"), N_("Add"), N_("Subtract"), N_("Ratio"), N_("Layer"), N_("New layer") };
 
 /* What each tool shows in the strip: up to three sliders and two switches (-1 = none). */
 static const struct { int sl[3], tg[3]; } TOPT[T_COUNT] = {
@@ -2898,8 +2899,8 @@ static const enum tool GRP_TOOLS[G_COUNT][6] = {
     { T_MOVE, T_HAND, T_ARROW },
 };
 static const int GRP_N[G_COUNT] = { 4, 2, 3, 6, 3 };
-static const char *const GRP_MENU[G_COUNT] = { "Rectangle  S\nEllipse  O\nLasso  Q\nMagic wand  W", "Pen  P\nAirbrush  A", "Clone stamp  K\nSmudge  R\nBlur brush  H",
-                                              "Line  L\nBox  B\nCircle  C\nPolygon / star  N\nFree polygon  J\nCurve  V", "Move the layer or the selection  M\nHand: move the picture in the window  Y\nTransform: choose a drawing, then move, scale or turn it  U" };
+static const char *const GRP_MENU[G_COUNT] = { N_("Rectangle  S\nEllipse  O\nLasso  Q\nMagic wand  W"), N_("Pen  P\nAirbrush  A"), N_("Clone stamp  K\nSmudge  R\nBlur brush  H"),
+                                              N_("Line  L\nBox  B\nCircle  C\nPolygon / star  N\nFree polygon  J\nCurve  V"), N_("Move the layer or the selection  M\nHand: move the picture in the window  Y\nTransform: choose a drawing, then move, scale or turn it  U") };
 #define MENU_GROUP0 10
 #define MENU_GRAD_COLOURS 30
 #define MENU_GRAD_SHAPE 31
@@ -3521,7 +3522,7 @@ static void do_undo(struct app *a, bool redo)
     struct snap *from = redo ? a->redo : a->undo, *to = redo ? a->undo : a->redo;
     int *nf = redo ? &a->nredo : &a->nundo, *nt = redo ? &a->nundo : &a->nredo;
     if (*nf == 0) {
-        say(a, redo ? "Nothing to redo" : "Nothing to undo");
+        say(a, redo ? tr("Nothing to redo") : tr("Nothing to undo"));
         return;
     }
     struct snap top = from[*nf - 1], inv;
@@ -3539,7 +3540,7 @@ static void do_undo(struct app *a, bool redo)
         view_clamp(a);
         a->vdirty = true;
     }
-    say(a, redo ? "Redone" : "Undone");
+    say(a, redo ? tr("Redone") : tr("Undone"));
 }
 
 /* ---- colours -------------------------------------------------------------------------------------------------------------------- */
@@ -3597,13 +3598,13 @@ static void new_doc(struct app *a, int w, int h, const char *path, bool transpar
 {
     struct pix im;
     if (!pix_alloc(&im, w, h, 0)) {
-        say(a, "That size is not possible (1..%d, at most %u million pixels)", MAX_SIDE, LM_IMG_MAX_PIXELS / 1000000u);
+        say(a, tr("That size is not possible (1..%d, at most %u million pixels)"), MAX_SIDE, LM_IMG_MAX_PIXELS / 1000000u);
         return;
     }
     finish_pending(a);
     doc_free(&a->doc);
     doc_from_pix(&a->doc, &im);                                         /* an empty layer: the white is the sheet's own colour (the paper), so Move carries the drawing and not the white */
-    snprintf(a->doc.L[0].name, sizeof(a->doc.L[0].name), "Layer 1");
+    snprintf(a->doc.L[0].name, sizeof(a->doc.L[0].name), tr("Layer 1"));
     a->doc.paper = transparent ? 0 : 0xffffffffu;
     drop_snaps(a->undo, &a->nundo);
     drop_snaps(a->redo, &a->nredo);
@@ -3615,7 +3616,7 @@ static void new_doc(struct app *a, int w, int h, const char *path, bool transpar
     a->lay_top = 0;
     flat_mark_all(a);
     view_fit(a);
-    say(a, "New picture, %d x %d", w, h);
+    say(a, tr("New picture, %d x %d"), w, h);
 }
 
 static bool clipboard_image(struct app *a, struct pix *out);
@@ -3625,7 +3626,7 @@ static void new_from_clipboard(struct app *a)
 {
     struct pix im = { 0 };
     if (!clipboard_image(a, &im)) {
-        say(a, "No picture on the clipboard");
+        say(a, tr("No picture on the clipboard"));
         return;
     }
     finish_pending(a);
@@ -3634,7 +3635,7 @@ static void new_from_clipboard(struct app *a)
     doc_from_pix(&d, &im);
     doc_free(&a->doc);
     a->doc = d;
-    snprintf(a->doc.L[0].name, sizeof(a->doc.L[0].name), "Clipboard");
+    snprintf(a->doc.L[0].name, sizeof(a->doc.L[0].name), tr("Clipboard"));
     drop_snaps(a->undo, &a->nundo);
     drop_snaps(a->redo, &a->nredo);
     a->path[0] = 0;
@@ -3645,7 +3646,7 @@ static void new_from_clipboard(struct app *a)
     a->lay_top = 0;
     flat_mark_all(a);
     view_fit(a);
-    say(a, "New picture from the clipboard, %d x %d", CW(a), CH(a));
+    say(a, tr("New picture from the clipboard, %d x %d"), CW(a), CH(a));
 }
 
 static bool open_image(struct app *a, const char *path)
@@ -3654,7 +3655,7 @@ static bool open_image(struct app *a, const char *path)
     struct doc d;
     memset(&d, 0, sizeof(d));
     if (!load_doc(path, &d, err, sizeof(err))) {
-        say(a, "Could not open %s: %s", path, err);
+        say(a, tr("Could not open %s: %s"), path, err);
         snprintf(a->perr, sizeof(a->perr), "%s", err);
         return false;
     }
@@ -3683,7 +3684,7 @@ static bool open_image(struct app *a, const char *path)
     flat_mark_all(a);
     view_fit(a);
     const char *base = strrchr(a->path, '/');
-    say(a, "Opened %s, %d x %d%s", base ? base + 1 : a->path, CW(a), CH(a), d.n > 1 ? ", with layers" : "");
+    say(a, tr("Opened %s, %d x %d%s"), base ? base + 1 : a->path, CW(a), CH(a), d.n > 1 ? tr(", with layers") : "");
     return true;
 }
 
@@ -3730,12 +3731,12 @@ static bool write_anim(const struct doc *d, const char *path, int delay_ms, int 
             vis[nv++] = i;
     int first = bg ? 1 : 0, nf = nv - first;
     if (nf < 1 || nv < 2) {
-        snprintf(err, errsz, "an animation needs at least two visible layers or groups (each is a frame)");
+        snprintf(err, errsz, tr("an animation needs at least two visible layers or groups (each is a frame)"));
         return false;
     }
     int w = doc_w(d), h = doc_h(d);
     if ((uint64_t)w * (uint64_t)h * 4u * (uint64_t)(nf + 1) > (uint64_t)512 << 20) {
-        snprintf(err, errsz, "the frames would take too much memory");
+        snprintf(err, errsz, tr("the frames would take too much memory"));
         return false;
     }
     struct pix *fr = calloc((size_t)nf, sizeof(*fr));
@@ -3786,7 +3787,7 @@ static bool write_anim(const struct doc *d, const char *path, int delay_ms, int 
         }
     }
     if (!file)
-        snprintf(err, errsz, "%s", ok ? "could not make the animation (too big?)" : "out of memory");
+        snprintf(err, errsz, "%s", ok ? tr("could not make the animation (too big?)") : tr("out of memory"));
     else {
         char tmp[PATH_MAX + 32];
         snprintf(tmp, sizeof(tmp), "%s.paint-%ld.tmp", path, (long)getpid());
@@ -3830,13 +3831,13 @@ static bool write_image(struct app *a, const char *path)
     if (a->anim_save && anim_name(path)) {                              /* from the Animation card: the layers are written as an animation, the picture stays as it is */
         int nf = 0;
         if (!write_anim(&a->doc, path, a->anim_delay, a->anim_loops, a->anim_bg, a->anim_ping, &nf, err, sizeof(err))) {
-            say(a, "Could not save the animation: %s", err);
+            say(a, tr("Could not save the animation: %s"), err);
             snprintf(a->perr, sizeof(a->perr), "%s", err);
             return false;
         }
         a->anim_save = false;
         const char *bn = strrchr(path, '/');
-        say(a, "Saved the animation %s: %d frames", bn ? bn + 1 : path, nf);
+        say(a, tr("Saved the animation %s: %d frames"), bn ? bn + 1 : path, nf);
         return true;
     }
     a->anim_save = false;
@@ -3856,7 +3857,7 @@ static bool write_image(struct app *a, const char *path)
             pix_free(&flat);
     }
     if (!ok) {
-        say(a, "Could not save: %s", err[0] ? err : "out of memory");
+        say(a, tr("Could not save: %s"), err[0] ? err : tr("out of memory"));
         snprintf(a->perr, sizeof(a->perr), "%s", err);
         return false;
     }
@@ -3865,16 +3866,16 @@ static bool write_image(struct app *a, const char *path)
     a->modified = false;
     const char *base = strrchr(path, '/');
     if (layers > 1 && !is_ora(path))
-        say(a, "Saved %s as one flat picture - use .ora to keep the layers", base ? base + 1 : path);
+        say(a, tr("Saved %s as one flat picture - use .ora to keep the layers"), base ? base + 1 : path);
     else
-        say(a, "Saved %s", base ? base + 1 : path);
+        say(a, tr("Saved %s"), base ? base + 1 : path);
     return true;
 }
 
 static void whole_op(struct app *a, const char *what, bool ok)
 {
     if (!ok) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     sel_clear(&a->sel);
@@ -3902,17 +3903,17 @@ static void do_effect(struct app *a, enum fx f)
     }
     pix_free(&before);
     if (!ok) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     changed(a);
-    say(a, "%s%s", FX_NAMES[f], a->sel.on ? " (the selection)" : "");
+    say(a, "%s%s", FX_NAMES[f], a->sel.on ? tr(" (the selection)") : "");
 }
 
 static void do_crop(struct app *a)
 {
     if (!a->sel.on) {
-        say(a, "Select an area first (the Select tool)");
+        say(a, tr("Select an area first (the Select tool)"));
         return;
     }
     finish_pending(a);
@@ -3923,7 +3924,7 @@ static void do_crop(struct app *a)
     bool ok = true;
     for (int i = 0; i < a->doc.n && ok; i++)
         ok = crop(&a->doc.L[i].im, r);
-    whole_op(a, "Cropped", ok);
+    whole_op(a, tr("Cropped"), ok);
 }
 
 /* Takes away what the selection holds (the whole layer when nothing is selected). */
@@ -3942,7 +3943,7 @@ static void do_delete_sel(struct app *a)
             *q = m >= 255 ? 0 : blend(*q, 0, m);
         }
     changed(a);
-    say(a, a->sel.on ? "Cleared the selection" : "Cleared the layer");
+    say(a, a->sel.on ? tr("Cleared the selection") : tr("Cleared the layer"));
 }
 
 /* Paints the selection (the whole layer when nothing is selected) with the pen colour. */
@@ -3963,7 +3964,7 @@ static void do_fill_sel(struct app *a)
         }
     push_recent(a, a->fg);
     changed(a);
-    say(a, "Filled %s", a->sel.on ? "the selection" : "the layer");
+    say(a, tr("Filled %s"), a->sel.on ? tr("the selection") : tr("the layer"));
 }
 
 /* The selection from a coverage mask. */
@@ -4038,7 +4039,7 @@ static void sel_invert(struct app *a)
     a->sel.mask = m;
     a->vdirty = true;
     a->win.redraw = true;
-    say(a, "Selection inverted");
+    say(a, tr("Selection inverted"));
 }
 
 /* ---- the system clipboard's pictures --------------------------------------------------------------------------------------------- */
@@ -4099,7 +4100,7 @@ static void do_copy(struct app *a, bool cut)
         return;
     struct pix img;
     if (!pix_alloc(&img, r.x1 - r.x0, r.y1 - r.y0, 0)) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     for (int y = r.y0; y < r.y1; y++)
@@ -4113,7 +4114,7 @@ static void do_copy(struct app *a, bool cut)
     clip_to_system(a, &a->clipimg);
     if (cut)
         do_delete_sel(a);
-    say(a, "%s %d x %d", cut ? "Cut" : "Copied", img.w, img.h);
+    say(a, "%s %d x %d", cut ? tr("Cut") : tr("Copied"), img.w, img.h);
 }
 
 static void tool_set(struct app *a, enum tool t);
@@ -4128,19 +4129,19 @@ static void do_paste(struct app *a)
         a->clipimg = sys;
     }
     if (!a->clipimg.p) {
-        say(a, "Nothing copied yet");
+        say(a, tr("Nothing copied yet"));
         return;
     }
     if (a->doc.n >= MAX_LAYERS) {
-        say(a, "No more than %d layers", MAX_LAYERS);
+        say(a, tr("No more than %d layers"), MAX_LAYERS);
         return;
     }
     double ix, iy;
     to_pic(a, cv_x(a), 0, &ix, &iy);
     int ox = LM_CLAMP((int)ceil(ix) + 8, 0, LM_MAX(CW(a) - a->clipimg.w, 0)), oy = LM_CLAMP((int)ceil(iy) + 8, 0, LM_MAX(CH(a) - a->clipimg.h, 0));
     checkpoint_doc(a);
-    if (!doc_add(&a->doc, "Pasted", 0)) {
-        say(a, "Not possible (out of memory?)");
+    if (!doc_add(&a->doc, tr("Pasted"), 0)) {
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     for (int y = 0; y < a->clipimg.h && y + oy < CH(a); y++)
@@ -4149,7 +4150,7 @@ static void do_paste(struct app *a)
     sel_clear(&a->sel);
     changed(a);
     tool_set(a, T_MOVE);
-    say(a, "Pasted as a new layer: the Move tool puts it in place");
+    say(a, tr("Pasted as a new layer: the Move tool puts it in place"));
 }
 
 /* ---- layers --------------------------------------------------------------------------------------------------------------------- */
@@ -4172,19 +4173,19 @@ static void layer_add(struct app *a)
     finish_pending(a);
     a->mask_edit = -1;
     if (a->doc.n >= MAX_LAYERS) {
-        say(a, "No more than %d layers", MAX_LAYERS);
+        say(a, tr("No more than %d layers"), MAX_LAYERS);
         return;
     }
     checkpoint_doc(a);
     char nm[40];
-    snprintf(nm, sizeof(nm), "Layer %d", a->doc.n + 1);
+    snprintf(nm, sizeof(nm), tr("Layer %d"), a->doc.n + 1);
     if (!doc_add(&a->doc, nm, 0)) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     a->gsel = 0;
     changed(a);
-    say(a, "New layer");
+    say(a, tr("New layer"));
 }
 
 static void layer_dup(struct app *a)
@@ -4196,25 +4197,25 @@ static void layer_dup(struct app *a)
         int ng = doc_dup_group(&a->doc, a->gsel);
         if (!ng) {
             snap_free(&a->undo[--a->nundo]);
-            say(a, "Not possible: there is no room for the copy (%d layers, %d groups at most)", MAX_LAYERS, MAX_GROUPS);
+            say(a, tr("Not possible: there is no room for the copy (%d layers, %d groups at most)"), MAX_LAYERS, MAX_GROUPS);
             return;
         }
         a->gsel = ng;                                                   /* (the copy is the one chosen) */
         changed(a);
-        say(a, "Group duplicated");
+        say(a, tr("Group duplicated"));
         return;
     }
     if (a->doc.n >= MAX_LAYERS) {
-        say(a, "No more than %d layers", MAX_LAYERS);
+        say(a, tr("No more than %d layers"), MAX_LAYERS);
         return;
     }
     checkpoint_doc(a);
     if (!doc_dup(&a->doc)) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     changed(a);
-    say(a, "Layer duplicated");
+    say(a, tr("Layer duplicated"));
 }
 
 static void layer_delete(struct app *a)
@@ -4225,22 +4226,22 @@ static void layer_delete(struct app *a)
         checkpoint_doc(a);
         if (!doc_delete_group(&a->doc, a->gsel)) {
             snap_free(&a->undo[--a->nundo]);
-            say(a, "The last layers stay");
+            say(a, tr("The last layers stay"));
             return;
         }
         a->gsel = 0;
         changed(a);
-        say(a, "Group deleted with its layers");
+        say(a, tr("Group deleted with its layers"));
         return;
     }
     if (a->doc.n <= 1) {
-        say(a, "The last layer stays");
+        say(a, tr("The last layer stays"));
         return;
     }
     checkpoint_doc(a);
     doc_del(&a->doc);
     changed(a);
-    say(a, "Layer deleted");
+    say(a, tr("Layer deleted"));
 }
 
 static void layer_shift(struct app *a, int dir)
@@ -4250,7 +4251,7 @@ static void layer_shift(struct app *a, int dir)
     checkpoint_doc(a);
     if (!(a->gsel ? doc_move_item(&a->doc, 0, a->gsel, dir) : doc_move(&a->doc, dir))) {
         snap_free(&a->undo[--a->nundo]);                               /* (nothing moved: no step) */
-        say(a, dir > 0 ? "Already the top of its group" : "Already the bottom of its group");
+        say(a, dir > 0 ? tr("Already the top of its group") : tr("Already the bottom of its group"));
         return;
     }
     changed(a);
@@ -4264,22 +4265,22 @@ static void layer_merge(struct app *a)
         checkpoint_doc(a);
         if (!doc_merge_group(&a->doc, a->gsel)) {
             snap_free(&a->undo[--a->nundo]);
-            say(a, "Not possible (out of memory?)");
+            say(a, tr("Not possible (out of memory?)"));
             return;
         }
         a->gsel = 0;
         changed(a);
-        say(a, "The group is one layer now");
+        say(a, tr("The group is one layer now"));
         return;
     }
     if (a->doc.cur < 1 || a->doc.L[a->doc.cur].gid != a->doc.L[a->doc.cur - 1].gid) {
-        say(a, "There is no layer below in the same group to merge into");
+        say(a, tr("There is no layer below in the same group to merge into"));
         return;
     }
     checkpoint_doc(a);
     doc_merge_down(&a->doc);
     changed(a);
-    say(a, "Merged down");
+    say(a, tr("Merged down"));
 }
 
 /* A mask for the chosen layer: all white (everything shows), or from the selection (inside shows, outside is hidden). The tools paint on it from then on. */
@@ -4288,12 +4289,12 @@ static void mask_add(struct app *a)
     finish_pending(a);
     struct layer *l = &a->doc.L[a->doc.cur];
     if (l->mask.p) {
-        say(a, "The layer has a mask already");
+        say(a, tr("The layer has a mask already"));
         return;
     }
     struct pix m;
     if (!pix_alloc(&m, CW(a), CH(a), 0xffffffffu)) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     checkpoint_doc(a);
@@ -4308,18 +4309,18 @@ static void mask_add(struct app *a)
     a->mask_edit = a->doc.cur;
     sel_clear(&a->sel);
     changed(a);
-    say(a, from_sel ? "Mask made from the selection: paint black to hide, white to show" : "Mask added: paint black to hide, white to show");
+    say(a, from_sel ? tr("Mask made from the selection: paint black to hide, white to show") : tr("Mask added: paint black to hide, white to show"));
 }
 
 static void mask_edit_toggle(struct app *a)
 {
     finish_pending(a);
     if (!a->doc.L[a->doc.cur].mask.p) {
-        say(a, "The layer has no mask: add one from the layer's menu (right click)");
+        say(a, tr("The layer has no mask: add one from the layer's menu (right click)"));
         return;
     }
     a->mask_edit = a->mask_edit == a->doc.cur ? -1 : a->doc.cur;
-    say(a, a->mask_edit >= 0 ? "Painting on the mask: black hides, white shows" : "Painting on the layer");
+    say(a, a->mask_edit >= 0 ? tr("Painting on the mask: black hides, white shows") : tr("Painting on the layer"));
     a->win.redraw = true;
 }
 
@@ -4332,7 +4333,7 @@ static void mask_apply(struct app *a)
     layer_bake_mask(&a->doc.L[a->doc.cur]);
     a->mask_edit = -1;
     changed(a);
-    say(a, "The mask is part of the layer now");
+    say(a, tr("The mask is part of the layer now"));
 }
 
 static void mask_delete(struct app *a)
@@ -4344,7 +4345,7 @@ static void mask_delete(struct app *a)
     pix_free(&a->doc.L[a->doc.cur].mask);
     a->mask_edit = -1;
     changed(a);
-    say(a, "Mask deleted: the whole layer shows");
+    say(a, tr("Mask deleted: the whole layer shows"));
 }
 
 static void layer_toggle(struct app *a, int i);
@@ -4358,14 +4359,14 @@ static void group_make(struct app *a)
     finish_pending(a);
     a->mask_edit = -1;
     if (groups_used(&a->doc) >= MAX_GROUPS) {
-        say(a, "No more than %d groups", MAX_GROUPS);
+        say(a, tr("No more than %d groups"), MAX_GROUPS);
         return;
     }
     checkpoint_doc(a);
     if (a->gsel) {                                                      /* a group in a new group */
         int slot = g_new_slot(&a->doc);
-        group_init(&a->doc.G[slot - 1], "Group", a->doc.G[a->gsel - 1].parent);
-        snprintf(a->doc.G[slot - 1].name, sizeof(a->doc.G[0].name), "Group %d", groups_used(&a->doc));
+        group_init(&a->doc.G[slot - 1], tr("Group"), a->doc.G[a->gsel - 1].parent);
+        snprintf(a->doc.G[slot - 1].name, sizeof(a->doc.G[0].name), tr("Group %d"), groups_used(&a->doc));
         a->doc.G[a->gsel - 1].parent = slot;
         a->gsel = slot;
     } else {
@@ -4373,7 +4374,7 @@ static void group_make(struct app *a)
         a->gsel = a->doc.L[a->doc.cur].gid;
     }
     changed(a);
-    say(a, "A group: Up / Down, the menu (right click) and New work on the whole group; double click renames it");
+    say(a, tr("A group: Up / Down, the menu (right click) and New work on the whole group; double click renames it"));
 }
 
 static void group_ungroup(struct app *a)
@@ -4385,7 +4386,7 @@ static void group_ungroup(struct app *a)
     doc_ungroup(&a->doc, a->gsel);
     a->gsel = 0;
     changed(a);
-    say(a, "Ungrouped: the layers stay");
+    say(a, tr("Ungrouped: the layers stay"));
 }
 
 /* The chosen item leaves its group (out at the top of it), or goes into the group above (dir > 0) or below it. */
@@ -4398,11 +4399,11 @@ static void group_move_in_out(struct app *a, int what, int dir)
     bool ok = what == 0 ? doc_leave_group(&a->doc, layer, grp) : doc_enter_group(&a->doc, layer, grp, dir);
     if (!ok) {
         snap_free(&a->undo[--a->nundo]);
-        say(a, what == 0 ? "It is not in a group" : dir > 0 ? "There is no group right above it" : "There is no group right below it");
+        say(a, what == 0 ? tr("It is not in a group") : dir > 0 ? tr("There is no group right above it") : tr("There is no group right below it"));
         return;
     }
     changed(a);
-    say(a, what == 0 ? "Taken out of the group" : "Put into the group");
+    say(a, what == 0 ? tr("Taken out of the group") : tr("Put into the group"));
 }
 
 static void group_toggle_visible(struct app *a, int g)
@@ -4439,10 +4440,10 @@ static void group_select(struct app *a, int g)
 enum { LA_RENAME, LA_DUP, LA_DEL, LA_MERGE, LA_SHOW, LA_MASK_ADD, LA_MASK_EDIT, LA_MASK_APPLY, LA_MASK_DEL, LA_GROUP, LA_OUT, LA_IN_ABOVE, LA_IN_BELOW, LA_UNGROUP, LA_FOLD, LA_COUNT };
 
 static const char *const LA_LABEL[2][LA_COUNT] = {
-    { "Rename...", "Duplicate", "Delete", "Merge down", "Show / hide", "Add a mask", "Edit the mask / the layer", "Apply the mask", "Delete the mask", "Group the layer", "Take out of the group",
-      "Into the group above", "Into the group below", "Ungroup", "Fold / unfold" },
-    { "Rename...", "Duplicate the group", "Delete the group and its layers", "Merge the group into one layer", "Show / hide", "Add a mask", "Edit the mask / the layer", "Apply the mask",
-      "Delete the mask", "Put the group in a new group", "Take out of the group", "Into the group above", "Into the group below", "Ungroup", "Fold / unfold" },
+    { N_("Rename..."), N_("Duplicate"), N_("Delete"), N_("Merge down"), N_("Show / hide"), N_("Add a mask"), N_("Edit the mask / the layer"), N_("Apply the mask"), N_("Delete the mask"), N_("Group the layer"), N_("Take out of the group"),
+      N_("Into the group above"), N_("Into the group below"), N_("Ungroup"), N_("Fold / unfold") },
+    { N_("Rename..."), N_("Duplicate the group"), N_("Delete the group and its layers"), N_("Merge the group into one layer"), N_("Show / hide"), N_("Add a mask"), N_("Edit the mask / the layer"), N_("Apply the mask"),
+      N_("Delete the mask"), N_("Put the group in a new group"), N_("Take out of the group"), N_("Into the group above"), N_("Into the group below"), N_("Ungroup"), N_("Fold / unfold") },
 };
 
 /* The menu of a right click on a layer (grp = false) or a group's row: only what applies. */
@@ -5331,7 +5332,7 @@ static void tx_name(const char *buf, char *out, size_t n)
     while (o > 0 && (w[o - 1] & 0xc0) == 0x80 && o >= 20)                /* not in the middle of a letter */
         o--;
     w[o] = 0;
-    snprintf(out, n, "Text: %s", w);
+    snprintf(out, n, tr("Text: %s"), w);
 }
 
 static void text_commit(struct app *a)
@@ -5345,11 +5346,11 @@ static void text_commit(struct app *a)
             tx_name(a->txt.buf, l->name, sizeof(l->name));
             l->tx.hash = pix_hash_ink(&l->im);
             push_recent(a, a->fg);
-            say(a, "Text changed");
+            say(a, tr("Text changed"));
         } else if (a->doc.n > 1) {                                      /* nothing left of it: the layer goes */
             a->doc.cur = a->txt_edit;
             doc_del(&a->doc);
-            say(a, "Text layer removed");
+            say(a, tr("Text layer removed"));
         } else {
             l->tx.on = false;
         }
@@ -5365,7 +5366,7 @@ static void text_commit(struct app *a)
             struct ltext t;
             tx_capture(a, &t);
             checkpoint_doc(a);
-            if (doc_add(&a->doc, "Text", 0)) {
+            if (doc_add(&a->doc, tr("Text"), 0)) {
                 struct layer *l = &a->doc.L[a->doc.cur];
                 int w = CW(a), h = CH(a), k = 255 * a->val[S_OPACITY] / 100;
                 for (int y = LM_MAX(m.oy, 0); y < LM_MIN(m.oy + tp.h, h); y++)
@@ -5379,10 +5380,10 @@ static void text_commit(struct app *a)
                 l->tx.hash = pix_hash_ink(&l->im);
                 push_recent(a, a->fg);
                 changed(a);
-                say(a, "Text on a layer of its own: click it with the Text tool to change it");
+                say(a, tr("Text on a layer of its own: click it with the Text tool to change it"));
             } else {
                 snap_free(&a->undo[--a->nundo]);
-                say(a, "Not possible (out of memory?)");
+                say(a, tr("Not possible (out of memory?)"));
             }
         }
         pix_free(&tp);
@@ -5390,7 +5391,7 @@ static void text_commit(struct app *a)
         checkpoint_with(a, &a->tbefore);
         push_recent(a, a->fg);
         changed(a);
-        say(a, "Text put on the layer");
+        say(a, tr("Text put on the layer"));
     }
     text_end(a);
 }
@@ -5460,7 +5461,7 @@ static void text_reedit(struct app *a, int li)
     a->preview = (struct irect){ 0, 0, 0, 0 };
     flat_mark_all(a);
     text_preview(a);
-    say(a, "Typing into the text again: Ctrl+Enter or a click elsewhere puts it down, Esc leaves it as it was");
+    say(a, tr("Typing into the text again: Ctrl+Enter or a click elsewhere puts it down, Esc leaves it as it was"));
 }
 
 /* Whatever is half done (a text being typed) is put down before something else happens. */
@@ -6108,21 +6109,21 @@ static const struct fxkind {
     int mode, n;
     struct { const char *name; int mn, mx, def; } p[4];
 } FXK[K_COUNT] = {
-    [K_ADJUST] = { "adjust", "Adjust", FM_LAYER, 4, { { "Brightness", -100, 100, 0 }, { "Contrast", -100, 100, 0 }, { "Hue", -180, 180, 0 }, { "Saturation", -100, 100, 0 } } },
-    [K_BLUR] = { "blur", "Blur", FM_LAYER, 1, { { "Radius", 0, 60, 4 } } },
-    [K_UNSHARP] = { "unsharp", "Unsharp mask", FM_LAYER, 2, { { "Amount", 0, 400, 100 }, { "Radius", 1, 30, 3 } } },
-    [K_LEVELS] = { "levels", "Levels", FM_LAYER, 3, { { "Black", 0, 250, 0 }, { "White", 5, 255, 255 }, { "Gamma", 10, 300, 100 } } },
-    [K_VIGNETTE] = { "vignette", "Vignette", FM_LAYER, 2, { { "Strength", 0, 100, 60 }, { "Size", 5, 95, 50 } } },
-    [K_MOSAIC] = { "mosaic", "Mosaic", FM_LAYER, 1, { { "Block", 1, 80, 8 } } },
-    [K_REPLACE] = { "replace", "Pen colour becomes the second colour", FM_LAYER, 1, { { "Tolerance", 0, 100, 15 } } },
-    [K_TOALPHA] = { "toalpha", "The second colour becomes transparent", FM_LAYER, 1, { { "Tolerance", 0, 100, 20 } } },
-    [K_SHADOW] = { "shadow", "Drop shadow (on a new layer below)", FM_NEWLAYER, 3, { { "Distance", 0, 80, 8 }, { "Blur", 0, 40, 6 }, { "Opacity", 0, 100, 60 } } },
-    [K_OUTLINE] = { "outline", "Outline in the pen colour (new layer below)", FM_NEWLAYER, 2, { { "Width", 1, 40, 4 }, { "Softness", 0, 20, 0 } } },
-    [K_XFORM] = { "xform", "Scale and turn the selection or the layer", FM_XFORM, 2, { { "Scale", 10, 400, 100 }, { "Turn", -180, 180, 0 } } },
-    [K_ANIM] = { "animate", "Animation of the layers (delay in ms, 0 loops = for ever)", FM_EXPORT, 4, { { "Delay", 20, 2000, 100 }, { "Loops", 0, 20, 0 }, { "Background", 0, 1, 0 }, { "Ping-pong", 0, 1, 0 } } },
-    [K_ROTIMG] = { "rotate", "Turn the whole picture by any angle", FM_IMAGE, 1, { { "Angle", -180, 180, 0 } } },
-    [K_FEATHER] = { "feather", "Soften the edge of the selection", FM_SEL, 1, { { "Radius", 0, 60, 6 } } },
-    [K_GROW] = { "grow", "Grow or shrink the selection", FM_SEL, 1, { { "Pixels", -40, 40, 5 } } },
+    [K_ADJUST] = { "adjust", N_("Adjust"), FM_LAYER, 4, { { N_("Brightness"), -100, 100, 0 }, { N_("Contrast"), -100, 100, 0 }, { N_("Hue"), -180, 180, 0 }, { N_("Saturation"), -100, 100, 0 } } },
+    [K_BLUR] = { "blur", N_("Blur"), FM_LAYER, 1, { { N_("Radius"), 0, 60, 4 } } },
+    [K_UNSHARP] = { "unsharp", N_("Unsharp mask"), FM_LAYER, 2, { { N_("Amount"), 0, 400, 100 }, { N_("Radius"), 1, 30, 3 } } },
+    [K_LEVELS] = { "levels", N_("Levels"), FM_LAYER, 3, { { N_("Black"), 0, 250, 0 }, { N_("White"), 5, 255, 255 }, { N_("Gamma"), 10, 300, 100 } } },
+    [K_VIGNETTE] = { "vignette", N_("Vignette"), FM_LAYER, 2, { { N_("Strength"), 0, 100, 60 }, { N_("Size"), 5, 95, 50 } } },
+    [K_MOSAIC] = { "mosaic", N_("Mosaic"), FM_LAYER, 1, { { N_("Block"), 1, 80, 8 } } },
+    [K_REPLACE] = { "replace", N_("Pen colour becomes the second colour"), FM_LAYER, 1, { { N_("Tolerance"), 0, 100, 15 } } },
+    [K_TOALPHA] = { "toalpha", N_("The second colour becomes transparent"), FM_LAYER, 1, { { N_("Tolerance"), 0, 100, 20 } } },
+    [K_SHADOW] = { "shadow", N_("Drop shadow (on a new layer below)"), FM_NEWLAYER, 3, { { N_("Distance"), 0, 80, 8 }, { N_("Blur"), 0, 40, 6 }, { N_("Opacity"), 0, 100, 60 } } },
+    [K_OUTLINE] = { "outline", N_("Outline in the pen colour (new layer below)"), FM_NEWLAYER, 2, { { N_("Width"), 1, 40, 4 }, { N_("Softness"), 0, 20, 0 } } },
+    [K_XFORM] = { "xform", N_("Scale and turn the selection or the layer"), FM_XFORM, 2, { { N_("Scale"), 10, 400, 100 }, { N_("Turn"), -180, 180, 0 } } },
+    [K_ANIM] = { "animate", N_("Animation of the layers (delay in ms, 0 loops = for ever)"), FM_EXPORT, 4, { { N_("Delay"), 20, 2000, 100 }, { N_("Loops"), 0, 20, 0 }, { N_("Background"), 0, 1, 0 }, { N_("Ping-pong"), 0, 1, 0 } } },
+    [K_ROTIMG] = { "rotate", N_("Turn the whole picture by any angle"), FM_IMAGE, 1, { { N_("Angle"), -180, 180, 0 } } },
+    [K_FEATHER] = { "feather", N_("Soften the edge of the selection"), FM_SEL, 1, { { N_("Radius"), 0, 60, 6 } } },
+    [K_GROW] = { "grow", N_("Grow or shrink the selection"), FM_SEL, 1, { { N_("Pixels"), -40, 40, 5 } } },
 };
 
 static int *adj_ptr(struct app *a, int i) { return &a->fxv[i]; }
@@ -6222,11 +6223,11 @@ static void fx_open(struct app *a, int kind)
     finish_pending(a);
     const struct fxkind *k = &FXK[kind];
     if (k->mode == FM_SEL && !a->sel.on) {
-        say(a, "Select an area first (the Select tools)");
+        say(a, tr("Select an area first (the Select tools)"));
         return;
     }
     if (k->mode == FM_EXPORT && a->doc.n < 2) {
-        say(a, "An animation needs layers: every layer is a frame (add some with New or Copy)");
+        say(a, tr("An animation needs layers: every layer is a frame (add some with New or Copy)"));
         return;
     }
     a->fxk = kind;
@@ -6237,21 +6238,21 @@ static void fx_open(struct app *a, int kind)
     a->fx_newl = -1;
     a->fx_snap_ok = false;
     if (k->mode != FM_SEL && k->mode != FM_IMAGE && k->mode != FM_EXPORT && !pix_copy(&IM(a), &a->adj_before)) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     if (k->mode == FM_NEWLAYER) {                                       /* the layer for the result is made now, so that it can be seen while the sliders move */
         if (a->doc.n >= MAX_LAYERS || !snap_make(a, SK_DOC, a->doc.cur, &a->fx_snap)) {
             pix_free(&a->adj_before);
-            say(a, a->doc.n >= MAX_LAYERS ? "No more layers" : "Not possible (out of memory?)");
+            say(a, a->doc.n >= MAX_LAYERS ? tr("No more layers") : tr("Not possible (out of memory?)"));
             return;
         }
         a->fx_snap_ok = true;
-        if (!doc_add(&a->doc, kind == K_SHADOW ? "Shadow" : "Outline", 0)) {
+        if (!doc_add(&a->doc, kind == K_SHADOW ? tr("Shadow") : tr("Outline"), 0)) {
             snap_free(&a->fx_snap);
             a->fx_snap_ok = false;
             pix_free(&a->adj_before);
-            say(a, "Not possible (out of memory?)");
+            say(a, tr("Not possible (out of memory?)"));
             return;
         }
         doc_move(&a->doc, -1);
@@ -6326,13 +6327,13 @@ static void fx_close(struct app *a, bool apply)
             checkpoint_doc(a);
             if (!rotate_doc(&a->doc, a->fxv[0])) {
                 do_undo(a, false);
-                say(a, "Not possible (too big, or out of memory)");
+                say(a, tr("Not possible (too big, or out of memory)"));
             } else {
                 sel_clear(&a->sel);
                 changed(a);
                 if (a->fitted)
                     view_fit(a);
-                say(a, "Turned by %d degrees", a->fxv[0]);
+                say(a, tr("Turned by %d degrees"), a->fxv[0]);
             }
         }
         break;
@@ -6365,13 +6366,13 @@ static void adj_track(const struct wlcard *c, int i, int *x, int *y, int *w)
 /* ---- the Effects card: every effect one button ---------------------------------------------------------------------------------------- */
 
 static const struct { const char *label; int simple, kind, group; } EFX[] = {
-    { "Grayscale", FX_GRAY, -1, 0 }, { "Sepia", FX_SEPIA, -1, 0 }, { "Invert", FX_INVERT, -1, 0 }, { "Brighter", FX_BRIGHTER, -1, 0 },
-    { "Darker", FX_DARKER, -1, 0 }, { "More contrast", FX_MORE_CONTRAST, -1, 0 }, { "Less contrast", FX_LESS_CONTRAST, -1, 0 }, { "Adjust...", -1, K_ADJUST, 0 },
-    { "Levels...", -1, K_LEVELS, 0 }, { "Replace colour...", -1, K_REPLACE, 0 }, { "Colour to alpha...", -1, K_TOALPHA, 0 },
-    { "Blur...", -1, K_BLUR, 1 }, { "Sharpen", FX_SHARPEN, -1, 1 }, { "Unsharp mask...", -1, K_UNSHARP, 1 }, { "Mosaic...", -1, K_MOSAIC, 1 },
-    { "Pixelate", FX_PIXELATE, -1, 1 }, { "Noise", FX_NOISE, -1, 1 }, { "Emboss", FX_EMBOSS, -1, 1 }, { "Edges", FX_EDGES, -1, 1 }, { "Vignette...", -1, K_VIGNETTE, 1 },
-    { "Drop shadow...", -1, K_SHADOW, 2 }, { "Outline...", -1, K_OUTLINE, 2 },
-    { "Scale and turn...", -1, K_XFORM, 3 }, { "Turn picture...", -1, K_ROTIMG, 3 }, { "Feather selection...", -1, K_FEATHER, 3 }, { "Grow or shrink...", -1, K_GROW, 3 }, { "Animation...", -1, K_ANIM, 3 },
+    { N_("Grayscale"), FX_GRAY, -1, 0 }, { N_("Sepia"), FX_SEPIA, -1, 0 }, { N_("Invert"), FX_INVERT, -1, 0 }, { N_("Brighter"), FX_BRIGHTER, -1, 0 },
+    { N_("Darker"), FX_DARKER, -1, 0 }, { N_("More contrast"), FX_MORE_CONTRAST, -1, 0 }, { N_("Less contrast"), FX_LESS_CONTRAST, -1, 0 }, { N_("Adjust..."), -1, K_ADJUST, 0 },
+    { N_("Levels..."), -1, K_LEVELS, 0 }, { N_("Replace colour..."), -1, K_REPLACE, 0 }, { N_("Colour to alpha..."), -1, K_TOALPHA, 0 },
+    { N_("Blur..."), -1, K_BLUR, 1 }, { N_("Sharpen"), FX_SHARPEN, -1, 1 }, { N_("Unsharp mask..."), -1, K_UNSHARP, 1 }, { N_("Mosaic..."), -1, K_MOSAIC, 1 },
+    { N_("Pixelate"), FX_PIXELATE, -1, 1 }, { N_("Noise"), FX_NOISE, -1, 1 }, { N_("Emboss"), FX_EMBOSS, -1, 1 }, { N_("Edges"), FX_EDGES, -1, 1 }, { N_("Vignette..."), -1, K_VIGNETTE, 1 },
+    { N_("Drop shadow..."), -1, K_SHADOW, 2 }, { N_("Outline..."), -1, K_OUTLINE, 2 },
+    { N_("Scale and turn..."), -1, K_XFORM, 3 }, { N_("Turn picture..."), -1, K_ROTIMG, 3 }, { N_("Feather selection..."), -1, K_FEATHER, 3 }, { N_("Grow or shrink..."), -1, K_GROW, 3 }, { N_("Animation..."), -1, K_ANIM, 3 },
 };
 #define N_EFX ((int)(sizeof(EFX) / sizeof(EFX[0])))
 #define EFX_W 132
@@ -6453,301 +6454,301 @@ static void default_dir(const struct app *a, char *out, size_t n)
 /* A page is a list of lines: "# Heading", "- a bullet", "|keys|what they do" (a row of a table: the keys in an accent colour, the words wrapped beside them),
  * "" (a gap) and anything else is a paragraph. Single blanks between words only: the lines are wrapped to the window by `help_layout`. */
 static const char *const HP_WELCOME[] = {
-    "Paint draws, edits and layers pictures. What is in the window:",
-    "- The rail at the left holds the tools. A small triangle on a button means a group of tools: click the lit button again, or right click it, to pick another one.",
-    "- The rail at the right: New, Open, Save, Undo, Redo, the Transform and Effects menus, Crop, Fit and this help.",
-    "- The picture in the middle. The layers panel is at its right (Tab hides it).",
-    "- Under the picture: the strip with the colours and the sliders of the tool you are using, and the status line with hints and the place of the pointer.",
+    N_("Paint draws, edits and layers pictures. What is in the window:"),
+    N_("- The rail at the left holds the tools. A small triangle on a button means a group of tools: click the lit button again, or right click it, to pick another one."),
+    N_("- The rail at the right: New, Open, Save, Undo, Redo, the Transform and Effects menus, Crop, Fit and this help."),
+    N_("- The picture in the middle. The layers panel is at its right (Tab hides it)."),
+    N_("- Under the picture: the strip with the colours and the sliders of the tool you are using, and the status line with hints and the place of the pointer."),
     "# The mouse",
-    "|Left button|Draws with the pen colour.",
-    "|Right button|Draws with the second colour (the small square behind the pen colour).",
-    "|Wheel|Zooms the picture. Over a slider it steps the slider, over the layers panel it scrolls the list, over a layer's Opacity it changes it.",
-    "|Middle button|Drags the picture about. So does the left button with the Hand tool (Y) - it shares the Move button: click the lit button again to pick it - or with any tool while Space is held.",
+    N_("|Left button|Draws with the pen colour."),
+    N_("|Right button|Draws with the second colour (the small square behind the pen colour)."),
+    N_("|Wheel|Zooms the picture. Over a slider it steps the slider, over the layers panel it scrolls the list, over a layer's Opacity it changes it."),
+    N_("|Middle button|Drags the picture about. So does the left button with the Hand tool (Y) - it shares the Move button: click the lit button again to pick it - or with any tool while Space is held."),
     "# Looking at the picture",
-    "|+ and -|Zoom in and out.",
-    "|0|Fit the picture to the window.",
-    "|1|Show it at its real size (100 %).",
-    "|Arrow keys|Move the picture (with Shift: further).",
-    "|Space|Hold it and drag with the left button: the picture moves, whatever the tool.",
-    "|Ctrl+G|A grid of pixels (when you are zoomed in).",
-    "|Tab|Hide or show the layers panel.",
-    "|Scroll bars|Every list here has the same one, as wide as [windows] scrollbar-width: drag the thumb, click beside it to turn a page.",
+    N_("|+ and -|Zoom in and out."),
+    N_("|0|Fit the picture to the window."),
+    N_("|1|Show it at its real size (100 %)."),
+    N_("|Arrow keys|Move the picture (with Shift: further)."),
+    N_("|Space|Hold it and drag with the left button: the picture moves, whatever the tool."),
+    N_("|Ctrl+G|A grid of pixels (when you are zoomed in)."),
+    N_("|Tab|Hide or show the layers panel."),
+    N_("|Scroll bars|Every list here has the same one, as wide as [windows] scrollbar-width: drag the thumb, click beside it to turn a page."),
     "# Good to know",
-    "- Everything can be undone: Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z to do it again. The last 32 steps are kept.",
-    "- A picture is only written to disk when you save it. Closing the window asks first when there is something unsaved.",
-    "- Your colours, the sliders, the rulers and the panel are remembered in ~/.config/mellagui/paint.conf.",
-    "- The pages of this help: Left and Right (or the list at the left) change the page, Up, Down and the wheel scroll, Esc closes it.",
+    N_("- Everything can be undone: Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z to do it again. The last 32 steps are kept."),
+    N_("- A picture is only written to disk when you save it. Closing the window asks first when there is something unsaved."),
+    N_("- Your colours, the sliders, the rulers and the panel are remembered in ~/.config/mellagui/paint.conf."),
+    N_("- The pages of this help: Left and Right (or the list at the left) change the page, Up, Down and the wheel scroll, Esc closes it."),
 };
 
 static const char *const HP_DRAWING[] = {
     "# Tools that draw",
-    "|P|Pen: drag to draw. Size, Opacity and Hardness (how soft the edge is) are in the strip.",
-    "|A|Airbrush: hold the button to spray; Density is in the strip.",
-    "|E|Eraser: takes the colour of the layer away, so the layer (or the paper behind it) shows through.",
-    "|L|Line: drag it (Shift keeps it at 45 degrees). The Arrow switch gives it a head.",
-    "|B|Box: drag it (Shift: a square). Corner rounds it, Filled makes it solid.",
-    "|C|Circle or ellipse: drag it (Shift: a circle). Filled makes it solid.",
-    "|N|Polygon or star: drag it; Sides and Star are in the strip.",
-    "|J|Free polygon: click the corners. Enter, a double click or a click on the first corner closes it, Esc gives it up.",
-    "|V|Curve: drag a line, then drag its two handles to bend it. Enter puts it down.",
-    "|F|Fill: click to colour an area of a similar colour (Tolerance). All of it fills every similar pixel, not only the joined area; Image looks at what you see, not at the layer. Tolerance starts at 10% every time: a high one goes over lines.",
-    "|G|Gradient: drag from where the colour starts to where it ends (a right drag runs it backwards; Shift keeps to 15 degree steps). It can still be changed, see below.",
-    "|I|Picker: click a pixel to take its colour (a right click takes it as the second colour).",
+    N_("|P|Pen: drag to draw. Size, Opacity and Hardness (how soft the edge is) are in the strip."),
+    N_("|A|Airbrush: hold the button to spray; Density is in the strip."),
+    N_("|E|Eraser: takes the colour of the layer away, so the layer (or the paper behind it) shows through."),
+    N_("|L|Line: drag it (Shift keeps it at 45 degrees). The Arrow switch gives it a head."),
+    N_("|B|Box: drag it (Shift: a square). Corner rounds it, Filled makes it solid."),
+    N_("|C|Circle or ellipse: drag it (Shift: a circle). Filled makes it solid."),
+    N_("|N|Polygon or star: drag it; Sides and Star are in the strip."),
+    N_("|J|Free polygon: click the corners. Enter, a double click or a click on the first corner closes it, Esc gives it up."),
+    N_("|V|Curve: drag a line, then drag its two handles to bend it. Enter puts it down."),
+    N_("|F|Fill: click to colour an area of a similar colour (Tolerance). All of it fills every similar pixel, not only the joined area; Image looks at what you see, not at the layer. Tolerance starts at 10% every time: a high one goes over lines."),
+    N_("|G|Gradient: drag from where the colour starts to where it ends (a right drag runs it backwards; Shift keeps to 15 degree steps). It can still be changed, see below."),
+    N_("|I|Picker: click a pixel to take its colour (a right click takes it as the second colour)."),
     "# The gradient",
-    "- With In lines (on) it fills the area where the drag began, as Fill does: inside a drawn ring it stays in the ring. Tolerance says what counts as the same colour. Switch it off to lay the gradient over everything.",
-    "- Drag a round handle to move an end; Ctrl+drag carries the whole line.",
-    "- Click the line for another colour and slide it. Pull it off the line, right click it or press Delete to take it away.",
-    "- Double click a colour to choose it. Colours that were not chosen follow the pen and the second colour.",
-    "- The bar in the strip has ready made colours; beside it are the shape (Linear, Radial, Angle, Diamond, Mirrored), Once / Repeat / Ping-pong, Reverse and Opacity.",
-    "- Enter, another tool or a drag elsewhere puts it on the layer; Esc gives it up.",
+    N_("- With In lines (on) it fills the area where the drag began, as Fill does: inside a drawn ring it stays in the ring. Tolerance says what counts as the same colour. Switch it off to lay the gradient over everything."),
+    N_("- Drag a round handle to move an end; Ctrl+drag carries the whole line."),
+    N_("- Click the line for another colour and slide it. Pull it off the line, right click it or press Delete to take it away."),
+    N_("- Double click a colour to choose it. Colours that were not chosen follow the pen and the second colour."),
+    N_("- The bar in the strip has ready made colours; beside it are the shape (Linear, Radial, Angle, Diamond, Mirrored), Once / Repeat / Ping-pong, Reverse and Opacity."),
+    N_("- Enter, another tool or a drag elsewhere puts it on the layer; Esc gives it up."),
     "# The brush bar",
-    "Pen, Airbrush, Eraser and Line have a bar above the strip:",
-    "- Smooth steadies the hand: the line follows the pointer on a rubber band.",
-    "- Symmetry (1 to 16) draws turned copies of every stroke round the middle of the picture; Mirror adds a mirror image. The lines the copies come from are shown on the picture.",
-    "- Pixel draws hard squares with no soft edge, for pixel art. Hardness is not in the strip while it is on.",
+    N_("Pen, Airbrush, Eraser and Line have a bar above the strip:"),
+    N_("- Smooth steadies the hand: the line follows the pointer on a rubber band."),
+    N_("- Symmetry (1 to 16) draws turned copies of every stroke round the middle of the picture; Mirror adds a mirror image. The lines the copies come from are shown on the picture."),
+    N_("- Pixel draws hard squares with no soft edge, for pixel art. Hardness is not in the strip while it is on."),
     "# Colours",
-    "- The two squares at the left of the strip are the pen colour and the second colour. A click opens the colour card: a square for saturation and brightness, a bar for the hue, a bar for how see-through it is, a field for a code like #ff8800 or #ff880080, and quick colours. Esc puts the old colour back.",
-    "- The small swap button beside them (or the X key) swaps the two colours.",
-    "- The small squares are the colours used lately: a click makes one the pen colour, a right click the second colour.",
+    N_("- The two squares at the left of the strip are the pen colour and the second colour. A click opens the colour card: a square for saturation and brightness, a bar for the hue, a bar for how see-through it is, a field for a code like #ff8800 or #ff880080, and quick colours. Esc puts the old colour back."),
+    N_("- The small swap button beside them (or the X key) swaps the two colours."),
+    N_("- The small squares are the colours used lately: a click makes one the pen colour, a right click the second colour."),
     "# Sliders",
-    "Click or drag a slider, or turn the wheel over it (with Shift in bigger steps). [ and ] make the brush smaller and bigger.",
+    N_("Click or drag a slider, or turn the wheel over it (with Shift in bigger steps). [ and ] make the brush smaller and bigger."),
 };
 
 static const char *const HP_SELECTING[] = {
     "# Selecting",
-    "|S|Rectangle: drag it. The Ratio switch keeps its shape (1:1, 4:3 ...).",
-    "|O|Ellipse (Shift: a circle).",
-    "|Q|Lasso: drag round what you want; it is selected when you let go.",
-    "|W|Magic wand: click to select the area of a similar colour (Tolerance; All of it selects everywhere in the picture).",
+    N_("|S|Rectangle: drag it. The Ratio switch keeps its shape (1:1, 4:3 ...)."),
+    N_("|O|Ellipse (Shift: a circle)."),
+    N_("|Q|Lasso: drag round what you want; it is selected when you let go."),
+    N_("|W|Magic wand: click to select the area of a similar colour (Tolerance; All of it selects everywhere in the picture)."),
     "# Adding and taking away",
-    "Hold Shift while you drag to add to the selection, Alt to take away from it, Ctrl to keep only what both have. The Add and Subtract switches in the strip do the same.",
+    N_("Hold Shift while you drag to add to the selection, Alt to take away from it, Ctrl to keep only what both have. The Add and Subtract switches in the strip do the same."),
     "# What a selection does",
-    "- Tools draw only inside it, and effects work only on it.",
-    "|Delete|Clears what is selected (the whole layer when nothing is).",
-    "|Backspace|Fills it with the pen colour.",
-    "|Enter|Crops the picture to it.",
-    "|Esc or Ctrl+D|Drops the selection.",
-    "|Ctrl+A|Selects everything.",
-    "|Ctrl+I|Inverts the selection.",
-    "- Effects > Feather selection softens its edge, Grow or shrink makes it bigger or smaller.",
+    N_("- Tools draw only inside it, and effects work only on it."),
+    N_("|Delete|Clears what is selected (the whole layer when nothing is)."),
+    N_("|Backspace|Fills it with the pen colour."),
+    N_("|Enter|Crops the picture to it."),
+    N_("|Esc or Ctrl+D|Drops the selection."),
+    N_("|Ctrl+A|Selects everything."),
+    N_("|Ctrl+I|Inverts the selection."),
+    N_("- Effects > Feather selection softens its edge, Grow or shrink makes it bigger or smaller."),
     "# Moving and copying",
-    "|M|Move: drag to move what is selected, or the whole layer when nothing is. A round knob above the selection (or the picture) turns it.",
-    "|U|Transform (the arrow): click a drawing to choose its layer, then drag it to move it, a square handle to scale it, the round knob to turn it. Shift keeps the shape at a corner and turns in 15 degree steps. Parts that leave the picture are cut off.",
-    "|Ctrl+C and Ctrl+X|Copy or cut the selection (the whole layer when nothing is selected).",
-    "|Ctrl+V|Pastes as a layer of its own and chooses Move, so you can put it in place.",
-    "- Effects > Scale and turn... scales and turns the selection or the layer.",
+    N_("|M|Move: drag to move what is selected, or the whole layer when nothing is. A round knob above the selection (or the picture) turns it."),
+    N_("|U|Transform (the arrow): click a drawing to choose its layer, then drag it to move it, a square handle to scale it, the round knob to turn it. Shift keeps the shape at a corner and turns in 15 degree steps. Parts that leave the picture are cut off."),
+    N_("|Ctrl+C and Ctrl+X|Copy or cut the selection (the whole layer when nothing is selected)."),
+    N_("|Ctrl+V|Pastes as a layer of its own and chooses Move, so you can put it in place."),
+    N_("- Effects > Scale and turn... scales and turns the selection or the layer."),
 };
 
 static const char *const HP_RETOUCH[] = {
-    "The retouching tools are one group on the left rail (the third button from the top, a small triangle in its corner).",
+    N_("The retouching tools are one group on the left rail (the third button from the top, a small triangle in its corner)."),
     "# Clone stamp (K)",
-    "Alt+click (or the right button) takes the spot to copy from. Then paint: the picture round that spot appears where you paint, and keeps moving with you. Take a new spot any time.",
-    "With the Image switch on it copies what you see (all the layers); otherwise only the chosen layer.",
+    N_("Alt+click (or the right button) takes the spot to copy from. Then paint: the picture round that spot appears where you paint, and keeps moving with you. Take a new spot any time."),
+    N_("With the Image switch on it copies what you see (all the layers); otherwise only the chosen layer."),
     "# Smudge (R)",
-    "Drag to smear the colours along, as with a finger in wet paint. Opacity is how strong it is.",
+    N_("Drag to smear the colours along, as with a finger in wet paint. Opacity is how strong it is."),
     "# Blur brush (H)",
-    "Drag to soften what the brush touches. Opacity is how strong it is.",
+    N_("Drag to soften what the brush touches. Opacity is how strong it is."),
     "# Hints",
-    "- Size and Hardness are in the strip as for the pen; the ring on the picture shows how big the brush is.",
-    "- A selection keeps all three inside it.",
-    "- For a blur of the whole layer or the selection use Effects > Blur.",
+    N_("- Size and Hardness are in the strip as for the pen; the ring on the picture shows how big the brush is."),
+    N_("- A selection keeps all three inside it."),
+    N_("- For a blur of the whole layer or the selection use Effects > Blur."),
 };
 
 static const char *const HP_TEXT[] = {
     "# Writing",
-    "Press T, click where the text starts and type. Enter makes a new line. Ctrl+Enter or a click somewhere else puts the text down, Esc gives it up. Ctrl+V pastes text into it.",
-    "The size is the Size slider in the strip. The text bar above the strip holds the rest:",
-    "- Font: a card with the font families found on the computer, each shown in its own letters (Interface font is the program's own). Type a name to jump to it (\"lob\" finds Lobster), or use the arrow keys, the wheel and the bar.",
-    "- More fonts: the script tools/get-google-fonts.sh downloads about ninety of Google's free fonts (Lato, Roboto, Montserrat, Lobster, Pacifico, Fira Code ...) into ~/.local/share/fonts/google; Paint lists them the next time it starts. A font file (.ttf) put in ~/.local/share/fonts is found too. Fonts with PostScript outlines (.otf) are not read.",
-    "- B, I, U, S: bold, italic, underline, strike. Box puts a box behind the text in the second colour.",
-    "- Left, centre and right alignment.",
-    "- Line is the space between lines, Letters the space between letters.",
-    "- Outline draws a rim in the second colour, Shadow a soft shadow, Angle turns the text.",
-    "- Bend lays the text along an arc: plus arches it over, minus lets it sag, up to 240 degrees.",
+    N_("Press T, click where the text starts and type. Enter makes a new line. Ctrl+Enter or a click somewhere else puts the text down, Esc gives it up. Ctrl+V pastes text into it."),
+    N_("The size is the Size slider in the strip. The text bar above the strip holds the rest:"),
+    N_("- Font: a card with the font families found on the computer, each shown in its own letters (Interface font is the program's own). Type a name to jump to it (\"lob\" finds Lobster), or use the arrow keys, the wheel and the bar."),
+    N_("- More fonts: the script tools/get-google-fonts.sh downloads about ninety of Google's free fonts (Lato, Roboto, Montserrat, Lobster, Pacifico, Fira Code ...) into ~/.local/share/fonts/google; Paint lists them the next time it starts. A font file (.ttf) put in ~/.local/share/fonts is found too. Fonts with PostScript outlines (.otf) are not read."),
+    N_("- B, I, U, S: bold, italic, underline, strike. Box puts a box behind the text in the second colour."),
+    N_("- Left, centre and right alignment."),
+    N_("- Line is the space between lines, Letters the space between letters."),
+    N_("- Outline draws a rim in the second colour, Shadow a soft shadow, Angle turns the text."),
+    N_("- Bend lays the text along an arc: plus arches it over, minus lets it sag, up to 240 degrees."),
     "# Text on its own layer",
-    "The Layer switch (on by default) puts the text on a layer of its own, named Text: and its first words.",
-    "Click the text with the Text tool again and you can type into it again, with the settings it was made with. Esc leaves it as it was.",
-    "It stays a text only as long as nothing else is done to that layer: painting on it, filtering it, moving it or turning the picture makes it a plain picture, and a click then starts a new text. An .ora file remembers the text.",
-    "With the Layer switch off the text goes straight onto the chosen layer and is picture from then on.",
+    N_("The Layer switch (on by default) puts the text on a layer of its own, named Text: and its first words."),
+    N_("Click the text with the Text tool again and you can type into it again, with the settings it was made with. Esc leaves it as it was."),
+    N_("It stays a text only as long as nothing else is done to that layer: painting on it, filtering it, moving it or turning the picture makes it a plain picture, and a click then starts a new text. An .ora file remembers the text."),
+    N_("With the Layer switch off the text goes straight onto the chosen layer and is picture from then on."),
 };
 
 static const char *const HP_LAYERS[] = {
     "# The panel",
-    "The layers panel is at the right of the picture. The top of the list is the top of the stack; you draw on the chosen layer.",
-    "|Eye|Shows or hides a layer.",
-    "|Click|Chooses the layer. Double click renames it; right click opens a menu.",
-    "|New|A new empty layer above the chosen one.",
-    "|Copy|Duplicates the layer.",
-    "|Delete|Deletes it (the last layer stays).",
-    "|Up and Down|Move the layer in the stack.",
-    "|Merge|Lays the layer onto the one below it; the two become one.",
-    "|Opacity|How much of the layer shows (0 hides it).",
-    "|Blend|How it mixes with what is below: Normal, Multiply, Screen, Overlay, Darken, Lighten, Difference.",
+    N_("The layers panel is at the right of the picture. The top of the list is the top of the stack; you draw on the chosen layer."),
+    N_("|Eye|Shows or hides a layer."),
+    N_("|Click|Chooses the layer. Double click renames it; right click opens a menu."),
+    N_("|New|A new empty layer above the chosen one."),
+    N_("|Copy|Duplicates the layer."),
+    N_("|Delete|Deletes it (the last layer stays)."),
+    N_("|Up and Down|Move the layer in the stack."),
+    N_("|Merge|Lays the layer onto the one below it; the two become one."),
+    N_("|Opacity|How much of the layer shows (0 hides it)."),
+    N_("|Blend|How it mixes with what is below: Normal, Multiply, Screen, Overlay, Darken, Lighten, Difference."),
     "# The paper",
-    "The sheet behind all the layers is not a layer: a new picture is one empty layer on white paper, so the eraser shows the paper and Move carries only the drawing. Transform > Paper colour = the second colour changes it.",
+    N_("The sheet behind all the layers is not a layer: a new picture is one empty layer on white paper, so the eraser shows the paper and Move carries only the drawing. Transform > Paper colour = the second colour changes it."),
     "# Keys",
-    "|PageUp and PageDown|Choose the layer above or below.",
-    "|Ctrl+Shift+N|New layer.",
-    "|Ctrl+J|Duplicate the layer.",
-    "|Ctrl+E|Merge down.",
-    "|Tab|Hide or show the panel.",
+    N_("|PageUp and PageDown|Choose the layer above or below."),
+    N_("|Ctrl+Shift+N|New layer."),
+    N_("|Ctrl+J|Duplicate the layer."),
+    N_("|Ctrl+E|Merge down."),
+    N_("|Tab|Hide or show the panel."),
     "# Saving layers",
-    ".ora keeps all the layers (and groups, masks and text). Any other file type gets the flat picture, and the status line says so.",
+    N_(".ora keeps all the layers (and groups, masks and text). Any other file type gets the flat picture, and the status line says so."),
 };
 
 static const char *const HP_GROUPS[] = {
     "# Groups",
-    "A group is a folder of layers. Right click a layer and choose Group the layer; the group gets a row of its own with a fold arrow, a folder and an eye.",
-    "- Click the group's row to choose the group. The panel's Opacity, Blend and eye are then the group's, and New, Copy, Delete, Up, Down and Merge work on the whole group (New adds a layer on top inside it, Delete removes the group with its layers, Merge makes it one layer).",
-    "- Click the arrow to fold the group (its layers leave the list); double click the name to rename it.",
-    "- Blend has Pass through (the usual): the layers in the group mix with what is below it as if the group were not there. Any other mode, or an opacity under 100, lays the group over as one picture.",
-    "- Up and Down move a layer or group past the next one on the same level. Right click > Into the group above / below puts it in a group, Take out of the group takes it out.",
-    "- A group can be in a group. Ungroup (in the group's menu) keeps the layers. Ctrl+Alt+G groups the layer, or ungroups the chosen group.",
+    N_("A group is a folder of layers. Right click a layer and choose Group the layer; the group gets a row of its own with a fold arrow, a folder and an eye."),
+    N_("- Click the group's row to choose the group. The panel's Opacity, Blend and eye are then the group's, and New, Copy, Delete, Up, Down and Merge work on the whole group (New adds a layer on top inside it, Delete removes the group with its layers, Merge makes it one layer)."),
+    N_("- Click the arrow to fold the group (its layers leave the list); double click the name to rename it."),
+    N_("- Blend has Pass through (the usual): the layers in the group mix with what is below it as if the group were not there. Any other mode, or an opacity under 100, lays the group over as one picture."),
+    N_("- Up and Down move a layer or group past the next one on the same level. Right click > Into the group above / below puts it in a group, Take out of the group takes it out."),
+    N_("- A group can be in a group. Ungroup (in the group's menu) keeps the layers. Ctrl+Alt+G groups the layer, or ungroups the chosen group."),
     "# Masks",
-    "A mask decides where a layer shows: white shows it, black hides it, grey half. Right click a layer > Add a mask (with a selection, the inside shows and the outside is hidden).",
-    "- The mask's small picture sits beside the layer's in the panel. Click it to paint on the mask instead of the layer (the status line says (mask)); click again to go back.",
-    "- Paint black to hide, white to show; every tool, the fill and the gradient work on it.",
-    "- Apply the mask makes the hidden parts see-through for good, Delete the mask shows the whole layer again.",
-    "- A change of the picture's shape (turn, resize, crop, canvas size) applies masks first.",
-    "- .ora keeps groups and masks.",
+    N_("A mask decides where a layer shows: white shows it, black hides it, grey half. Right click a layer > Add a mask (with a selection, the inside shows and the outside is hidden)."),
+    N_("- The mask's small picture sits beside the layer's in the panel. Click it to paint on the mask instead of the layer (the status line says (mask)); click again to go back."),
+    N_("- Paint black to hide, white to show; every tool, the fill and the gradient work on it."),
+    N_("- Apply the mask makes the hidden parts see-through for good, Delete the mask shows the whole layer again."),
+    N_("- A change of the picture's shape (turn, resize, crop, canvas size) applies masks first."),
+    N_("- .ora keeps groups and masks."),
 };
 
 static const char *const HP_EFFECTS[] = {
     "# Effects",
-    "The Effects button (right rail) opens a card of buttons. They work on the chosen layer, or on the selection:",
-    "- Colour: Grayscale, Sepia, Invert, Brighter, Darker, More and Less contrast, Adjust (brightness, contrast, hue, saturation; Ctrl+U), Levels, Replace colour (one colour becomes another), Colour to alpha (a colour becomes see-through).",
-    "- Detail: Blur, Sharpen, Unsharp mask, Mosaic, Pixelate, Noise, Emboss, Edges, Vignette.",
-    "- On a new layer below: Drop shadow and Outline (in the pen colour); the sliders show the result as you move them.",
-    "- Shapes: Scale and turn, Turn picture by any angle, Feather selection, Grow or shrink.",
-    "- Animation: see that page.",
-    "Cards with sliders show the result at once; Cancel puts everything back, Reset sets the sliders to their start, Apply keeps it (one undo step).",
-    "- The panel floats over the picture and does not darken it: take it by its title (the dots) and put it where it hides nothing; it keeps its place while Paint runs. A click beside it does nothing, the wheel zooms the picture and the middle button moves it, as usual; the keys + - 0 1 zoom too.",
-    "- Every other card (Open, Save as, New, this help ...) can be moved by its title as well.",
+    N_("The Effects button (right rail) opens a card of buttons. They work on the chosen layer, or on the selection:"),
+    N_("- Colour: Grayscale, Sepia, Invert, Brighter, Darker, More and Less contrast, Adjust (brightness, contrast, hue, saturation; Ctrl+U), Levels, Replace colour (one colour becomes another), Colour to alpha (a colour becomes see-through)."),
+    N_("- Detail: Blur, Sharpen, Unsharp mask, Mosaic, Pixelate, Noise, Emboss, Edges, Vignette."),
+    N_("- On a new layer below: Drop shadow and Outline (in the pen colour); the sliders show the result as you move them."),
+    N_("- Shapes: Scale and turn, Turn picture by any angle, Feather selection, Grow or shrink."),
+    N_("- Animation: see that page."),
+    N_("Cards with sliders show the result at once; Cancel puts everything back, Reset sets the sliders to their start, Apply keeps it (one undo step)."),
+    N_("- The panel floats over the picture and does not darken it: take it by its title (the dots) and put it where it hides nothing; it keeps its place while Paint runs. A click beside it does nothing, the wheel zooms the picture and the middle button moves it, as usual; the keys + - 0 1 zoom too."),
+    N_("- Every other card (Open, Save as, New, this help ...) can be moved by its title as well."),
     "# Size and shape",
-    "|Transform|The button on the right rail: turn left or right, flip, Resize, Canvas size, flip the layer only, Place picture as a layer, the paper colour, Turn by any angle.",
-    "|Ctrl+R|Resize: type 800x600, a width (800) or a percentage (50%).",
-    "|Ctrl+Alt+C|Canvas size: a bigger or smaller sheet with a 3 x 3 anchor for where the picture sits. The new room is transparent or the second colour.",
-    "|Ctrl+Left and Ctrl+Right|Turn the whole picture a quarter.",
-    "|Crop|The button on the right rail (or Enter): crops to the selection.",
+    N_("|Transform|The button on the right rail: turn left or right, flip, Resize, Canvas size, flip the layer only, Place picture as a layer, the paper colour, Turn by any angle."),
+    N_("|Ctrl+R|Resize: type 800x600, a width (800) or a percentage (50%)."),
+    N_("|Ctrl+Alt+C|Canvas size: a bigger or smaller sheet with a 3 x 3 anchor for where the picture sits. The new room is transparent or the second colour."),
+    N_("|Ctrl+Left and Ctrl+Right|Turn the whole picture a quarter."),
+    N_("|Crop|The button on the right rail (or Enter): crops to the selection."),
 };
 
 static const char *const HP_RULERS[] = {
     "# Rulers",
-    "Ctrl+L shows rulers along the top and the left of the picture, like Photoshop's: the numbers go on round the picture, below zero and past its far edge, and the part over the picture is a little lighter. The pointer's place is marked on them.",
-    "- Click the square in the corner to change the unit: pixels, millimetres, centimetres, inches, points. The unit's name stands in the corner.",
-    "- Right click a ruler for a menu of the units and the resolution (72, 96, 150 or 300 dpi). A picture has no size of its own, so a millimetre is worked out from the dpi: 96 dpi is 3.78 pixels a millimetre.",
-    "- The status line then also tells the pointer's place in that unit.",
+    N_("Ctrl+L shows rulers along the top and the left of the picture, like Photoshop's: the numbers go on round the picture, below zero and past its far edge, and the part over the picture is a little lighter. The pointer's place is marked on them."),
+    N_("- Click the square in the corner to change the unit: pixels, millimetres, centimetres, inches, points. The unit's name stands in the corner."),
+    N_("- Right click a ruler for a menu of the units and the resolution (72, 96, 150 or 300 dpi). A picture has no size of its own, so a millimetre is worked out from the dpi: 96 dpi is 3.78 pixels a millimetre."),
+    N_("- The status line then also tells the pointer's place in that unit."),
     "# Guides",
-    "- Drag out of a ruler to make a guide (up to 32). Drag it again to move it. Drag it back onto a ruler, or off the picture, to take it away.",
-    "- Guides are for the eye and for snapping. A picture saved as .ora keeps them (and shows them again when opened); the other formats do not.",
+    N_("- Drag out of a ruler to make a guide (up to 32). Drag it again to move it. Drag it back onto a ruler, or off the picture, to take it away."),
+    N_("- Guides are for the eye and for snapping. A picture saved as .ora keeps them (and shows them again when opened); the other formats do not."),
     "# Snapping",
-    "Ctrl+B makes the selection, shape, gradient and text tools stick to a guide, to the edges and to the middle of the picture when they come within a few pixels.",
+    N_("Ctrl+B makes the selection, shape, gradient and text tools stick to a guide, to the edges and to the middle of the picture when they come within a few pixels."),
     "# Grid",
-    "Ctrl+G shows a grid of pixels when you are zoomed in far enough.",
-    "- The ruler, unit, resolution and snapping are remembered next time.",
+    N_("Ctrl+G shows a grid of pixels when you are zoomed in far enough."),
+    N_("- The ruler, unit, resolution and snapping are remembered next time."),
 };
 
 static const char *const HP_FILES[] = {
     "# Several pictures at once",
-    "- Every open picture has a tab with its file name above the drawing area; a dot says it is not saved. Each has its own undo, selection, zoom and guides.",
-    "|Ctrl+O, Ctrl+N|Open or make a picture in a new tab (the empty picture Paint started with gives up its place).",
-    "- In the Open card Ctrl+click or Shift+click (or Shift+Up / Down) marks several files: Open opens them all. From the command line: mellagui-paint a.png b.png.",
-    "|Click a tab|Show that picture (the wheel over the tabs, Ctrl+Tab, Ctrl+PageUp / PageDown and Alt+1..9 do too). Drag a tab along the bar to move it (Ctrl+Shift+PageUp / PageDown).",
-    "|x, Ctrl+W|Close the picture (the middle button too); it asks about unsaved changes.",
+    N_("- Every open picture has a tab with its file name above the drawing area; a dot says it is not saved. Each has its own undo, selection, zoom and guides."),
+    N_("|Ctrl+O, Ctrl+N|Open or make a picture in a new tab (the empty picture Paint started with gives up its place)."),
+    N_("- In the Open card Ctrl+click or Shift+click (or Shift+Up / Down) marks several files: Open opens them all. From the command line: mellagui-paint a.png b.png."),
+    N_("|Click a tab|Show that picture (the wheel over the tabs, Ctrl+Tab, Ctrl+PageUp / PageDown and Alt+1..9 do too). Drag a tab along the bar to move it (Ctrl+Shift+PageUp / PageDown)."),
+    N_("|x, Ctrl+W|Close the picture (the middle button too); it asks about unsaved changes."),
     "# Several pictures side by side",
-    "- Drag a tab out of the window and let go (or right click it: Open it in a window of its own): the picture gets a window to itself, with its layers, undo history and selection.",
-    "- Drag a tab onto the tabs of another Paint window: it becomes a tab there again. A window that gives away its last picture closes.",
-    "- Put the windows side by side by dragging them to the edges of the screen. The tool, the colours and the sliders are the same in all of them.",
+    N_("- Drag a tab out of the window and let go (or right click it: Open it in a window of its own): the picture gets a window to itself, with its layers, undo history and selection."),
+    N_("- Drag a tab onto the tabs of another Paint window: it becomes a tab there again. A window that gives away its last picture closes."),
+    N_("- Put the windows side by side by dragging them to the edges of the screen. The tool, the colours and the sliders are the same in all of them."),
     "# From one picture to another",
-    "- Ctrl+C in one picture, Ctrl+V in another: the selection (or the layer) becomes a new layer there.",
-    "- Drag another picture's tab onto the picture (in this window or another): it becomes a layer where you let go.",
-    "- Drag a layer (or a group) from the layers panel onto another tab, or onto another window's picture: it is copied there.",
-    "- Clone stamp (K): Alt+click (or right click) on one picture, then paint on another: what is round the spot is painted there. A cross marks the spot being copied.",
-    "- Right click another tab: add it here as one layer or with all its layers, lay it over this one as a difference (black is where they are the same), or copy the chosen layer into it.",
-    "- Right click the tab in front: duplicate the picture, or add all the other pictures as layers (then Effects > Animation... makes an animation of them).",
-    "- A layer is as big as its canvas: what reaches past it is cut off (the other picture keeps it). Transform > Canvas size makes room first.",
+    N_("- Ctrl+C in one picture, Ctrl+V in another: the selection (or the layer) becomes a new layer there."),
+    N_("- Drag another picture's tab onto the picture (in this window or another): it becomes a layer where you let go."),
+    N_("- Drag a layer (or a group) from the layers panel onto another tab, or onto another window's picture: it is copied there."),
+    N_("- Clone stamp (K): Alt+click (or right click) on one picture, then paint on another: what is round the spot is painted there. A cross marks the spot being copied."),
+    N_("- Right click another tab: add it here as one layer or with all its layers, lay it over this one as a difference (black is where they are the same), or copy the chosen layer into it."),
+    N_("- Right click the tab in front: duplicate the picture, or add all the other pictures as layers (then Effects > Animation... makes an animation of them)."),
+    N_("- A layer is as big as its canvas: what reaches past it is cut off (the other picture keeps it). Transform > Canvas size makes room first."),
     "# Files",
-    "|Ctrl+O|Open: a list of the folder you type, filtering as you type (Up, Down, Enter; Tab completes the name).",
-    "|Ctrl+S|Save. A picture with no name asks for one.",
-    "|Ctrl+Shift+S|Save as (also the button under Save): the name offered is one the folder does not have yet (picture 001.png ...); click a format and the extension changes.",
-    "|Ctrl+N|New picture: type a size, 800x600. White paper or a transparent first layer.",
-    "- .ora (OpenRaster, which GIMP and Krita read) keeps layers, groups, masks and text. .png, .webp, .gif, .tif, .bmp, .tga, .jpg and .ppm get the flat picture; saving layers as one of those says so. See-through is kept by .png, .webp, .gif, .tif, .bmp and .tga; .jpg and .ppm lay the picture on white.",
-    "- Transform > Place picture as a layer puts another picture on a layer of its own.",
+    N_("|Ctrl+O|Open: a list of the folder you type, filtering as you type (Up, Down, Enter; Tab completes the name)."),
+    N_("|Ctrl+S|Save. A picture with no name asks for one."),
+    N_("|Ctrl+Shift+S|Save as (also the button under Save): the name offered is one the folder does not have yet (picture 001.png ...); click a format and the extension changes."),
+    N_("|Ctrl+N|New picture: type a size, 800x600. White paper or a transparent first layer."),
+    N_("- .ora (OpenRaster, which GIMP and Krita read) keeps layers, groups, masks and text. .png, .webp, .gif, .tif, .bmp, .tga, .jpg and .ppm get the flat picture; saving layers as one of those says so. See-through is kept by .png, .webp, .gif, .tif, .bmp and .tga; .jpg and .ppm lay the picture on white."),
+    N_("- Transform > Place picture as a layer puts another picture on a layer of its own."),
     "# The clipboard",
-    "- Ctrl+C and Ctrl+X put the picture on the computer's clipboard (as a PNG), so other programs can paste it.",
-    "- Ctrl+V pastes a picture from the clipboard (a screenshot, something copied in a browser) as a new layer. Ctrl+Shift+V makes a new picture of it.",
-    "- The screenshot tool (Super+Shift+S) has a Paint button (Ctrl+E): it saves the picture and opens it here.",
+    N_("- Ctrl+C and Ctrl+X put the picture on the computer's clipboard (as a PNG), so other programs can paste it."),
+    N_("- Ctrl+V pastes a picture from the clipboard (a screenshot, something copied in a browser) as a new layer. Ctrl+Shift+V makes a new picture of it."),
+    N_("- The screenshot tool (Super+Shift+S) has a Paint button (Ctrl+E): it saves the picture and opens it here."),
     "# From the command line",
-    "|mellagui-paint FILE|Opens a picture. --new 800x600 [FILE] starts a new one.",
-    "|--apply IN OUT OP...|Does things without a window: rotate-left, flip-h, resize=50%, crop=X,Y,W,H, gray, sepia, invert, blur, sharpen ...",
-    "|--animate OUT.gif FRAME...|Makes an animation out of pictures (see Animations).",
+    N_("|mellagui-paint FILE|Opens a picture. --new 800x600 [FILE] starts a new one."),
+    N_("|--apply IN OUT OP...|Does things without a window: rotate-left, flip-h, resize=50%, crop=X,Y,W,H, gray, sepia, invert, blur, sharpen ..."),
+    N_("|--animate OUT.gif FRAME...|Makes an animation out of pictures (see Animations)."),
 };
 
 static const char *const HP_ANIM[] = {
     "# Making an animation",
-    "The layers are the frames. Draw each frame on a layer of its own (bottom layer first), then open Effects > Animation... A group counts as one frame, so a frame can be made of several layers.",
-    "|Delay|How long each frame is shown, in milliseconds.",
-    "|Loops|How many times it plays; 0 is for ever.",
-    "|Background|The first layer stays under every frame instead of being a frame.",
-    "|Ping-pong|After the last frame it goes back again (without showing the ends twice).",
-    "While the card is open the picture plays the animation, frame after frame, so Delay, Background and Ping-pong can be seen at once (a layer named \"... @250\" lasts 250 ms). The Loops number is for the file only.",
-    "Apply asks where to save: a name ending in .gif or .webp (.gif is suggested). The picture itself stays as it is; the animation is a separate file.",
-    "- A layer or group named like Walk @250 is shown for 250 ms, whatever the Delay says.",
-    "- Hidden layers are left out.",
-    "- GIF frames have a colour table of up to 255 colours each, so very colourful frames lose some colours. WebP is lossless.",
+    N_("The layers are the frames. Draw each frame on a layer of its own (bottom layer first), then open Effects > Animation... A group counts as one frame, so a frame can be made of several layers."),
+    N_("|Delay|How long each frame is shown, in milliseconds."),
+    N_("|Loops|How many times it plays; 0 is for ever."),
+    N_("|Background|The first layer stays under every frame instead of being a frame."),
+    N_("|Ping-pong|After the last frame it goes back again (without showing the ends twice)."),
+    N_("While the card is open the picture plays the animation, frame after frame, so Delay, Background and Ping-pong can be seen at once (a layer named \"... @250\" lasts 250 ms). The Loops number is for the file only."),
+    N_("Apply asks where to save: a name ending in .gif or .webp (.gif is suggested). The picture itself stays as it is; the animation is a separate file."),
+    N_("- A layer or group named like Walk @250 is shown for 250 ms, whatever the Delay says."),
+    N_("- Hidden layers are left out."),
+    N_("- GIF frames have a colour table of up to 255 colours each, so very colourful frames lose some colours. WebP is lossless."),
     "# Opening an animation",
-    "An animated GIF opens with a layer for every frame (named Frame 1 @100 ...), the way a GIF player would show it. Edit them and save again with Effects > Animation... Animated WebP files open as their first picture only.",
+    N_("An animated GIF opens with a layer for every frame (named Frame 1 @100 ...), the way a GIF player would show it. Edit them and save again with Effects > Animation... Animated WebP files open as their first picture only."),
     "# From the command line",
-    "mellagui-paint --animate out.gif a.png b.png c.png --delay 80 --loops 3 [--bg] [--pingpong] makes it without a window (the pictures must have one size; a name like b@250.png gives that frame 250 ms).",
+    N_("mellagui-paint --animate out.gif a.png b.png c.png --delay 80 --loops 3 [--bg] [--pingpong] makes it without a window (the pictures must have one size; a name like b@250.png gives that frame 250 ms)."),
 };
 
 static const char *const HP_KEYS[] = {
     "# Tools",
-    "|S O Q W|Select: rectangle, ellipse, lasso, magic wand",
-    "|M Y|Move (the layer or the selection), Hand (the picture in the window)",
-    "|P A E|Pen, airbrush, eraser",
-    "|K R H|Clone stamp, smudge, blur brush",
-    "|L B C N|Line, box, circle, polygon or star",
-    "|J V|Free polygon, curve",
-    "|F G T I|Fill, gradient, text, picker",
+    N_("|S O Q W|Select: rectangle, ellipse, lasso, magic wand"),
+    N_("|M Y|Move (the layer or the selection), Hand (the picture in the window)"),
+    N_("|P A E|Pen, airbrush, eraser"),
+    N_("|K R H|Clone stamp, smudge, blur brush"),
+    N_("|L B C N|Line, box, circle, polygon or star"),
+    N_("|J V|Free polygon, curve"),
+    N_("|F G T I|Fill, gradient, text, picker"),
     "# Picture",
-    "|Ctrl+O N S|Open, new, save (Shift+S: save as)",
-    "|Ctrl+Z Y|Undo, redo (Ctrl+Shift+Z also redoes)",
-    "|Ctrl+C X V|Copy, cut, paste (Ctrl+Shift+V: a new picture from the clipboard)",
-    "|Ctrl+A D I|Select all, select none, invert the selection",
-    "|Delete Backspace Enter|Clear, fill, crop to the selection",
-    "|Ctrl+R|Resize",
-    "|Ctrl+Alt+C|Canvas size",
-    "|Ctrl+U|Adjust brightness, contrast, hue, saturation",
-    "|Ctrl+Left Right|Turn the picture a quarter",
+    N_("|Ctrl+O N S|Open, new, save (Shift+S: save as)"),
+    N_("|Ctrl+Z Y|Undo, redo (Ctrl+Shift+Z also redoes)"),
+    N_("|Ctrl+C X V|Copy, cut, paste (Ctrl+Shift+V: a new picture from the clipboard)"),
+    N_("|Ctrl+A D I|Select all, select none, invert the selection"),
+    N_("|Delete Backspace Enter|Clear, fill, crop to the selection"),
+    N_("|Ctrl+R|Resize"),
+    N_("|Ctrl+Alt+C|Canvas size"),
+    N_("|Ctrl+U|Adjust brightness, contrast, hue, saturation"),
+    N_("|Ctrl+Left Right|Turn the picture a quarter"),
     "# Looking",
-    "|+ - 0 1|Zoom in, out, fit, real size",
-    "|Arrow keys|Move the picture (Shift: further)",
-    "|Ctrl+G|Pixel grid",
-    "|Ctrl+L|Rulers",
-    "|Ctrl+B|Snap to guides",
-    "|Tab|Hide or show the layers panel",
-    "|F7|Let the layers panel float in a window of its own, or dock it (also the button at its top)",
+    N_("|+ - 0 1|Zoom in, out, fit, real size"),
+    N_("|Arrow keys|Move the picture (Shift: further)"),
+    N_("|Ctrl+G|Pixel grid"),
+    N_("|Ctrl+L|Rulers"),
+    N_("|Ctrl+B|Snap to guides"),
+    N_("|Tab|Hide or show the layers panel"),
+    N_("|F7|Let the layers panel float in a window of its own, or dock it (also the button at its top)"),
     "# Colours and brush",
-    "|X|Swap the pen and the second colour",
-    "|[ ]|Smaller and bigger brush",
+    N_("|X|Swap the pen and the second colour"),
+    N_("|[ ]|Smaller and bigger brush"),
     "# Layers",
-    "|PageUp PageDown|Choose the layer above or below",
-    "|Ctrl+Shift+N|New layer",
-    "|Ctrl+J|Duplicate",
-    "|Ctrl+E|Merge down",
-    "|Ctrl+Alt+G|Group the layer, or ungroup the chosen group",
+    N_("|PageUp PageDown|Choose the layer above or below"),
+    N_("|Ctrl+Shift+N|New layer"),
+    N_("|Ctrl+J|Duplicate"),
+    N_("|Ctrl+E|Merge down"),
+    N_("|Ctrl+Alt+G|Group the layer, or ungroup the chosen group"),
     "# Others",
-    "|Esc|Drop the selection; give up a shape or text being made",
-    "|Enter|Close a free polygon, put down a curve; crop to a selection",
-    "|Ctrl+Enter|Put the text down",
-    "|F1|This help",
-    "|Ctrl+Q|Close the window (asks about unsaved changes)",
+    N_("|Esc|Drop the selection; give up a shape or text being made"),
+    N_("|Enter|Close a free polygon, put down a curve; crop to a selection"),
+    N_("|Ctrl+Enter|Put the text down"),
+    N_("|F1|This help"),
+    N_("|Ctrl+Q|Close the window (asks about unsaved changes)"),
     "# Tabs",
-    "|Ctrl+W|Close the picture",
-    "|Ctrl+Tab|The next picture (Shift: the one before)",
-    "|Ctrl+PageUp PageDown|The picture to the left or right (Shift: move the tab)",
-    "|Alt+1 .. 9|Go to a tab",
+    N_("|Ctrl+W|Close the picture"),
+    N_("|Ctrl+Tab|The next picture (Shift: the one before)"),
+    N_("|Ctrl+PageUp PageDown|The picture to the left or right (Shift: move the tab)"),
+    N_("|Alt+1 .. 9|Go to a tab"),
 };
 
 #define HP_N(arr) ((int)(sizeof(arr) / sizeof(arr[0])))
@@ -6756,18 +6757,18 @@ static const struct hpage {
     const char *const *lines;
     int n;
 } HP[] = {
-    { "Welcome", HP_WELCOME, HP_N(HP_WELCOME) },
-    { "Drawing and colours", HP_DRAWING, HP_N(HP_DRAWING) },
-    { "Selecting and moving", HP_SELECTING, HP_N(HP_SELECTING) },
-    { "Retouching", HP_RETOUCH, HP_N(HP_RETOUCH) },
-    { "Text", HP_TEXT, HP_N(HP_TEXT) },
-    { "Layers", HP_LAYERS, HP_N(HP_LAYERS) },
-    { "Groups and masks", HP_GROUPS, HP_N(HP_GROUPS) },
-    { "Effects and sizes", HP_EFFECTS, HP_N(HP_EFFECTS) },
-    { "Rulers and guides", HP_RULERS, HP_N(HP_RULERS) },
-    { "Files and clipboard", HP_FILES, HP_N(HP_FILES) },
-    { "Animations", HP_ANIM, HP_N(HP_ANIM) },
-    { "All the keys", HP_KEYS, HP_N(HP_KEYS) },
+    { N_("Welcome"), HP_WELCOME, HP_N(HP_WELCOME) },
+    { N_("Drawing and colours"), HP_DRAWING, HP_N(HP_DRAWING) },
+    { N_("Selecting and moving"), HP_SELECTING, HP_N(HP_SELECTING) },
+    { N_("Retouching"), HP_RETOUCH, HP_N(HP_RETOUCH) },
+    { N_("Text"), HP_TEXT, HP_N(HP_TEXT) },
+    { N_("Layers"), HP_LAYERS, HP_N(HP_LAYERS) },
+    { N_("Groups and masks"), HP_GROUPS, HP_N(HP_GROUPS) },
+    { N_("Effects and sizes"), HP_EFFECTS, HP_N(HP_EFFECTS) },
+    { N_("Rulers and guides"), HP_RULERS, HP_N(HP_RULERS) },
+    { N_("Files and clipboard"), HP_FILES, HP_N(HP_FILES) },
+    { N_("Animations"), HP_ANIM, HP_N(HP_ANIM) },
+    { N_("All the keys"), HP_KEYS, HP_N(HP_KEYS) },
 };
 #define HP_COUNT ((int)(sizeof(HP) / sizeof(HP[0])))
 
@@ -6834,8 +6835,10 @@ static int hl_wrap(const char *s, int x, int width, int *y, int kind)
 /* Sets a page out for a content width; the result is in g_hl and g_hl_h (its height). Kept until the page or the width changes. */
 static void help_layout(int page, int width)
 {
-    if (page == g_hl_page && width == g_hl_w)
+    static char lang[LM_LANG_CODE_MAX];                                 /* (the lines are in one language: lay out again after a change) */
+    if (page == g_hl_page && width == g_hl_w && !strcmp(lang, lm_lang()))
         return;
+    snprintf(lang, sizeof(lang), "%s", lm_lang());
     g_hl_page = page;
     g_hl_w = width;
     g_hl_n = 0;
@@ -6843,7 +6846,7 @@ static void help_layout(int page, int width)
     int y = 0;
     const struct hpage *hp = &HP[page];
     for (int i = 0; i < hp->n; i++) {
-        const char *s = hp->lines[i];
+        const char *s = *hp->lines[i] ? tr(hp->lines[i]) : "";
         if (!*s) {
             y += 8;
         } else if (s[0] == '#') {
@@ -7021,7 +7024,7 @@ static void paint_help(struct app *a, const struct wlcard *c)
         else if (hot)
             wlwin_round_fill(w, g.sx - 4, y, g.sw + 4, g.rowh - 2, 7, lm_theme.control);
         char t[64];
-        snprintf(t, sizeof(t), "%d  %s", i + 1, HP[i].title);
+        snprintf(t, sizeof(t), "%d  %s", i + 1, tr(HP[i].title));
         if (cur)
             wlwin_text_bold(w, g.sx + 2, y + (g.rowh - 2 - LM_FONT_H) / 2, t, 1, lm_theme.text_bright, g.sw - 4);
         else
@@ -7048,14 +7051,14 @@ static void paint_help(struct app *a, const struct wlcard *c)
     struct wlsbar sb = help_sbar(&g, a->help_top);                      /* the scroll bar */
     wlsbar_paint(w, &sb, a->help_drag || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     bool can_prev = a->help_page > 0, can_next = a->help_page < HP_COUNT - 1;                    /* the footer */
-    wlcard_drop(w, g.prev_x, g.py, g.pw, g.ph, can_prev ? lm_theme.btn_slate : lm_theme.btn_grey, a->help_btn == 1 && can_prev, false, "< Back", lm_theme.on_colour);
-    wlcard_drop(w, g.next_x, g.py, g.pw, g.ph, can_next ? lm_theme.btn_slate : lm_theme.btn_grey, a->help_btn == 2 && can_next, false, "Next >", lm_theme.on_colour);
+    wlcard_drop(w, g.prev_x, g.py, g.pw, g.ph, can_prev ? lm_theme.btn_slate : lm_theme.btn_grey, a->help_btn == 1 && can_prev, false, tr("< Back"), lm_theme.on_colour);
+    wlcard_drop(w, g.next_x, g.py, g.pw, g.ph, can_next ? lm_theme.btn_slate : lm_theme.btn_grey, a->help_btn == 2 && can_next, false, tr("Next >"), lm_theme.on_colour);
     char pg[48];
-    snprintf(pg, sizeof(pg), "Page %d of %d", a->help_page + 1, HP_COUNT);
+    snprintf(pg, sizeof(pg), tr("Page %d of %d"), a->help_page + 1, HP_COUNT);
     wlwin_text(w, g.next_x + g.pw + 14, g.py + (g.ph - 2 - LM_FONT_H) / 2, pg, 1, COL_DIM, 0);
     int hx = g.next_x + g.pw + 14 + wlcard_text_w(pg) + 20, hw = c->x + c->w - WLCARD_PAD - WLCARD_BTN_W - 16 - hx;
     if (hw > 120)
-        wlwin_text(w, hx, g.py + (g.ph - 2 - LM_FONT_H) / 2, "Left / Right: page   Up / Down / wheel: scroll   Esc: close", 1, COL_DIM, hw);
+        wlwin_text(w, hx, g.py + (g.ph - 2 - LM_FONT_H) / 2, tr("Left / Right: page   Up / Down / wheel: scroll   Esc: close"), 1, COL_DIM, hw);
 }
 
 /* What the pointer is on: 1000 + a page row, 1 Back, 2 Next, 3 the scroll bar, 0 nothing. */
@@ -7230,7 +7233,7 @@ static void ask_saveas_anim(struct app *a)
         prompt_open(a, P_SAVEAS, f);
     }
     a->anim_save = true;
-    say(a, "The animation is saved as .gif or .webp");
+    say(a, tr("The animation is saved as .gif or .webp"));
 }
 
 static void do_save(struct app *a)
@@ -7315,9 +7318,9 @@ static void pdoc_name(const struct pdoc *p, char *out, size_t n)
         const char *s = strrchr(p->path, '/');
         snprintf(out, n, "%s", s ? s + 1 : p->path);
     } else if (p->untitled > 1)
-        snprintf(out, n, "Untitled %d", p->untitled);
+        snprintf(out, n, tr("Untitled %d"), p->untitled);
     else
-        snprintf(out, n, "Untitled");
+        snprintf(out, n, tr("Untitled"));
 }
 
 /* The name on a tab: two files of one name show their folder too. */
@@ -7392,7 +7395,7 @@ static void tab_switch(struct app *a, int i)
 static bool tab_add(struct app *a)
 {
     if (!a->docs || a->ndocs >= MAX_DOCS) {
-        say(a, "No more than %d pictures at once", MAX_DOCS);
+        say(a, tr("No more than %d pictures at once"), MAX_DOCS);
         return false;
     }
     doc_leave(a);
@@ -7469,7 +7472,7 @@ static bool open_in_tab(struct app *a, const char *path)
         if (there >= 0 && tab_of_path(a, path) < 0) {
             tab_switch(o, there);
             wlwin_raise(&o->win);
-            say(a, "It is open in another window");
+            say(a, tr("It is open in another window"));
             return true;
         }
     }
@@ -7478,7 +7481,7 @@ static bool open_in_tab(struct app *a, const char *path)
         tab_switch(a, have);
         char nm[PATH_MAX];
         pdoc_name(&a->front, nm, sizeof(nm));
-        say(a, "%s is open already", nm);
+        say(a, tr("%s is open already"), nm);
         return true;
     }
     if (!a->docs || doc_is_scratch(a)) {
@@ -7489,7 +7492,7 @@ static bool open_in_tab(struct app *a, const char *path)
     }
     int was = a->cdoc;
     if (!tab_add(a)) {
-        snprintf(a->perr, sizeof(a->perr), "No more than %d pictures at once", MAX_DOCS);
+        snprintf(a->perr, sizeof(a->perr), tr("No more than %d pictures at once"), MAX_DOCS);
         return false;
     }
     if (open_image(a, path))
@@ -7531,7 +7534,7 @@ static void clip_in_tab(struct app *a)
     if (!a->doc.n) {
         tab_remove(a, a->cdoc);
         tab_switch(a, was);
-        say(a, "No picture on the clipboard");
+        say(a, tr("No picture on the clipboard"));
     }
 }
 
@@ -7584,12 +7587,12 @@ static void add_picture(struct app *a, const struct pdoc *src, int cx, int cy, i
     pdoc_name(src, nm, sizeof(nm));
     snprintf(lname, sizeof(lname), "%.36s", nm);
     if (a->doc.n >= MAX_LAYERS) {
-        say(a, "No more than %d layers", MAX_LAYERS);
+        say(a, tr("No more than %d layers"), MAX_LAYERS);
         return;
     }
     struct pix flat = { 0 };
     if (!doc_flatten(&src->doc, &flat)) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     a->mask_edit = -1;
@@ -7598,14 +7601,14 @@ static void add_picture(struct app *a, const struct pdoc *src, int cx, int cy, i
     bool cut = false, ok = layer_from_pix(a, &flat, lname, cx - flat.w / 2, cy - flat.h / 2, &cut);
     pix_free(&flat);
     if (!ok) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     a->doc.L[a->doc.cur].blend = mode;
     changed(a);
     tool_set(a, T_MOVE);
-    say(a, "%s is a new layer%s%s", lname, mode == BM_DIFFERENCE ? " laid over as a difference: black is where they are the same" : "",
-        cut ? " (what reached past the canvas was cut off)" : "");
+    say(a, tr("%s is a new layer%s%s"), lname, mode == BM_DIFFERENCE ? tr(" laid over as a difference: black is where they are the same") : "",
+        cut ? tr(" (what reached past the canvas was cut off)") : "");
 }
 
 static void add_flattened(struct app *a, int from, int cx, int cy, int mode)
@@ -7622,7 +7625,7 @@ static void add_others(struct app *a)
     if (doc_count(a) < 2)
         return;
     if (a->doc.n + doc_count(a) - 1 > MAX_LAYERS) {
-        say(a, "No more than %d layers", MAX_LAYERS);
+        say(a, tr("No more than %d layers"), MAX_LAYERS);
         return;
     }
     a->mask_edit = -1;
@@ -7648,7 +7651,7 @@ static void add_others(struct app *a)
         pix_free(&flat);
     }
     changed(a);
-    say(a, "%d picture%s added as layers%s", made, made == 1 ? "" : "s", cut ? " (what reached past the canvas was cut off)" : "");
+    say(a, trn("%d picture added as layers%s", "%d pictures added as layers%s", made), made, cut ? tr(" (what reached past the canvas was cut off)") : "");
 }
 
 /* Layers lo .. hi of another picture, with their masks, settings and groups, into the picture in front. With `wrap` they go into a new group of that name, on
@@ -7660,7 +7663,7 @@ static bool layers_copy(struct app *a, const struct pdoc *src, int lo, int hi, i
     if (k < 1 || lo < 0 || hi >= s->n)
         return false;
     if (a->doc.n + k > MAX_LAYERS) {
-        say(a, "No more than %d layers", MAX_LAYERS);
+        say(a, tr("No more than %d layers"), MAX_LAYERS);
         return false;
     }
     bool same = doc_w(s) == CW(a) && doc_h(s) == CH(a);
@@ -7743,7 +7746,7 @@ static bool layers_copy(struct app *a, const struct pdoc *src, int lo, int hi, i
     doc_prune_groups(&a->doc);
     changed(a);
     if (made < k)
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
     return made == k;
 }
 
@@ -7760,7 +7763,7 @@ static void add_all_layers(struct app *a, int from)
     int n = src->doc.n;
     bool cut = false;
     if (layers_copy(a, src, 0, n - 1, 0, gname, &cut))
-        say(a, "The %d layer%s of %s %s here%s", n, n == 1 ? "" : "s", gname, n == 1 ? "is" : "are", cut ? " (what reached past the canvas was cut off)" : "");
+        say(a, trn("The %d layer of %s is here%s", "The %d layers of %s are here%s", n), n, gname, cut ? tr(" (what reached past the canvas was cut off)") : "");
 }
 
 /* The chosen layer, or the chosen group's layers. */
@@ -7791,7 +7794,7 @@ static void copy_layers_to(struct app *tell, unsigned uid, int lo, int hi, int g
         dst->msg[0] = 0;
         bool cut = false;
         if (layers_copy(dst, src, lo, hi, grp, NULL, &cut))
-            snprintf(msg, sizeof(msg), "Copied %s to %.60s%s", what, nm, cut ? " (cut to its canvas)" : "");
+            snprintf(msg, sizeof(msg), tr("Copied %s to %.60s%s"), what, nm, cut ? tr(" (cut to its canvas)") : "");
         else
             snprintf(msg, sizeof(msg), "%s", dst->msg);                 /* (why not) */
     }
@@ -7818,7 +7821,7 @@ static bool doc_move_to(struct app *from, int i, struct app *to, int at)
         return false;
     bool replace = to->ndocs == 1 && (!to->doc.n || doc_is_scratch(to));      /* (an untouched empty picture gives up its place) */
     if (!replace && to->ndocs >= MAX_DOCS) {
-        say(from, "No more than %d pictures in a window", MAX_DOCS);
+        say(from, tr("No more than %d pictures in a window"), MAX_DOCS);
         return false;
     }
     if (from->prompt != P_NONE)
@@ -7866,18 +7869,18 @@ static void tab_detach(struct app *a, int i)
     if (!a->docs || i < 0 || i >= a->ndocs)
         return;
     if (a->ndocs < 2) {
-        say(a, "This is the only picture in the window");
+        say(a, tr("This is the only picture in the window"));
         return;
     }
     char nm[PATH_MAX];
     pdoc_name(doc_at(a, i), nm, sizeof(nm));
     struct app *n = win_create(a->win.w, a->win.h, a);
     if (!n) {
-        say(a, "Could not open a new window (at most %d)", MAX_WINS);
+        say(a, tr("Could not open a new window (at most %d)"), MAX_WINS);
         return;
     }
     if (doc_move_to(a, i, n, 0))
-        say(a, "%.100s is in a window of its own", nm);
+        say(a, tr("%.100s is in a window of its own"), nm);
 }
 
 /* A copy of the picture in front in a tab of its own. */
@@ -7886,7 +7889,7 @@ static void tab_duplicate(struct app *a)
     finish_pending(a);
     struct doc d;
     if (!doc_copy(&a->doc, &d)) {
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     if (!tab_add(a)) {
@@ -7898,7 +7901,7 @@ static void tab_duplicate(struct app *a)
     a->untitled = ++g_nuntitled;
     flat_mark_all(a);
     view_fit(a);
-    say(a, "A copy of the picture");
+    say(a, tr("A copy of the picture"));
 }
 
 static bool any_unsaved(const struct app *a)
@@ -7978,7 +7981,7 @@ static void place_picture(struct app *a, const char *path)
     }
     if (a->doc.n >= MAX_LAYERS) {
         pix_free(&im);
-        snprintf(a->perr, sizeof(a->perr), "No more than %d layers", MAX_LAYERS);
+        snprintf(a->perr, sizeof(a->perr), tr("No more than %d layers"), MAX_LAYERS);
         return;
     }
     checkpoint_doc(a);
@@ -7987,7 +7990,7 @@ static void place_picture(struct app *a, const char *path)
     snprintf(nm, sizeof(nm), "%.36s", base ? base + 1 : path);
     if (!doc_add(&a->doc, nm, 0)) {
         pix_free(&im);
-        snprintf(a->perr, sizeof(a->perr), "Not possible (out of memory?)");
+        snprintf(a->perr, sizeof(a->perr), tr("Not possible (out of memory?)"));
         return;
     }
     for (int y = 0; y < im.h && y < CH(a); y++)
@@ -7996,7 +7999,7 @@ static void place_picture(struct app *a, const char *path)
     changed(a);
     a->prompt = P_NONE;
     tool_set(a, T_MOVE);
-    say(a, "Placed %s as a new layer: the Move tool puts it in place", nm);
+    say(a, tr("Placed %s as a new layer: the Move tool puts it in place"), nm);
 }
 
 /* The card goes away without doing what it asked (or, with `apply`, after it did it). */
@@ -8076,9 +8079,9 @@ static void prompt_accept(struct app *a)
             a->prompt = P_NONE;
             tab_switch(a, tab_of_path(a, first));
             if (opened < marked)
-                say(a, "Opened %d of %d pictures%s%.80s", opened, marked, bad[0] ? ": " : "", bad);
+                say(a, tr("Opened %d of %d pictures%s%.80s"), opened, marked, bad[0] ? ": " : "", bad);
             else
-                say(a, "Opened %d pictures", opened);
+                say(a, tr("Opened %d pictures"), opened);
             break;
         }
         if (!*s)
@@ -8094,7 +8097,7 @@ static void prompt_accept(struct app *a)
         break;
     case P_SAVEAS: {
         if (!*s || s[strlen(s) - 1] == '/') {
-            snprintf(a->perr, sizeof(a->perr), "Type a file name");
+            snprintf(a->perr, sizeof(a->perr), tr("Type a file name"));
             return;
         }
         char path[PATH_MAX];
@@ -8122,7 +8125,7 @@ static void prompt_accept(struct app *a)
     case P_NEW: {
         int w, h;
         if (!parse_size(s, 0, 0, &w, &h)) {
-            snprintf(a->perr, sizeof(a->perr), "Type a size like 800x600");
+            snprintf(a->perr, sizeof(a->perr), tr("Type a size like 800x600"));
             return;
         }
         a->prompt = P_NONE;
@@ -8132,18 +8135,18 @@ static void prompt_accept(struct app *a)
     case P_RESIZE: {
         int w, h;
         if (!parse_size(s, CW(a), CH(a), &w, &h)) {
-            snprintf(a->perr, sizeof(a->perr), "Type a size (800x600), a width (800) or a percentage (50%%)");
+            snprintf(a->perr, sizeof(a->perr), tr("Type a size (800x600), a width (800) or a percentage (50%%)"));
             return;
         }
         if (w > MAX_SIDE || h > MAX_SIDE || (uint64_t)w * (uint64_t)h > LM_IMG_MAX_PIXELS) {
-            snprintf(a->perr, sizeof(a->perr), "That size is not possible (at most %d a side)", MAX_SIDE);
+            snprintf(a->perr, sizeof(a->perr), tr("That size is not possible (at most %d a side)"), MAX_SIDE);
             return;
         }
         checkpoint_doc(a);
         int sz[2] = { w, h };
         if (!all_layers(a, fn_resize, sz)) {                                   /* (the layers are what they were, or some of them are already resized: take it back) */
             do_undo(a, false);
-            snprintf(a->perr, sizeof(a->perr), "That size is not possible (at most %d a side)", MAX_SIDE);
+            snprintf(a->perr, sizeof(a->perr), tr("That size is not possible (at most %d a side)"), MAX_SIDE);
             return;
         }
         a->prompt = P_NONE;
@@ -8151,19 +8154,19 @@ static void prompt_accept(struct app *a)
         changed(a);
         if (a->fitted)
             view_fit(a);
-        say(a, "Resized to %d x %d", CW(a), CH(a));
+        say(a, tr("Resized to %d x %d"), CW(a), CH(a));
         break;
     }
     case P_CANVAS: {
         int w, h;
         if (!parse_size(s, CW(a), CH(a), &w, &h) || w > MAX_SIDE || h > MAX_SIDE || (uint64_t)w * (uint64_t)h > LM_IMG_MAX_PIXELS) {
-            snprintf(a->perr, sizeof(a->perr), "Type a size (800x600), a width (800) or a percentage (150%%)");
+            snprintf(a->perr, sizeof(a->perr), tr("Type a size (800x600), a width (800) or a percentage (150%%)"));
             return;
         }
         checkpoint_doc(a);
         if (!doc_canvas(&a->doc, w, h, a->anchor_x, a->anchor_y, a->canvas_fill_bg ? a->bg : 0)) {
             do_undo(a, false);
-            snprintf(a->perr, sizeof(a->perr), "Not possible (out of memory?)");
+            snprintf(a->perr, sizeof(a->perr), tr("Not possible (out of memory?)"));
             return;
         }
         a->prompt = P_NONE;
@@ -8171,12 +8174,12 @@ static void prompt_accept(struct app *a)
         changed(a);
         if (a->fitted)
             view_fit(a);
-        say(a, "The canvas is %d x %d", CW(a), CH(a));
+        say(a, tr("The canvas is %d x %d"), CW(a), CH(a));
         break;
     }
     case P_LAYERNAME:
         if (!*s) {
-            snprintf(a->perr, sizeof(a->perr), "Type a name");
+            snprintf(a->perr, sizeof(a->perr), tr("Type a name"));
             return;
         }
         layer_rename(a, s);
@@ -8188,7 +8191,7 @@ static void prompt_accept(struct app *a)
         break;
     case P_ADJUST:
         if (FXK[a->fxk].mode != FM_EXPORT)
-            say(a, "Adjusted");
+            say(a, tr("Adjusted"));
         prompt_close(a, true);
         break;
     case P_FONT:
@@ -8665,8 +8668,8 @@ static void rails(const struct app *a, struct wlrail *L, struct wlrail *R)
 {
     static char tipbuf[B_COUNT][64];
     static const char *const tips[B_COUNT] = {
-        NULL, "Move  M", NULL, NULL, "Eraser  E", NULL, "Fill  F", "Gradient  G", "Text  T", "Picker  I",
-        "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as a new file  Ctrl+Shift+S", "Undo  Ctrl+Z", "Redo  Ctrl+Y", "Turn, flip, size, canvas", "Effects", "Crop to the selection  Enter", "Fit the window  0", "Keys  F1" };
+        NULL, N_("Move  M"), NULL, NULL, N_("Eraser  E"), NULL, N_("Fill  F"), N_("Gradient  G"), N_("Text  T"), N_("Picker  I"),
+        N_("New  Ctrl+N"), N_("Open  Ctrl+O"), N_("Save  Ctrl+S"), N_("Save as a new file  Ctrl+Shift+S"), N_("Undo  Ctrl+Z"), N_("Redo  Ctrl+Y"), N_("Turn, flip, size, canvas"), N_("Effects"), N_("Crop to the selection  Enter"), N_("Fit the window  0"), N_("Keys  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = {
         NULL, ic_move, NULL, NULL, ic_eraser, NULL, ic_fill, ic_gradient, ic_text, ic_pick,
         ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas, wlrail_ic_undo, wlrail_ic_redo, ic_rot_r, ic_fx, ic_crop, ic_fit, NULL };
@@ -8692,7 +8695,7 @@ static void rails(const struct app *a, struct wlrail *L, struct wlrail *R)
         int g = group_of_button(id);
         if (g >= 0) {
             enum tool v = a->grp[g];
-            snprintf(tipbuf[id], sizeof(tipbuf[id]), "%s  %c  (click again or right click: more)", TOOL_TITLES[v], toupper((unsigned char)TOOL_KEYS[v]));
+            snprintf(tipbuf[id], sizeof(tipbuf[id]), tr("%s  %c  (click again or right click: more)"), TOOL_TITLES[v], toupper((unsigned char)TOOL_KEYS[v]));
             tip = tipbuf[id];
             for (int k = 0; k < G_COUNT; k++)
                 g_grp_var[k] = a->grp[k];
@@ -8755,7 +8758,7 @@ struct strip_g {
 #define SL_TRACK_DY 29
 #define SL_KNOB 14
 
-static const char *const RATIO_NAMES[6] = { "Free", "1:1", "4:3", "3:2", "16:9", "9:16" };
+static const char *const RATIO_NAMES[6] = { N_("Free"), "1:1", "4:3", "3:2", "16:9", "9:16" };
 static const int RATIO_W[6] = { 0, 1, 4, 3, 16, 9 }, RATIO_H[6] = { 0, 1, 3, 2, 9, 16 };
 
 /* What a switch of the strip says (the ratio says which ratio). */
@@ -8763,16 +8766,16 @@ static const char *tg_label(const struct app *a, int id)
 {
     static char buf[24];
     if (id == TG_RATIO) {
-        snprintf(buf, sizeof(buf), "Ratio: %s", RATIO_NAMES[a->ratio]);
+        snprintf(buf, sizeof(buf), tr("Ratio: %s"), RATIO_NAMES[a->ratio]);
         return buf;
     }
     if (id == TG_GSHAPE)
-        return GR_SHAPE_NAMES[a->grad.shape];
+        return tr(GR_SHAPE_NAMES[a->grad.shape]);
     if (id == TG_GREPEAT)
-        return GR_REPEAT_NAMES[a->grad.repeat];
+        return tr(GR_REPEAT_NAMES[a->grad.repeat]);
     if (id == TG_GAREA)
-        return "In lines";
-    return TG_NAMES[id];
+        return tr("In lines");
+    return tr(TG_NAMES[id]);
 }
 
 /* The Pixel switch makes the Pen's, Eraser's and Line's edge all or nothing. */
@@ -8883,7 +8886,7 @@ static void paint_slider(struct app *a, int x, int y, int w, const char *name, i
     struct wlwin *wn = &a->win;
     char val[32];
     snprintf(val, sizeof(val), "%d%s", v, unit);
-    wlwin_text(wn, x, y + 1, name, 1, COL_TEXT, w - 40);
+    wlwin_text(wn, x, y + 1, tr(name), 1, COL_TEXT, w - 40);
     wlwin_text(wn, x + w - wlcard_text_w(val), y + 1, val, 1, lm_theme.text_bright, 0);
     int ty = y + SL_TRACK_DY - 3, tx = x + SL_KNOB / 2, tw = w - SL_KNOB;
     double t = mx > mn ? (double)(v - mn) / (mx - mn) : 0.0;
@@ -8983,7 +8986,7 @@ struct tbar_g {
 };
 
 static const int TB_TGL[6] = { TG_BOLD, TG_ITALIC, TG_UNDER, TG_STRIKE, TG_BOX, TG_TLAYER };
-static const char *const TB_TGL_LABEL[6] = { "B", "I", "U", "S", "Box", "Layer" };
+static const char *const TB_TGL_LABEL[6] = { "B", "I", "U", "S", N_("Box"), N_("Layer") };
 static const int TB_SL[6] = { S_LINE, S_LETTER, S_OUTLINE, S_SHADOW, S_ANGLE, S_BEND };
 
 static void tbar_layout(const struct app *a, struct tbar_g *g)
@@ -9058,7 +9061,7 @@ static int tbar_hit(const struct app *a, double x, double y, int *idx)
 
 static const char *tbar_font_label(struct app *a)
 {
-    return a->tfont_name[0] && text_family(a) >= 0 ? a->tfont_name : "Interface font";
+    return a->tfont_name[0] && text_family(a) >= 0 ? a->tfont_name : tr("Interface font");
 }
 
 static void paint_tbar(struct app *a)
@@ -9169,7 +9172,7 @@ static void bbar_layout(const struct app *a, struct bbar_g *g)
     x += sw + 20;
     static const int ids[2] = { TG_MIRROR, TG_PIXEL };
     for (int i = 0; i < 2; i++) {
-        int w = LM_MAX(wlcard_text_w(TG_NAMES[ids[i]]) + 24, 56);
+        int w = LM_MAX(wlcard_text_w(tr(TG_NAMES[ids[i]])) + 24, 56);
         g->tg[i].id = ids[i];
         g->tg[i].x = x;
         g->tg[i].y = y + (BB_H - 24) / 2;
@@ -9217,7 +9220,7 @@ static void paint_bbar(struct app *a)
     for (int i = 0; i < g.ntg; i++) {
         bool on = a->tg[g.tg[i].id];
         wlwin_drop(w, g.tg[i].x, g.tg[i].y, g.tg[i].w, g.tg[i].h, lm_button_radius(g.tg[i].h / 2), on ? lm_theme.btn_green : lm_theme.btn_grey);
-        const char *t = TG_NAMES[g.tg[i].id];
+        const char *t = tr(TG_NAMES[g.tg[i].id]);
         wlwin_text(w, g.tg[i].x + (g.tg[i].w - wlcard_text_w(t)) / 2, g.tg[i].y + (g.tg[i].h - 2 - LM_FONT_H) / 2, t, 1, lm_theme.on_colour, 0);
     }
 }
@@ -9353,7 +9356,7 @@ static void paint_font_card(struct app *a, const struct wlcard *c)
     struct wlwin *w = &a->win;
     int rows = font_rows_fit(a), n = g_nfam + 1, cur = font_current(a);
     bool typed = a->font_find[0] && now_ms() - a->font_find_ms < 3000;                    /* the title row: what was typed, or how to jump */
-    const char *hint = typed ? a->font_find : n > rows ? "type a name to jump to it" : "";
+    const char *hint = typed ? a->font_find : n > rows ? tr("type a name to jump to it") : "";
     if (*hint) {
         int hw = wlcard_text_w(hint);
         wlwin_text(w, c->x + c->w - WLCARD_PAD - hw, c->y + WLCARD_PAD - 2, hint, 1, typed ? COL_ACCENT : COL_DIM, 0);
@@ -9366,7 +9369,7 @@ static void paint_font_card(struct app *a, const struct wlcard *c)
         if (it == a->font_sel || hot)
             wlwin_round_fill(w, c->x + WLCARD_PAD, y, rw, FONT_ROW_H - 2, 8, it == a->font_sel ? lm_theme.control_hot : lm_theme.control);
         if (it == 0)
-            wlwin_text(w, c->x + WLCARD_PAD + 12, y + (FONT_ROW_H - 2 - LM_FONT_H) / 2, "Interface font (the program's own)", 1, lm_theme.text_bright, rw - 40);
+            wlwin_text(w, c->x + WLCARD_PAD + 12, y + (FONT_ROW_H - 2 - LM_FONT_H) / 2, tr("Interface font (the program's own)"), 1, lm_theme.text_bright, rw - 40);
         else
             font_sample(a, it - 1, g_fam[it - 1].name, c->x + WLCARD_PAD + 12, y + 2, 20, rw - 44, lm_theme.text_bright);
         if (it == cur)
@@ -9380,12 +9383,12 @@ static void paint_font_card(struct app *a, const struct wlcard *c)
 #define LP_INDENT 12                                                    /* how far a row moves right for every group it is in */
 
 enum { LB_NEW, LB_DUP, LB_DEL, LB_UP, LB_DOWN, LB_MERGE, LB_COUNT };
-static const char *const LB_NAMES[LB_COUNT] = { "New", "Copy", "Delete", "Up", "Down", "Merge" };
-static const char *const LB_HINTS[LB_COUNT] = { "A new empty layer above this one (Ctrl+Shift+N)", "Duplicate the layer (Ctrl+J)", "Delete the layer",
-                                                "Move the layer up the stack", "Move the layer down the stack", "Merge the layer into the one below (Ctrl+E)" };
+static const char *const LB_NAMES[LB_COUNT] = { N_("New"), N_("Copy"), N_("Delete"), N_("Up"), N_("Down"), N_("Merge") };
+static const char *const LB_HINTS[LB_COUNT] = { N_("A new empty layer above this one (Ctrl+Shift+N)"), N_("Duplicate the layer (Ctrl+J)"), N_("Delete the layer"),
+                                                N_("Move the layer up the stack"), N_("Move the layer down the stack"), N_("Merge the layer into the one below (Ctrl+E)") };
 
-static const char *const LB_GHINTS[LB_COUNT] = { "A new empty layer on top of the group", "Duplicate the whole group", "Delete the group with all its layers",
-                                                 "Move the group up the stack", "Move the group down the stack", "Merge the group into one layer" };
+static const char *const LB_GHINTS[LB_COUNT] = { N_("A new empty layer on top of the group"), N_("Duplicate the whole group"), N_("Delete the group with all its layers"),
+                                                 N_("Move the group up the stack"), N_("Move the group down the stack"), N_("Merge the group into one layer") };
 
 struct lp_g {
     int x, y, w;
@@ -9583,7 +9586,7 @@ static void paint_layers(struct app *a)
     int s = wlwin_scale(w);
     wlwin_fill(w, g.x, 0, LP_W, panel_h(a), COL_BAR);
     wlwin_fill(w, g.x, 0, 1, panel_h(a), lm_theme.border);
-    wlwin_text_bold(w, g.x + 10, 6, a->gsel ? "Group" : "Layers", 1, lm_theme.text_bright, LP_W - 90);
+    wlwin_text_bold(w, g.x + 10, 6, a->gsel ? tr("Group") : tr("Layers"), 1, lm_theme.text_bright, LP_W - 90);
     {                                                                   /* float / dock: a small window leaving its frame, or going back into it */
         int fx = g.fx;
         wlwin_drop(w, fx, 3, 20, 20, lm_button_radius(10), a->lp_float ? lm_theme.btn_teal : lm_theme.btn_slate);
@@ -9603,12 +9606,12 @@ static void paint_layers(struct app *a)
                     (i == LB_MERGE && !a->gsel && (a->doc.cur <= 0 || a->doc.L[a->doc.cur].gid != a->doc.L[a->doc.cur - 1].gid));
         uint32_t c = idle ? lm_theme.btn_grey : i == LB_NEW ? lm_theme.btn_green : i == LB_DEL ? lm_theme.btn_rust : i == LB_DUP ? lm_theme.btn_blue : lm_theme.btn_slate;
         wlwin_drop(w, g.btn[i][0], g.btn[i][1], g.btn[i][2], g.btn[i][3], lm_button_radius(g.btn[i][3] / 2), c);
-        wlwin_text(w, g.btn[i][0] + (g.btn[i][2] - wlcard_text_w(LB_NAMES[i])) / 2, g.btn[i][1] + (g.btn[i][3] - 2 - LM_FONT_H) / 2, LB_NAMES[i], 1, lm_theme.on_colour, 0);
+        wlwin_text(w, g.btn[i][0] + (g.btn[i][2] - wlcard_text_w(tr(LB_NAMES[i]))) / 2, g.btn[i][1] + (g.btn[i][3] - 2 - LM_FONT_H) / 2, tr(LB_NAMES[i]), 1, lm_theme.on_colour, 0);
     }
-    paint_slider(a, g.ox, g.oy, g.ow, "Opacity", *lay_opacity(a), 0, 100, "%", a->sl_drag == 100);
+    paint_slider(a, g.ox, g.oy, g.ow, tr("Opacity"), *lay_opacity(a), 0, 100, "%", a->sl_drag == 100);
     wlwin_drop(w, g.bx, g.by, g.bw, g.bh, lm_button_radius(g.bh / 2), lm_theme.btn_purple);
     char bl[48];
-    snprintf(bl, sizeof(bl), "Blend: %s", bm_name(lay_blend(a)));
+    snprintf(bl, sizeof(bl), tr("Blend: %s"), bm_name(lay_blend(a)));
     wlwin_text(w, g.bx + (g.bw - wlcard_text_w(bl)) / 2, g.by + (g.bh - 2 - LM_FONT_H) / 2, bl, 1, lm_theme.on_colour, 0);
     wlwin_fill(w, g.x + 6, g.ly - 4, LP_W - 12, 1, lm_theme.border);
     int tw = 44, th = 30;
@@ -9765,24 +9768,24 @@ static const char *drag_label(const struct app *a)
         bool bar = !a->dnd_panel && a->dnd_y < 0;
         if (g_drag.layer) {
             if (bar)
-                return t >= 0 && doc_at(a, t)->uid != g_drag.uid ? "Let go: copy it into this picture" : NULL;
-            return a->uid != g_drag.uid ? "Let go: copy the layer here" : NULL;
+                return t >= 0 && doc_at(a, t)->uid != g_drag.uid ? tr("Let go: copy it into this picture") : NULL;
+            return a->uid != g_drag.uid ? tr("Let go: copy the layer here") : NULL;
         }
         struct app *from = NULL;
         if (!find_doc(a, g_drag.uid, &from, NULL))
             return NULL;
         if (bar)
-            return from != a ? "Let go: it becomes a tab here" : NULL;
-        return a->uid != g_drag.uid ? "Let go: add it here as a layer" : NULL;
+            return from != a ? tr("Let go: it becomes a tab here") : NULL;
+        return a->uid != g_drag.uid ? tr("Let go: add it here as a layer") : NULL;
     }
     if (a->tdrag.active && a->tdrag.moved && outside_window(a))
-        return doc_count(a) > 1 ? "Let go: open it in a window of its own" : "This is the only picture in the window";
+        return doc_count(a) > 1 ? tr("Let go: open it in a window of its own") : tr("This is the only picture in the window");
     if (a->tdrag.active && a->tdrag.moved && a->py >= 0 && a->py < cv_h(a) && a->px >= cv_x(a) && a->px < a->win.bw - WLRAIL_W)
-        return a->tdrag.idx == a->cdoc ? "This is the picture itself" : "Let go: add it here as a layer";
+        return a->tdrag.idx == a->cdoc ? tr("This is the picture itself") : tr("Let go: add it here as a layer");
     if (a->ldrag_on) {
         bool c;
         int t = tabs_hit(a, a->px, a->py, &c);
-        return t >= 0 && t != a->cdoc ? "Let go: copy it into this picture" : "Drag onto another picture's tab";
+        return t >= 0 && t != a->cdoc ? tr("Let go: copy it into this picture") : tr("Drag onto another picture's tab");
     }
     return NULL;
 }
@@ -9805,10 +9808,10 @@ static void window_title(struct app *a)
 {
     char nm[PATH_MAX], t[160];
     pdoc_name(&a->front, nm, sizeof(nm));
-    snprintf(t, sizeof(t), "%.120s%s - Paint", nm, a->modified ? " *" : "");
+    snprintf(t, sizeof(t), tr("%.120s%s - Paint"), nm, a->modified ? " *" : "");
     if (strcmp(t, a->title_sent) && a->win.toplevel) {
         snprintf(a->title_sent, sizeof(a->title_sent), "%s", t);
-        WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+        wlwin_set_title(&a->win, t);
     }
 }
 
@@ -9823,48 +9826,48 @@ static const char *hover_hint(const struct app *a)
         bool on_close;
         int t = tabs_hit(a, a->px, a->py, &on_close);
         if (t == WLTABS_PLUS)
-            return "A new picture, in a tab of its own (Ctrl+N)";
+            return tr("A new picture, in a tab of its own (Ctrl+N)");
         if (t < 0)
             return NULL;
         if (on_close)
-            return "Close this picture (Ctrl+W)";
+            return tr("Close this picture (Ctrl+W)");
         const struct pdoc *p = doc_at(a, t);
         char nm[PATH_MAX];
         pdoc_name(p, nm, sizeof(nm));
-        snprintf(hint, sizeof(hint), "%s  -  %s", p->path[0] ? p->path : nm, t == a->cdoc ? "right click: more" : "drag onto the picture: add it as a layer; right click: more");
+        snprintf(hint, sizeof(hint), "%s  -  %s", p->path[0] ? p->path : nm, t == a->cdoc ? tr("right click: more") : tr("drag onto the picture: add it as a layer; right click: more"));
         return hint;
     }
     int idx;
     int lh = lp_hit(a, a->px, a->py, &idx);
     if (lh == LH_FLOAT)
-        return a->lp_float ? "Dock the layers panel back into the window (F7)" : "Let the layers panel float in a window of its own (F7)";
+        return a->lp_float ? tr("Dock the layers panel back into the window (F7)") : tr("Let the layers panel float in a window of its own (F7)");
     if (lh == LH_TITLE)
-        return "Drag the panel by its title";
+        return tr("Drag the panel by its title");
     if (lh == LH_BTN)
         return a->gsel ? LB_GHINTS[idx] : LB_HINTS[idx];
     if (lh == LH_OPACITY)
-        return a->gsel ? "The opacity of the group: it is laid over as one picture (pass through at 100 % mixes the layers in it with what is below)" : "The opacity of the layer: 0 hides it, 100 shows it as it is";
+        return a->gsel ? tr("The opacity of the group: it is laid over as one picture (pass through at 100 % mixes the layers in it with what is below)") : tr("The opacity of the layer: 0 hides it, 100 shows it as it is");
     if (lh == LH_BLEND)
-        return a->gsel ? "How the group mixes with what is below it (Pass through: its layers mix one by one)" : "How the layer mixes with the ones below it";
+        return a->gsel ? tr("How the group mixes with what is below it (Pass through: its layers mix one by one)") : tr("How the layer mixes with the ones below it");
     if (lh == LH_GEYE)
-        return "Show or hide the group";
+        return tr("Show or hide the group");
     if (lh == LH_GFOLD)
-        return "Fold the group (hide its layers in the list) or unfold it";
+        return tr("Fold the group (hide its layers in the list) or unfold it");
     if (lh == LH_GROUP)
-        return "A group of layers: click to choose it (the buttons and sliders then act on all of it); double click renames; right click for more";
+        return tr("A group of layers: click to choose it (the buttons and sliders then act on all of it); double click renames; right click for more");
     if (lh == LH_EYE)
-        return "Show or hide the layer";
+        return tr("Show or hide the layer");
     if (lh == LH_MASK)
-        return "The layer's mask: click to paint on it (black hides, white shows); click again for the layer";
+        return tr("The layer's mask: click to paint on it (black hides, white shows); click again for the layer");
     if (lh == LH_ROW)
-        return "Click to draw on this layer; double click renames it; right click for more";
+        return tr("Click to draw on this layer; double click renames it; right click for more");
     int k = strip_hit(a, a->px, a->py, &idx);
     switch (k) {
-    case SH_FG: return "The pen colour: click to choose another (the left button draws with it)";
-    case SH_BG: return "The second colour: click to choose another (the right button draws with it)";
-    case SH_SWAP: return "Swap the two colours (X)";
-    case SH_RECENT: return "A colour used lately: click = pen colour, right click = second colour";
-    case SH_SLIDER: return "Drag, click or turn the wheel";
+    case SH_FG: return tr("The pen colour: click to choose another (the left button draws with it)");
+    case SH_BG: return tr("The second colour: click to choose another (the right button draws with it)");
+    case SH_SWAP: return tr("Swap the two colours (X)");
+    case SH_RECENT: return tr("A colour used lately: click = pen colour, right click = second colour");
+    case SH_SLIDER: return tr("Drag, click or turn the wheel");
     default: return NULL;
     }
 }
@@ -9877,7 +9880,7 @@ static const char *hover_hint(const struct app *a)
 /* The rulers' units. A picture has no size in the world of its own, so what an inch is comes from the resolution: dpi pixels. */
 enum { RU_PX, RU_MM, RU_CM, RU_IN, RU_PT, RU_COUNT };
 static const char *const RU_ABBR[RU_COUNT] = { "px", "mm", "cm", "in", "pt" };
-static const char *const RU_NAME[RU_COUNT] = { "Pixels", "Millimetres", "Centimetres", "Inches", "Points" };
+static const char *const RU_NAME[RU_COUNT] = { N_("Pixels"), N_("Millimetres"), N_("Centimetres"), N_("Inches"), N_("Points") };
 static const int RU_DPI[4] = { 72, 96, 150, 300 };
 
 /* How many pixels one unit is. */
@@ -10071,10 +10074,10 @@ static void paint_status(struct app *a)
             snprintf(where, sizeof(where), "%d, %d (%s, %s)", (int)ix, (int)iy, ux, uy);
         } else
             snprintf(where, sizeof(where), "%d, %d", (int)ix, (int)iy);
-        snprintf(right, sizeof(right), "%s     %d x %d     %d %%     layer %d / %d%s", where, CW(a), CH(a), (int)(a->zoom * 100.0 + 0.5), a->doc.cur + 1, a->doc.n, a->mask_edit == a->doc.cur ? " (mask)" : "");
+        snprintf(right, sizeof(right), tr("%s     %d x %d     %d %%     layer %d / %d%s"), where, CW(a), CH(a), (int)(a->zoom * 100.0 + 0.5), a->doc.cur + 1, a->doc.n, a->mask_edit == a->doc.cur ? tr(" (mask)") : "");
     }
     else
-        snprintf(right, sizeof(right), "%d x %d     %d %%     layer %d / %d%s", CW(a), CH(a), (int)(a->zoom * 100.0 + 0.5), a->doc.cur + 1, a->doc.n, a->mask_edit == a->doc.cur ? " (mask)" : "");
+        snprintf(right, sizeof(right), tr("%d x %d     %d %%     layer %d / %d%s"), CW(a), CH(a), (int)(a->zoom * 100.0 + 0.5), a->doc.cur + 1, a->doc.n, a->mask_edit == a->doc.cur ? tr(" (mask)") : "");
     int rw = wlcard_text_w(right);
     wlwin_text(w, 8, stat_y(a) + (STAT_H - LM_FONT_H) / 2, left, 1, msg ? lm_theme.caution : COL_DIM, w->bw - rw - 32);
     wlwin_text(w, w->bw - rw - 10, stat_y(a) + (STAT_H - LM_FONT_H) / 2, right, 1, COL_TEXT, 0);
@@ -10364,7 +10367,7 @@ static void paint_card(struct app *a)
     struct wlcard c;
     char title[64] = "";
     const char *line = "", *line2 = "";
-    const char *labels[3] = { "Cancel", "OK", "" };
+    const char *labels[3] = { N_("Cancel"), "OK", "" };
     uint32_t cols[3] = { lm_theme.btn_grey, lm_theme.btn_blue, 0 };
     int nb = 2;
     bool field = true;
@@ -10372,66 +10375,66 @@ static void paint_card(struct app *a)
     case P_OPEN: {
         static char many[24];
         int marked = wlpicker_marked(&a->pk);
-        snprintf(title, sizeof(title), "Open a picture");
-        line = "Ctrl or Shift + click marks several; or type a path (Tab completes)";
-        snprintf(many, sizeof(many), "Open %d", marked);
-        labels[1] = marked ? many : "Open";
+        snprintf(title, sizeof(title), tr("Open a picture"));
+        line = tr("Ctrl or Shift + click marks several; or type a path (Tab completes)");
+        snprintf(many, sizeof(many), tr("Open %d"), marked);
+        labels[1] = marked ? many : tr("Open");
         break;
     }
-    case P_PLACE: snprintf(title, sizeof(title), "Place a picture as a layer"); line = "Pick a picture below or type its path: it becomes a new layer"; labels[1] = "Place"; cols[1] = lm_theme.btn_teal; break;
-    case P_SAVEAS: snprintf(title, sizeof(title), "Save as"); line = ""; labels[1] = "Save"; cols[1] = lm_theme.btn_amber; break;
-    case P_NEW: snprintf(title, sizeof(title), "New picture"); line = "The size in pixels, like 800x600"; labels[1] = "Create"; cols[1] = lm_theme.btn_green; break;
-    case P_RESIZE: snprintf(title, sizeof(title), "Resize"); line = "A size (800x600), a width (800) or a percentage (50%): the picture is scaled"; labels[1] = "Resize"; cols[1] = lm_theme.btn_purple; break;
-    case P_CANVAS: snprintf(title, sizeof(title), "Canvas size"); line = "The new size of the sheet (800x600, or 150%): the picture is not scaled"; labels[1] = "Change"; cols[1] = lm_theme.btn_purple; break;
-    case P_LAYERNAME: snprintf(title, sizeof(title), "Name of the layer"); line = "Type a name"; labels[1] = "Rename"; break;
+    case P_PLACE: snprintf(title, sizeof(title), tr("Place a picture as a layer")); line = tr("Pick a picture below or type its path: it becomes a new layer"); labels[1] = tr("Place"); cols[1] = lm_theme.btn_teal; break;
+    case P_SAVEAS: snprintf(title, sizeof(title), tr("Save as")); line = ""; labels[1] = tr("Save"); cols[1] = lm_theme.btn_amber; break;
+    case P_NEW: snprintf(title, sizeof(title), tr("New picture")); line = tr("The size in pixels, like 800x600"); labels[1] = tr("Create"); cols[1] = lm_theme.btn_green; break;
+    case P_RESIZE: snprintf(title, sizeof(title), tr("Resize")); line = tr("A size (800x600), a width (800) or a percentage (50%): the picture is scaled"); labels[1] = tr("Resize"); cols[1] = lm_theme.btn_purple; break;
+    case P_CANVAS: snprintf(title, sizeof(title), tr("Canvas size")); line = tr("The new size of the sheet (800x600, or 150%): the picture is not scaled"); labels[1] = tr("Change"); cols[1] = lm_theme.btn_purple; break;
+    case P_LAYERNAME: snprintf(title, sizeof(title), tr("Name of the layer")); line = tr("Type a name"); labels[1] = tr("Rename"); break;
     case P_DISCARD:
-        snprintf(title, sizeof(title), "Unsaved changes");
-        line = "This picture has changes that are not saved.";
-        labels[0] = "Cancel";
-        labels[1] = "Discard";
-        labels[2] = "Save";
+        snprintf(title, sizeof(title), tr("Unsaved changes"));
+        line = tr("This picture has changes that are not saved.");
+        labels[0] = tr("Cancel");
+        labels[1] = tr("Discard");
+        labels[2] = tr("Save");
         cols[1] = lm_theme.btn_rust;
         cols[2] = lm_theme.btn_green;
         nb = 3;
         field = false;
         break;
     case P_REPLACE:
-        snprintf(title, sizeof(title), "Replace the file?");
+        snprintf(title, sizeof(title), tr("Replace the file?"));
         line = a->pbuf;
-        line2 = "It exists already.";
-        labels[1] = "Replace";
+        line2 = tr("It exists already.");
+        labels[1] = tr("Replace");
         cols[1] = lm_theme.btn_rust;
         field = false;
         break;
     case P_HELP:
-        snprintf(title, sizeof(title), "Help: %s", HP[a->help_page].title);
-        labels[0] = "Close";
+        snprintf(title, sizeof(title), tr("Help: %s"), tr(HP[a->help_page].title));
+        labels[0] = tr("Close");
         cols[0] = lm_theme.btn_blue;
         nb = 1;
         field = false;
         break;
     case P_COLOUR:
-        snprintf(title, sizeof(title), "%s", a->cp.stop ? "The gradient's colour" : a->cp.bg ? "The second colour" : "The pen colour");
+        snprintf(title, sizeof(title), "%s", a->cp.stop ? tr("The gradient's colour") : a->cp.bg ? tr("The second colour") : tr("The pen colour"));
         labels[1] = "OK";
         field = false;
         break;
     case P_EFFECTS:
-        snprintf(title, sizeof(title), "Effects%s", a->sel.on ? " (on the selection)" : "");
-        labels[0] = "Close";
+        snprintf(title, sizeof(title), tr("Effects%s"), a->sel.on ? tr(" (on the selection)") : "");
+        labels[0] = tr("Close");
         nb = 1;
         field = false;
         break;
     case P_FONT:
-        snprintf(title, sizeof(title), "Font of the text");
-        labels[0] = "Cancel";
+        snprintf(title, sizeof(title), tr("Font of the text"));
+        labels[0] = tr("Cancel");
         nb = 1;
         field = false;
         break;
     case P_ADJUST:
-        snprintf(title, sizeof(title), "%s%s", FXK[a->fxk].title, FXK[a->fxk].mode == FM_LAYER && a->sel.on ? " (the selection)" : "");
-        labels[0] = "Cancel";
-        labels[1] = "Reset";
-        labels[2] = "Apply";
+        snprintf(title, sizeof(title), "%s%s", tr(FXK[a->fxk].title), FXK[a->fxk].mode == FM_LAYER && a->sel.on ? tr(" (the selection)") : "");
+        labels[0] = tr("Cancel");
+        labels[1] = tr("Reset");
+        labels[2] = tr("Apply");
         cols[1] = lm_theme.btn_slate;
         cols[2] = lm_theme.btn_green;
         nb = 3;
@@ -10458,17 +10461,17 @@ static void paint_card(struct app *a)
         cp_geom(a, &g);
         paint_cp_gauges(a, &g);
         uint32_t cur = cp_colour(&a->cp);
-        wlwin_text(w, g.rx, g.swy - 2, "New", 1, COL_DIM, 0);
+        wlwin_text(w, g.rx, g.swy - 2, tr("New"), 1, COL_DIM, 0);
         paint_swatch(a, g.rx + 36, g.swy - 2, 30, cur, 6);
-        wlwin_text(w, g.rx + 84, g.swy - 2, "Old", 1, COL_DIM, 0);
+        wlwin_text(w, g.rx + 84, g.swy - 2, tr("Old"), 1, COL_DIM, 0);
         paint_swatch(a, g.rx + 116, g.swy - 2, 30, a->cp.orig, 6);
-        wlwin_text(w, g.fx, g.fy - 18, "Hex  (#rrggbb or #rrggbbaa)", 1, COL_DIM, 0);
+        wlwin_text(w, g.fx, g.fy - 18, tr("Hex  (#rrggbb or #rrggbbaa)"), 1, COL_DIM, 0);
         wlwin_round_fill(w, g.fx, g.fy, g.fw, g.fh, 8, COL_FIELD);
         wltext_paint(w, g.fx + 8, g.fy + 5, g.fw - 16, a->pbuf, true, COL_TEXT, lm_theme.button_hover, COL_ACCENT);
         char nums[80];
         snprintf(nums, sizeof(nums), "R %d   G %d   B %d   A %d", ch_r(cur), ch_g(cur), ch_b(cur), ch_a(cur));
         wlwin_text(w, g.fx, g.fy + g.fh + 8, nums, 1, COL_TEXT, c.x + c.w - g.fx - 8);
-        wlwin_text(w, g.qx, g.qy - 20, "Quick colours", 1, COL_DIM, 0);
+        wlwin_text(w, g.qx, g.qy - 20, tr("Quick colours"), 1, COL_DIM, 0);
         for (int i = 0; i < N_QUICK; i++) {
             int x = g.qx + (i % 8) * g.qpitch, y = g.qy + (i / 8) * g.qpitch;
             if (QUICK[i] == cur)
@@ -10481,7 +10484,7 @@ static void paint_card(struct app *a)
             efx_rect(&c, i, &x, &y, &bw, &bh);
             uint32_t col = EFX[i].group == 0 ? lm_theme.btn_teal : EFX[i].group == 1 ? lm_theme.btn_blue : EFX[i].group == 2 ? lm_theme.btn_purple : lm_theme.btn_orange;
             bool dim = (EFX[i].kind == K_FEATHER || EFX[i].kind == K_GROW) && !a->sel.on;
-            wlcard_drop(w, x, y, bw, bh, dim ? lm_theme.btn_grey : col, a->has_pointer && a->px >= x && a->px < x + bw && a->py >= y && a->py < y + bh, false, EFX[i].label, lm_theme.on_colour);
+            wlcard_drop(w, x, y, bw, bh, dim ? lm_theme.btn_grey : col, a->has_pointer && a->px >= x && a->px < x + bw && a->py >= y && a->py < y + bh, false, tr(EFX[i].label), lm_theme.on_colour);
         }
     } else if (a->prompt == P_FONT) {
         paint_font_card(a, &c);
@@ -10490,7 +10493,7 @@ static void paint_card(struct app *a)
             int tx, ty, tw;
             adj_track(&c, i, &tx, &ty, &tw);
             int v = *adj_ptr(a, i), mn = FXK[a->fxk].p[i].mn, mx = FXK[a->fxk].p[i].mx;
-            wlwin_text(w, c.x + WLCARD_PAD, ty - 7, FXK[a->fxk].p[i].name, 1, COL_TEXT, 100);
+            wlwin_text(w, c.x + WLCARD_PAD, ty - 7, tr(FXK[a->fxk].p[i].name), 1, COL_TEXT, 100);
             double t = (double)(v - mn) / (mx - mn);
             int kx = tx + (int)(t * tw);
             wlwin_round_fill(w, tx, ty - 3, tw, 6, 3, lm_theme.control);
@@ -10528,17 +10531,17 @@ static void paint_card(struct app *a)
                 wlwin_text(w, x + (cw - wlcard_text_w(SAVEFMTS[i].label)) / 2, y + (ch - 2 - LM_FONT_H) / 2, SAVEFMTS[i].label, 1, lm_theme.on_colour, 0);
             }
             if (!a->perr[0])
-                wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 22, cur >= 0 ? SAVEFMTS[cur].note : "Click a format, or type the name with its extension", 1, COL_DIM,
+                wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 22, cur >= 0 ? SAVEFMTS[cur].note : tr("Click a format, or type the name with its extension"), 1, COL_DIM,
                            c.w - 2 * WLCARD_PAD);
         }
         if (a->prompt == P_NEW) {
             int x, y, bw, bh;
             card_toggle_rect(&c, &x, &y, &bw, &bh);
             wlwin_drop(w, x, y, bw, bh, lm_button_radius(bh / 2), a->new_transparent ? lm_theme.btn_teal : lm_theme.btn_grey);
-            const char *t = a->new_transparent ? "Paper: transparent" : "Paper: white";
+            const char *t = a->new_transparent ? tr("Paper: transparent") : tr("Paper: white");
             wlwin_text(w, x + (bw - wlcard_text_w(t)) / 2, y + (bh - 2 - LM_FONT_H) / 2, t, 1, lm_theme.on_colour, 0);
         } else if (a->prompt == P_CANVAS) {
-            wlwin_text(w, c.x + WLCARD_PAD, card_field_y(&c) + 30, "The picture sits here:", 1, COL_DIM, 0);
+            wlwin_text(w, c.x + WLCARD_PAD, card_field_y(&c) + 30, tr("The picture sits here:"), 1, COL_DIM, 0);
             for (int i = 0; i < 9; i++) {
                 int x, y;
                 card_anchor_rect(&c, i, &x, &y);
@@ -10551,7 +10554,7 @@ static void paint_card(struct app *a)
             bw = 230;
             bh = 26;
             wlwin_drop(w, bx, by, bw, bh, lm_button_radius(bh / 2), a->canvas_fill_bg ? lm_theme.btn_amber : lm_theme.btn_grey);
-            const char *t = a->canvas_fill_bg ? "New room: the second colour" : "New room: empty (the paper)";
+            const char *t = a->canvas_fill_bg ? tr("New room: the second colour") : tr("New room: empty (the paper)");
             wlwin_text(w, bx + (bw - wlcard_text_w(t)) / 2, by + (bh - 2 - LM_FONT_H) / 2, t, 1, lm_theme.on_colour, 0);
         }
     } else if (a->perr[0] && a->prompt != P_HELP) {
@@ -10773,7 +10776,7 @@ static void write_dump(struct app *a)
         fprintf(f, "tfont x=%d y=%d w=%d h=%d\n", tg.font.x, tg.font.y, tg.font.w, tg.font.h);
         for (int i = 0; i < 6; i++)
             fprintf(f, "ttoggle %s x=%d y=%d w=%d h=%d on=%d\n", TG_NAMES[tg.tg[i].id], tg.tg[i].x, tg.tg[i].y, tg.tg[i].w, tg.tg[i].h, a->tg[tg.tg[i].id] ? 1 : 0);
-        static const char *const an[3] = { "Left", "Centre", "Right" };
+        static const char *const an[3] = { N_("Left"), N_("Centre"), N_("Right") };
         for (int i = 0; i < 3; i++)
             fprintf(f, "talign %s x=%d y=%d w=%d h=%d on=%d\n", an[i], tg.al[i].x, tg.al[i].y, tg.al[i].w, tg.al[i].h, a->talign == i ? 1 : 0);
         for (int i = 0; i < tg.nsl; i++) {
@@ -10815,12 +10818,12 @@ static void write_dump(struct app *a)
     rails(a, &L, &R);
     int ys[WLRAIL_MAX];
     wlrail_layout(&L, ys);
-    static const char *const lnames[N_LEFT] = { "Select", "Move", "Pen", "Retouch", "Eraser", "Shapes", "Fill", "Gradient", "Text", "Picker" };
+    static const char *const lnames[N_LEFT] = { N_("Select"), N_("Move"), N_("Pen"), N_("Retouch"), "Eraser", N_("Shapes"), N_("Fill"), "Gradient", N_("Text"), "Picker" };
     for (int i = 0; i < L.n; i++)
         if (ys[i] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", lnames[i], L.x + (WLRAIL_W - WLRAIL_D) / 2, ys[i] - WLTABS_H, WLRAIL_D, WLRAIL_D);
     wlrail_layout(&R, ys);
-    static const char *const names[] = { "New", "Open", "Save", "Saveas", "Undo", "Redo", "Transform", "Effects", "Crop", "Fit", "Help" };
+    static const char *const names[] = { N_("New"), N_("Open"), N_("Save"), "Saveas", N_("Undo"), N_("Redo"), "Transform", N_("Effects"), N_("Crop"), N_("Fit"), N_("Help") };
     for (int j = 0; j < R.n; j++)
         if (ys[j] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", names[j], R.x + (WLRAIL_W - WLRAIL_D) / 2, ys[j] - WLTABS_H, WLRAIL_D, WLRAIL_D);
@@ -11265,7 +11268,7 @@ static bool curve_reopen(struct app *a)
     a->val[S_OPACITY] = L.opacity;
     a->fg = L.col;
     curve_draw(a);
-    say(a, "The curve is open again: drag a point; Enter puts it down, Esc takes it away");
+    say(a, tr("The curve is open again: drag a point; Enter puts it down, Esc takes it away"));
     return true;
 }
 
@@ -11615,9 +11618,9 @@ static void gradient_press(struct app *a, int button, double ix, double iy)
             if (button == 273) {
                 if (grad_remove(&a->grad, stop)) {
                     a->gr_sel = -1;
-                    say(a, "The stop was taken away");
+                    say(a, tr("The stop was taken away"));
                 } else
-                    say(a, "The colours at the ends stay; double click one to change it");
+                    say(a, tr("The colours at the ends stay; double click one to change it"));
                 a->drag = false;
             } else if (dbl) {
                 a->drag = false;
@@ -11636,12 +11639,12 @@ static void gradient_press(struct app *a, int button, double ix, double iy)
             double t = grad_reversed(a) ? 1.0 - u : u;
             int i = grad_add(&a->grad, &g, (int)(t * GR_END + 0.5));
             if (i < 0) {
-                say(a, "A gradient holds %d colours at most", MAX_STOPS);
+                say(a, tr("A gradient holds %d colours at most"), MAX_STOPS);
                 a->drag = false;
             } else {
                 a->gr_sel = i;
                 a->gr_drag = GRD_STOP;
-                say(a, "A new colour: slide it, double click to choose it, pull it off the line to take it away");
+                say(a, tr("A new colour: slide it, double click to choose it, pull it off the line to take it away"));
             }
             return;
         }
@@ -11725,7 +11728,7 @@ static void gradient_release(struct app *a)
             shape_cancel(a);                                            /* (only a click) */
             return;
         }
-        say(a, "Drag the ends, click the line for another colour, double click a colour to change it. Enter puts it down, Esc gives it up");
+        say(a, tr("Drag the ends, click the line for another colour, double click a colour to change it. Enter puts it down, Esc gives it up"));
     }
     a->gr_drag = GRD_NONE;
     grad_refresh(a);
@@ -11949,7 +11952,7 @@ static void rot_to(struct app *a, double ix, double iy, bool snap)
             t = round(t / 15.0) * 15.0;
         slider_set(a, S_ANGLE, (int)lround(t));
         text_preview(a);
-        say(a, "Turned %d degrees (Shift: in steps of 15)", a->val[S_ANGLE]);
+        say(a, tr("Turned %d degrees (Shift: in steps of 15)"), a->val[S_ANGLE]);
         return;
     }
     if (!a->rot_on || !a->mv_base.p)
@@ -11971,7 +11974,7 @@ static void rot_to(struct app *a, double ix, double iy, bool snap)
     a->sel.mask = NULL;
     a->sel.r = box;
     changed(a);
-    say(a, "Turned %d degrees (Shift: in steps of 15)", (int)lround(deg));
+    say(a, tr("Turned %d degrees (Shift: in steps of 15)"), (int)lround(deg));
 }
 
 /* Let go: the selection becomes the turned shape (the box of the turned rectangle, with a mask of its slanted sides). */
@@ -12117,7 +12120,7 @@ static void xf_begin(struct app *a, double ix, double iy)
         struct irect r;
         if (!layer_bbox(&IM(a), &r)) {
             a->xf.on = false;
-            say(a, "This layer is empty");
+            say(a, tr("This layer is empty"));
             a->win.redraw = true;
             return;
         }
@@ -12185,7 +12188,7 @@ static void xf_drag(struct app *a, double ix, double iy, bool shift)
         if (shift)
             d = round(d / 15.0) * 15.0;
         a->xf.ang = d * M_PI / 180.0;
-        say(a, "Turned %d degrees (Shift: in steps of 15)", (int)lround(fmod(d + 180.0 + 3600.0, 360.0) - 180.0));
+        say(a, tr("Turned %d degrees (Shift: in steps of 15)"), (int)lround(fmod(d + 180.0 + 3600.0, 360.0) - 180.0));
     } else {
         int hx = a->xf.hid % 3 - 1, hy = a->xf.hid / 3 - 1;
         double dx = ix - a->xf.c0x, dy = iy - a->xf.c0y, c = cos(a->xf.ang0), s = sin(a->xf.ang0);
@@ -12209,7 +12212,7 @@ static void xf_drag(struct app *a, double ix, double iy, bool shift)
         a->xf.hw = nw / 2.0;
         a->xf.hh = nh / 2.0;
         xf_pt(a->xf.c0x, a->xf.c0y, a->xf.ang0, cu, cv, &a->xf.cx, &a->xf.cy);
-        say(a, "Size %d x %d", (int)lround(nw), (int)lround(nh));
+        say(a, tr("Size %d x %d"), (int)lround(nw), (int)lround(nh));
     }
     xf_render(a);
     a->win.redraw = true;
@@ -12289,13 +12292,13 @@ static void new_layer_for_stroke(struct app *a)
     if (!has)
         return;
     if (a->doc.n >= MAX_LAYERS) {
-        say(a, "No more than %d layers: drawing on this one", MAX_LAYERS);
+        say(a, tr("No more than %d layers: drawing on this one"), MAX_LAYERS);
         return;
     }
     finish_pending(a);
     checkpoint_doc(a);
     char nm[40];
-    snprintf(nm, sizeof(nm), "Layer %d", a->doc.n + 1);
+    snprintf(nm, sizeof(nm), tr("Layer %d"), a->doc.n + 1);
     if (doc_add(&a->doc, nm, 0)) {
         a->gsel = 0;
         a->nl_depth = a->nundo;
@@ -12372,7 +12375,7 @@ static void begin_drag(struct app *a, int button)
                 sel_combine(a, &c, d);
                 sel_clear(&a->sel_base);
                 a->sel_mode = 0;
-                say(a, "Selected %d x %d", a->sel.r.x1 - a->sel.r.x0, a->sel.r.y1 - a->sel.r.y0);
+                say(a, tr("Selected %d x %d"), a->sel.r.x1 - a->sel.r.x0, a->sel.r.y1 - a->sel.r.y0);
             }
             cov_free(&c);
         }
@@ -12445,10 +12448,10 @@ static void begin_drag(struct app *a, int button)
                 push_recent(a, col);
                 changed_r(a, d);
                 if (whole && a->val[S_TOL] >= 50)
-                    say(a, "Everything was filled: with Tolerance %d%% lines count as the same colour. Undo (Ctrl+Z) and lower it", a->val[S_TOL]);
+                    say(a, tr("Everything was filled: with Tolerance %d%% lines count as the same colour. Undo (Ctrl+Z) and lower it"), a->val[S_TOL]);
             }
         } else
-            say(a, "Nothing to fill there");
+            say(a, tr("Nothing to fill there"));
         cov_free(&c);
         break;
     }
@@ -12533,21 +12536,21 @@ static void begin_drag(struct app *a, int button)
             g_clone.x = ix;
             g_clone.y = iy;
             a->drag = false;
-            say(a, "Copying from %d, %d: now paint, on this picture or another", px, py);
+            say(a, tr("Copying from %d, %d: now paint, on this picture or another"), px, py);
             redraw_all();
             break;
         }
         const struct pdoc *csrc = g_clone.have ? find_doc(a, g_clone.uid, NULL, NULL) : NULL;
         if (!csrc || !csrc->doc.n) {
             a->drag = false;
-            say(a, "Alt+click (or right click) on the spot to copy from first");
+            say(a, tr("Alt+click (or right click) on the spot to copy from first"));
             break;
         }
         pix_free(&a->clone_pix);
         if (csrc->uid != a->uid) {                                      /* another picture: its chosen layer (or all of it), as it is now */
             if (!(a->tg[TG_IMAGE] ? doc_flatten(&csrc->doc, &a->clone_pix) : pix_copy(&csrc->doc.L[csrc->doc.cur].im, &a->clone_pix))) {
                 a->drag = false;
-                say(a, "Not possible (out of memory?)");
+                say(a, tr("Not possible (out of memory?)"));
                 break;
             }
         }
@@ -12609,7 +12612,7 @@ static void begin_drag(struct app *a, int button)
                 a->bg = c;
             else
                 a->fg = c;
-            say(a, "Picked #%06x%s", c & 0xffffffu, ch_a(c) < 255 ? " (see-through)" : "");
+            say(a, tr("Picked #%06x%s"), c & 0xffffffu, ch_a(c) < 255 ? tr(" (see-through)") : "");
         }
         break;
     default: break;
@@ -12726,11 +12729,11 @@ static void end_drag(struct app *a)
         double dg = a->rot_deg;
         rot_end(a);
         if (tx)
-            say(a, "Turned the text %d degrees", a->val[S_ANGLE]);
+            say(a, tr("Turned the text %d degrees"), a->val[S_ANGLE]);
         else if (ly)
-            say(a, "Turned the layer %d degrees", (int)lround(dg));
+            say(a, tr("Turned the layer %d degrees"), (int)lround(dg));
         else if (a->sel.on)
-            say(a, "Turned the selection %d degrees", (int)lround(dg));
+            say(a, tr("Turned the selection %d degrees"), (int)lround(dg));
         a->win.redraw = true;
         return;
     }
@@ -12748,7 +12751,7 @@ static void end_drag(struct app *a)
             a->curve_phase++;
         else {
             a->curve_phase = 3;
-            say(a, "Drag any point to change the curve; Enter puts it down (a point of it can be dragged again afterwards)");
+            say(a, tr("Drag any point to change the curve; Enter puts it down (a point of it can be dragged again afterwards)"));
         }
         a->win.redraw = true;
         return;
@@ -12790,7 +12793,7 @@ static void end_drag(struct app *a)
         a->preview = (struct irect){ 0, 0, 0, 0 };
         sel_clip(a);
         if (a->sel.on)
-            say(a, "Selected %d x %d at %d, %d", a->sel.r.x1 - a->sel.r.x0, a->sel.r.y1 - a->sel.r.y0, a->sel.r.x0, a->sel.r.y0);
+            say(a, tr("Selected %d x %d at %d, %d"), a->sel.r.x1 - a->sel.r.x0, a->sel.r.y1 - a->sel.r.y0, a->sel.r.x0, a->sel.r.y0);
     } else if (a->tool == T_SELECT) {
         cov_free(&a->cov);
         sel_clear(&a->sel_base);
@@ -12798,7 +12801,7 @@ static void end_drag(struct app *a)
         a->preview = (struct irect){ 0, 0, 0, 0 };
         sel_clip(a);
         if (a->sel.on)
-            say(a, "Selected %d x %d at %d, %d", a->sel.r.x1 - a->sel.r.x0, a->sel.r.y1 - a->sel.r.y0, a->sel.r.x0, a->sel.r.y0);
+            say(a, tr("Selected %d x %d at %d, %d"), a->sel.r.x1 - a->sel.r.x0, a->sel.r.y1 - a->sel.r.y0, a->sel.r.x0, a->sel.r.y0);
     }
     a->win.redraw = true;
 }
@@ -12816,7 +12819,7 @@ static void press_button(struct app *a, int id)
         int g = group_of_button(id);
         if (group_of_tool(a->tool) == g) {                              /* the lit one again: the menu of the others */
             if (!wlwin_menu(&a->win, GRP_MENU[g]))
-                say(a, "The compositor has no menu service");
+                say(a, tr("The compositor has no menu service"));
             else
                 a->menu_kind = MENU_GROUP0 + g;
         } else
@@ -12835,10 +12838,10 @@ static void press_button(struct app *a, int id)
     case B_UNDO: do_undo(a, false); break;
     case B_REDO: do_undo(a, true); break;
     case B_TRANSFORM:
-        if (wlwin_menu(&a->win, "Turn left\nTurn right\nFlip left-right\nFlip up-down\nResize...\nCanvas size...\nFlip layer left-right\nFlip layer up-down\nPlace picture as layer...\nPaper colour = the second colour\nTurn by any angle..."))
+        if (wlwin_menu(&a->win, tr("Turn left\nTurn right\nFlip left-right\nFlip up-down\nResize...\nCanvas size...\nFlip layer left-right\nFlip layer up-down\nPlace picture as layer...\nPaper colour = the second colour\nTurn by any angle...")))
             a->menu_kind = 2;
         else
-            say(a, "The compositor has no menu service");
+            say(a, tr("The compositor has no menu service"));
         break;
     case B_CROP: do_crop(a); break;
     case B_FX:
@@ -12860,7 +12863,7 @@ static void whole_transform(struct app *a, const char *what, bool (*fn)(struct p
     checkpoint_doc(a);
     if (!all_layers(a, fn, ud)) {
         do_undo(a, false);
-        say(a, "Not possible (out of memory?)");
+        say(a, tr("Not possible (out of memory?)"));
         return;
     }
     whole_op(a, what, true);
@@ -12870,10 +12873,10 @@ static void do_transform(struct app *a, int what)
 {
     bool yes = true, no = false;
     switch (what) {
-    case 0: whole_transform(a, "Turned left", fn_rotate, &no); break;
-    case 1: whole_transform(a, "Turned right", fn_rotate, &yes); break;
-    case 2: whole_transform(a, "Flipped left-right", fn_flip, &yes); break;
-    case 3: whole_transform(a, "Flipped up-down", fn_flip, &no); break;
+    case 0: whole_transform(a, tr("Turned left"), fn_rotate, &no); break;
+    case 1: whole_transform(a, tr("Turned right"), fn_rotate, &yes); break;
+    case 2: whole_transform(a, tr("Flipped left-right"), fn_flip, &yes); break;
+    case 3: whole_transform(a, tr("Flipped up-down"), fn_flip, &no); break;
     case 4: finish_pending(a); ask_resize(a); break;
     case 5: ask_canvas(a); break;
     case 6:
@@ -12882,7 +12885,7 @@ static void do_transform(struct app *a, int what)
         checkpoint(a);
         flip(&IM(a), what == 6);
         changed(a);
-        say(a, what == 6 ? "Layer flipped left-right" : "Layer flipped up-down");
+        say(a, what == 6 ? tr("Layer flipped left-right") : tr("Layer flipped up-down"));
         break;
     case 8: ask_place(a); break;
     case 10: fx_open(a, K_ROTIMG); break;
@@ -12891,7 +12894,7 @@ static void do_transform(struct app *a, int what)
         checkpoint_props(a);
         a->doc.paper = a->bg;
         changed(a);
-        say(a, "The paper (the colour of the sheet behind the layers) is the second colour now");
+        say(a, tr("The paper (the colour of the sheet behind the layers) is the second colour now"));
         break;
     default: break;
     }
@@ -13591,7 +13594,7 @@ static void menu_event(struct wlwin *w, int index)
         else
             a->ruler_dpi = RU_DPI[index - RU_COUNT];
         a->vdirty = true;
-        say(a, "Rulers in %s at %d dpi", RU_NAME[a->ruler_unit], a->ruler_dpi);
+        say(a, tr("Rulers in %s at %d dpi"), RU_NAME[a->ruler_unit], a->ruler_dpi);
     } else if (kind == MENU_TAB && index >= 0 && index < a->ntmenu) {
         tab_action(a, a->tmenu[index]);
     } else if ((kind == 6 || kind == 8) && index >= 0 && index < a->nlmenu) {
@@ -13876,22 +13879,22 @@ static void tab_menu(struct app *a, int t)
         a->tmenu[a->ntmenu++] = (act); \
     } while (0)
     if (t != a->cdoc) {
-        ENTRY(TA_ADD_FLAT, "Add it here as one layer");
-        ENTRY(TA_ADD_LAYERS, "Add all its layers here");
-        ENTRY(TA_DIFF, "Lay it over this one as a difference");
-        ENTRY(TA_COPY, "Copy the chosen %s into it", a->gsel ? "group" : "layer");
-        ENTRY(TA_SAVE, "Save");
+        ENTRY(TA_ADD_FLAT, tr("Add it here as one layer"));
+        ENTRY(TA_ADD_LAYERS, tr("Add all its layers here"));
+        ENTRY(TA_DIFF, tr("Lay it over this one as a difference"));
+        ENTRY(TA_COPY, tr("Copy the chosen %s into it"), a->gsel ? "group" : "layer");
+        ENTRY(TA_SAVE, tr("Save"));
     } else {
-        ENTRY(TA_SAVE, "Save");
-        ENTRY(TA_SAVEAS, "Save as...");
-        ENTRY(TA_DUP, "Duplicate the picture");
-        ENTRY(TA_OTHERS, "%sAdd the other pictures here as layers", doc_count(a) > 1 ? "" : "~");
+        ENTRY(TA_SAVE, tr("Save"));
+        ENTRY(TA_SAVEAS, tr("Save as..."));
+        ENTRY(TA_DUP, tr("Duplicate the picture"));
+        ENTRY(TA_OTHERS, tr("%sAdd the other pictures here as layers"), doc_count(a) > 1 ? "" : "~");
     }
-    ENTRY(TA_DETACH, "%sOpen it in a window of its own", doc_count(a) > 1 ? "" : "~");
-    ENTRY(TA_CLOSE, "Close");
+    ENTRY(TA_DETACH, tr("%sOpen it in a window of its own"), doc_count(a) > 1 ? "" : "~");
+    ENTRY(TA_CLOSE, tr("Close"));
 #undef ENTRY
     if (!wlwin_menu(&a->win, m))
-        say(a, "The compositor has no menu service");
+        say(a, tr("The compositor has no menu service"));
     else
         a->menu_kind = MENU_TAB;
 }
@@ -13979,7 +13982,7 @@ static void dnd_drop(struct app *to)
     if (!g_drag.from || to->gone || !find_doc(to, g_drag.uid, &from, &idx))
         return;
     if (to->prompt != P_NONE) {                                         /* (a dialog works on the picture that shows: it must stay) */
-        say(to, "Close the dialog first");
+        say(to, tr("Close the dialog first"));
         return;
     }
     if (!to->dnd_panel && to->dnd_y < 0) {                              /* on the tabs */
@@ -13992,7 +13995,7 @@ static void dnd_drop(struct app *to)
             char nm[PATH_MAX];
             pdoc_name(doc_at(from, idx), nm, sizeof(nm));
             if (doc_move_to(from, idx, to, t >= 0 ? t : to->ndocs)) {
-                say(to, "%.100s is a tab here now", nm);
+                say(to, tr("%.100s is a tab here now"), nm);
                 wlwin_raise(&to->win);
             }
         }
@@ -14052,7 +14055,7 @@ static void tabs_release(struct app *a)
         tab_detach(a, idx);                                             /* pulled out of the window: a window of its own */
     else if (a->py >= 0 && a->py < cv_h(a) && a->px >= cv_x(a) && a->px < a->win.bw - WLRAIL_W) {      /* let go on the picture: it becomes a layer there */
         if (idx == a->cdoc)
-            say(a, "Drag another picture's tab here to add it as a layer");
+            say(a, tr("Drag another picture's tab here to add it as a layer"));
         else {
             double ix = CW(a) / 2.0, iy = CH(a) / 2.0;
             if (in_canvas(a, a->px, a->py))
@@ -14065,7 +14068,7 @@ static void tabs_release(struct app *a)
 static void panel_toggle_float(struct app *a)
 {
     if (!a->lp_float && !wlwin_panes(&a->win)) {
-        say(a, "The compositor has no windows for panels");
+        say(a, tr("The compositor has no windows for panels"));
         return;
     }
     a->lp_float = !a->lp_float;
@@ -14077,7 +14080,7 @@ static void panel_toggle_float(struct app *a)
         view_clamp(a);
     a->vdirty = true;
     a->win.redraw = true;
-    say(a, a->lp_float ? "The layers panel floats: drag it by its title (F7 docks it again)" : "The layers panel is docked again");
+    say(a, a->lp_float ? tr("The layers panel floats: drag it by its title (F7 docks it again)") : tr("The layers panel is docked again"));
 }
 
 /* A press in the layers panel. */
@@ -14138,9 +14141,9 @@ static void layers_press(struct app *a, uint32_t button)
         if (button != 272)
             break;
         if (a->gsel) {                                                  /* a group's blend mode has "Pass through" too */
-            if (wlwin_menu(&a->win, "Pass through\nNormal\nMultiply\nScreen\nOverlay\nDarken\nLighten\nDifference"))
+            if (wlwin_menu(&a->win, tr("Pass through\nNormal\nMultiply\nScreen\nOverlay\nDarken\nLighten\nDifference")))
                 a->menu_kind = 7;
-        } else if (wlwin_menu(&a->win, "Normal\nMultiply\nScreen\nOverlay\nDarken\nLighten\nDifference"))
+        } else if (wlwin_menu(&a->win, tr("Normal\nMultiply\nScreen\nOverlay\nDarken\nLighten\nDifference")))
             a->menu_kind = 5;
         break;
     case LH_GEYE:
@@ -14240,8 +14243,8 @@ static void strip_press(struct app *a, uint32_t button)
                 a->ratio = (a->ratio + 1) % 6;
             else if (s.tg[idx].id == TG_GCOL || s.tg[idx].id == TG_GSHAPE) {
                 bool col = s.tg[idx].id == TG_GCOL;
-                if (!wlwin_menu(&a->win, col ? GR_PRESET_MENU : "Linear\nRadial\nAngle\nDiamond\nMirrored"))
-                    say(a, "The compositor has no menu service");
+                if (!wlwin_menu(&a->win, col ? GR_PRESET_MENU : tr("Linear\nRadial\nAngle\nDiamond\nMirrored")))
+                    say(a, tr("The compositor has no menu service"));
                 else
                     a->menu_kind = col ? MENU_GRAD_COLOURS : MENU_GRAD_SHAPE;
             } else if (s.tg[idx].id == TG_GREPEAT)
@@ -14424,7 +14427,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             int g = group_of_button(bi);
             finish_pending(a);
             if (!wlwin_menu(&a->win, GRP_MENU[g]))
-                say(a, "The compositor has no menu service");
+                say(a, tr("The compositor has no menu service"));
             else
                 a->menu_kind = MENU_GROUP0 + g;
             break;
@@ -14475,7 +14478,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             int ru = ruler_at(a, a->px, a->py), gi = ru ? -1 : guide_at(a, a->px, a->py);
             if (ru == 3) {                                              /* the corner: the next unit */
                 a->ruler_unit = (a->ruler_unit + 1) % RU_COUNT;
-                say(a, "Rulers in %s (%d dpi: right click a ruler to change it)", RU_NAME[a->ruler_unit], a->ruler_dpi);
+                say(a, tr("Rulers in %s (%d dpi: right click a ruler to change it)"), RU_NAME[a->ruler_unit], a->ruler_dpi);
                 a->vdirty = true;
                 w->redraw = true;
                 break;
@@ -14772,8 +14775,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         case 'j': layer_dup(a); break;
         case 'e': layer_merge(a); break;
         case 'g': a->grid = !a->grid; a->vdirty = true; break;
-        case 'l': a->rulers = !a->rulers; a->vdirty = true; say(a, a->rulers ? "Rulers on: drag from them to make a guide, drag a guide back to take it away" : "Rulers off"); break;
-        case 'b': a->snap = !a->snap; say(a, a->snap ? "Snapping on: tools stick to guides, edges and the middle" : "Snapping off"); break;
+        case 'l': a->rulers = !a->rulers; a->vdirty = true; say(a, a->rulers ? tr("Rulers on: drag from them to make a guide, drag a guide back to take it away") : tr("Rulers off")); break;
+        case 'b': a->snap = !a->snap; say(a, a->snap ? tr("Snapping on: tools stick to guides, edges and the middle") : tr("Snapping off")); break;
         default: break;
         }
         return;
@@ -15093,6 +15096,8 @@ static void tools_share(const struct app *from)
 
 /* A new window with one blank picture slot (the caller puts a picture there). `like` = a window to take the tools from (NULL = the first: they come from the
  * settings kept between runs). */
+static void look_event(struct wlwin *w);
+
 static struct app *win_create(int win_w, int win_h, const struct app *like)
 {
     if (g_nwins >= MAX_WINS)
@@ -15147,14 +15152,14 @@ static struct app *win_create(int win_w, int win_h, const struct app *like)
     }
     wlrail_init(&a->ran[0]);
     wlrail_init(&a->ran[1]);
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event, .menu = menu_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event, .menu = menu_event, .look = look_event };
     if (wlwin_connect(&a->win, "mellagui-paint", &ops, a) < 0) {
         free(a->docs);
         free(a);
         return NULL;
     }
     wlwin_set_top(&a->win, WLTABS_H);                                   /* the tabs with the pictures' names lie above the drawing area (after the connect, which clears the window) */
-    if (wlwin_open(&a->win, "Paint", "mellagui.paint", win_w, win_h, 680, 460) < 0) {
+    if (wlwin_open(&a->win, N_("Paint"), "mellagui.paint", win_w, win_h, 680, 460) < 0) {
         wlwin_destroy(&a->win);
         free(a->docs);
         free(a);
@@ -15269,7 +15274,7 @@ static int preview_tick(struct app *a)
     a->vdirty = true;
     a->win.redraw = true;
     a->prev_due = now + dl[a->prev_k];
-    say(a, "Playing: frame %d of %d, %d ms", a->prev_k + 1, no, dl[a->prev_k]);
+    say(a, tr("Playing: frame %d of %d, %d ms"), a->prev_k + 1, no, dl[a->prev_k]);
     return dl[a->prev_k];
 }
 
@@ -15419,6 +15424,14 @@ static int animate_cmd(int argc, char **argv)
     }
     printf("%s: %d frames\n", out, nf);
     return 0;
+}
+
+/* The settings changed, the language perhaps: the window's title is made again. */
+static void look_event(struct wlwin *w)
+{
+    struct app *a = w->data;
+    a->title_sent[0] = 0;
+    window_title(a);
 }
 
 int main(int argc, char **argv)

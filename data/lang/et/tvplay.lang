@@ -1,0 +1,9 @@
+# MellaGUI: eesti keel, tvplay
+
+"ffmpeg is not installed" = "ffmpeg pole paigaldatud"
+"no address" = "aadress puudub"
+"The stream ended." = "Voog lõppes."
+"There is no picture in this stream." = "Selles voos pole pilti."
+"ffmpeg could not open the stream." = "ffmpeg ei saanud voogu avada."
+"No answer from the stream in 30 seconds." = "Voost pole 30 sekundi jooksul vastust."
+"The stream stopped." = "Voog peatus."

@@ -1,5 +1,6 @@
 /* srvnet.c - see srvnet.h */
 #include "srvnet.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <stdint.h>
@@ -93,11 +94,11 @@ bool srv_net_check(const struct srv_net *n, char *why, size_t wn)
 {
     char d[3][20];
     if (!ifname_ok(n->ifname) || !srv_net_eligible(n->ifname)) {
-        snprintf(why, wn, "%s", "Choose a wired interface");
+        snprintf(why, wn, "%s", tr("Choose a wired interface"));
         return false;
     }
     if (dns_list(n->dns, d) < 0) {
-        snprintf(why, wn, "%s", "DNS servers: up to three IPv4 addresses, like 1.1.1.1, 9.9.9.9");
+        snprintf(why, wn, "%s", tr("DNS servers: up to three IPv4 addresses, like 1.1.1.1, 9.9.9.9"));
         return false;
     }
     if (n->dhcp)
@@ -105,17 +106,17 @@ bool srv_net_check(const struct srv_net *n, char *why, size_t wn)
     uint32_t ip, gw;
     int bits;
     if (!cidr_parts(n->addr, &ip, &bits)) {
-        snprintf(why, wn, "%s", "The address is written like 192.168.1.20/24");
+        snprintf(why, wn, "%s", tr("The address is written like 192.168.1.20/24"));
         return false;
     }
     if (n->gw[0]) {
         if (!srv_net_ip(n->gw) || !ip_num(n->gw, strlen(n->gw), &gw)) {
-            snprintf(why, wn, "%s", "The gateway is written like 192.168.1.1");
+            snprintf(why, wn, "%s", tr("The gateway is written like 192.168.1.1"));
             return false;
         }
         uint32_t mask = ~0u << (32 - bits);
         if ((gw & mask) != (ip & mask) || gw == ip) {
-            snprintf(why, wn, "%s", "The gateway must be another address in the same network as this machine");
+            snprintf(why, wn, "%s", tr("The gateway must be another address in the same network as this machine"));
             return false;
         }
     }

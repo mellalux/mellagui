@@ -3830,7 +3830,7 @@ static int run(uint32_t seed)
 		return 1;
 	}
 	wlc_roundtrip(a.win.c);                 /* the settings' first values: tom-span */
-	if (wlwin_open(&a.win, tr("Tom da Cat"), "mellagui.tom", TOM_W, TOM_H, TOM_W, TOM_H) < 0)
+	if (wlwin_open(&a.win, N_("Tom da Cat"), "mellagui.tom", TOM_W, TOM_H, TOM_W, TOM_H) < 0)
 		return 1;
 	wlwin_input_through(&a.win);            /* a click on him goes to what is under him */
 	a.t0 = a.last = cli_now_s();

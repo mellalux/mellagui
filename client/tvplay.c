@@ -17,6 +17,7 @@
 #include "ffaudio.h"
 #include "ffpipe.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define NBUF 18                         /* picture buffers: the queue, the one shown, the one being filled */
 #define AUD_CAP 8192                    /* sound held here between ffmpeg and the player (~43 ms) */
@@ -173,7 +174,7 @@ static bool start_ffmpeg(struct tvplay *p, char *err, size_t errsz)
 {
     const char *ff = ffpipe_ffmpeg_path();
     if (!ff) {
-        snprintf(err, errsz, "ffmpeg is not installed");
+        snprintf(err, errsz, tr("ffmpeg is not installed"));
         return false;
     }
     int vp[2] = { -1, -1 }, ap[2] = { -1, -1 }, ep[2];
@@ -330,12 +331,12 @@ static bool launch(struct tvplay *p, char *err, size_t errsz)
 struct tvplay *tvplay_open(const struct tvplay_req *req, char *err, size_t errsz)
 {
     if (!req->url || !*req->url) {
-        snprintf(err, errsz, "no address");
+        snprintf(err, errsz, tr("no address"));
         return NULL;
     }
     struct tvplay *p = calloc(1, sizeof(*p));
     if (!p) {
-        snprintf(err, errsz, "out of memory");
+        snprintf(err, errsz, tr("out of memory"));
         return NULL;
     }
     snprintf(p->url, sizeof(p->url), "%s", req->url);
@@ -810,11 +811,11 @@ bool tvplay_pump(struct tvplay *p, int64_t now)
         if (p->pfd < 0 && (waitpid(p->pl, NULL, WNOHANG) == p->pl || now - p->drain_ms > 3000)) {
             if (now - p->drain_ms <= 3000)
                 p->pl = 0;
-            finish(p, TVP_ENDED, "The stream ended.");
+            finish(p, TVP_ENDED, tr("The stream ended."));
             return true;
         }
         if (p->pfd >= 0 && now - p->drain_ms > 5000) {         /* the player takes nothing more */
-            finish(p, TVP_ENDED, "The stream ended.");
+            finish(p, TVP_ENDED, tr("The stream ended."));
             return true;
         }
         return changed;
@@ -883,17 +884,17 @@ bool tvplay_pump(struct tvplay *p, int64_t now)
             return true;
         }
         if (p->got_data)
-            finish(p, TVP_ENDED, "The stream ended.");
+            finish(p, TVP_ENDED, tr("The stream ended."));
         else
-            finish(p, TVP_FAILED, p->missing == 3 ? "There is no picture in this stream." : "ffmpeg could not open the stream.");
+            finish(p, TVP_FAILED, p->missing == 3 ? tr("There is no picture in this stream.") : tr("ffmpeg could not open the stream."));
         return true;
     }
     if (p->state == TVP_CONNECTING && now - p->t0 > CONNECT_MS) {
-        finish(p, TVP_FAILED, "No answer from the stream in 30 seconds.");
+        finish(p, TVP_FAILED, tr("No answer from the stream in 30 seconds."));
         return true;
     }
     if (p->state == TVP_PLAYING && now - p->last_data > STALL_MS) {
-        finish(p, TVP_ENDED, "The stream stopped.");
+        finish(p, TVP_ENDED, tr("The stream stopped."));
         return true;
     }
     return changed;

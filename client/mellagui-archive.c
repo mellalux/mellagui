@@ -230,7 +230,7 @@ static void set_title(struct app *a)
     if (!strcmp(t, a->title))
         return;
     snprintf(a->title, sizeof(a->title), "%s", t);
-    WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+    wlwin_set_title(&a->win, t);
 }
 
 /* ---- the folder listing ---- */
@@ -1638,7 +1638,9 @@ static int selftest(void)
 /* The language or the theme changed: the title is made again. */
 static void look_event(struct wlwin *w)
 {
-    set_title(w->data);
+    struct app *a = w->data;
+    a->title[0] = 0;                    /* (sent again, in the language there is now) */
+    set_title(a);
 }
 
 int main(int argc, char **argv)

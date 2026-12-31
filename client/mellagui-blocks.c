@@ -66,6 +66,7 @@
 #include "wlrail.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -113,8 +114,8 @@ enum {
 #define RIVAL_SPARE 8                                       /* what a building leaves in the store */
 #define RIVAL_WORKER_EVERY 90.0f                            /* seconds until a worker of theirs who is gone is replaced */
 #define CAMP_CHECK 5.0f                                     /* how often the camp looks over its buildings and starts the next one */
-#define RIVAL_NAME "Red Banner"
-#define CHIEF_NAME "Red Captain"
+#define RIVAL_NAME tr("Red Banner")
+#define CHIEF_NAME tr("Red Captain")
 #define RAID_FIRST 300.0f                                   /* seconds of play by day until their first raiding party sets out in survival (time to get soldiers) ... */
 #define RAID_FIRST_CREATIVE 120.0f                          /* ... in creative, where nothing has to be gathered ... */
 #define RAID_PAUSE 240.0f                                   /* ... and from the end of one until the next */
@@ -132,10 +133,10 @@ static const struct level {
 	int wave_shift, party_extra;            /* the waves as if so many more nights had passed; so many more men in a raiding party */
 	int cobble, planks, gold;               /* what is in the pockets at the start */
 } k_level[LV_N] = {
-	[LV_NORMAL] = { "normal", "Normal", RAID_FIRST, RAID_PAUSE, 2, 0, 0, 0, 0, 0, 0 },
-	[LV_CALM] = { "calm", "Calm", 900.0f, 480.0f, 6, 1, 0, 0, 30, 30, 20 },
-	[LV_EASY] = { "easy", "Easy", 600.0f, 360.0f, 4, 0, 0, 0, 20, 20, 20 },
-	[LV_HARD] = { "hard", "Hard", 180.0f, 180.0f, 2, 0, 1, 1, 0, 0, 0 },
+	[LV_NORMAL] = { "normal", N_("Normal"), RAID_FIRST, RAID_PAUSE, 2, 0, 0, 0, 0, 0, 0 },
+	[LV_CALM] = { "calm", N_("Calm"), 900.0f, 480.0f, 6, 1, 0, 0, 30, 30, 20 },
+	[LV_EASY] = { "easy", N_("Easy"), 600.0f, 360.0f, 4, 0, 0, 0, 20, 20, 20 },
+	[LV_HARD] = { "hard", N_("Hard"), 180.0f, 180.0f, 2, 0, 1, 1, 0, 0, 0 },
 };
 static const int k_level_order[LV_N] = { LV_CALM, LV_EASY, LV_NORMAL, LV_HARD };   /* as the card shows them */
 
@@ -154,7 +155,7 @@ enum { CAMP_TOWER, CAMP_HOUSE, CAMP_TOWER2, CAMP_TOWER3, CAMP_BUILDINGS };
 static const struct {
 	const char *name;
 	int cost, dx, dz;                                       /* (a tower's middle, from their keep) */
-} k_camp[CAMP_BUILDINGS] = { { "watchtower", 20, -7, -7 }, { "longhouse", 30, 0, 0 }, { "watchtower", 20, 7, 7 }, { "watchtower", 20, 7, -7 } };
+} k_camp[CAMP_BUILDINGS] = { { N_("watchtower"), 20, -7, -7 }, { N_("longhouse"), 30, 0, 0 }, { N_("watchtower"), 20, 7, 7 }, { N_("watchtower"), 20, 7, -7 } };
 
 #define PANEL_W 340                                          /* the panel of text beside the window (I) */
 #define PANEL_H 640
@@ -873,7 +874,7 @@ static void conf_save(const struct app *a)
 static void world_name(const char *path, char *out, size_t n)
 {
 	if (!path[0]) {
-		snprintf(out, n, "Unsaved world");
+		snprintf(out, n, tr("Unsaved world"));
 		return;
 	}
 	const char *sl = strrchr(path, '/');
@@ -889,8 +890,8 @@ static void title_update(struct app *a)
 		return;
 	char name[300], t[340];
 	world_name(a->path, name, sizeof name);
-	snprintf(t, sizeof t, "%s - Blocks", name);
-	WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+	snprintf(t, sizeof t, tr("%s - Blocks"), name);
+	wlwin_set_title(&a->win, t);
 }
 
 /* The world and everything about the game into the world's file, and player.conf. False when it has no file, is not to be saved or cannot be written. */
@@ -898,11 +899,11 @@ static bool save_all(struct app *a, bool say_it)
 {
 	if (a->nosave || !a->path[0]) {
 		if (say_it)
-			say(a, "This world is not saved: Save as gives it a file");
+			say(a, tr("This world is not saved: Save as gives it a file"));
 		return false;
 	}
 	if (mkdirs(a->dir) != 0) {
-		say(a, "Cannot make %s", a->dir);
+		say(a, tr("Cannot make %s"), a->dir);
 		return false;
 	}
 	char *text = NULL;
@@ -914,7 +915,7 @@ static bool save_all(struct app *a, bool say_it)
 	bool ok = fclose(m) == 0 && bl_save_with(a->world, a->path, text, len) == 0;
 	free(text);
 	if (!ok) {
-		say(a, "Saving failed");
+		say(a, tr("Saving failed"));
 		return false;
 	}
 	a->saved_rev = a->world->rev;
@@ -924,7 +925,7 @@ static bool save_all(struct app *a, bool say_it)
 	if (say_it) {
 		char name[300];
 		world_name(a->path, name, sizeof name);
-		say(a, "Saved %s", name);
+		say(a, tr("Saved %s"), name);
 	}
 	return true;
 }
@@ -1174,16 +1175,16 @@ static bool craft_hand(struct app *a)
 	int b = hand_block(a);
 	const struct recipe *r = recipe_for(b);
 	if (!r) {
-		say(a, "A %s cannot be made into anything", bl_block_name(b));
+		say(a, tr("A %s cannot be made into anything"), tr(bl_block_name(b)));
 		return false;
 	}
 	if (a->inv[b] < 1) {
-		say(a, "You have no %s", bl_block_name(b));
+		say(a, tr("You have no %s"), tr(bl_block_name(b)));
 		return false;
 	}
 	a->inv[b]--;
 	inv_add(a, r->to, r->n_out);
-	say(a, "Made %d %s", r->n_out, bl_block_name(r->to));
+	say(a, tr("Made %d %s"), r->n_out, tr(bl_block_name(r->to)));
 	return true;
 }
 
@@ -1540,22 +1541,22 @@ static void workers_restore(struct app *a)
 static bool train_worker(struct app *a)
 {
 	if (nworkers(a) >= BL_WORKER_MAX) {
-		say(a, "You cannot have more than %d workers", BL_WORKER_MAX);
+		say(a, tr("You cannot have more than %d workers"), BL_WORKER_MAX);
 		return false;
 	}
 	if (a->survival && a->inv[BL_PLANKS] < WORKER_COST) {
 		sound(a, "no");
-		say(a, "A worker costs %d planks (X turns a log into four)", WORKER_COST);
+		say(a, tr("A worker costs %d planks (X turns a log into four)"), WORKER_COST);
 		return false;
 	}
 	if (!worker_add(a)) {
-		say(a, "There is no room for a worker");
+		say(a, tr("There is no room for a worker"));
 		return false;
 	}
 	if (a->survival)
 		a->inv[BL_PLANKS] -= WORKER_COST;
 	sound(a, "join");
-	say(a, "A worker joins you (%d)", nworkers(a));
+	say(a, tr("A worker joins you (%d)"), nworkers(a));
 	return true;
 }
 
@@ -1608,22 +1609,22 @@ static bool train_soldier(struct app *a)
 	int nb = barracks_find(a, where);
 	if (nb == 0) {
 		sound(a, "no");
-		say(a, "A barracks is needed: Tab, then 3, and a worker builds it near the keep");
+		say(a, tr("A barracks is needed: Tab, then 3, and a worker builds it near the keep"));
 		return false;
 	}
 	if (nsoldiers(a) >= BL_SOLDIER_MAX || nsoldiers(a) >= nb * SOLDIERS_PER_BARRACKS) {
 		sound(a, "no");
-		say(a, nsoldiers(a) >= BL_SOLDIER_MAX ? "You cannot have more than %d soldiers" : "Each barracks takes %d soldiers: another barracks is needed", nsoldiers(a) >= BL_SOLDIER_MAX ? BL_SOLDIER_MAX : SOLDIERS_PER_BARRACKS);
+		say(a, nsoldiers(a) >= BL_SOLDIER_MAX ? tr("You cannot have more than %d soldiers") : tr("Each barracks takes %d soldiers: another barracks is needed"), nsoldiers(a) >= BL_SOLDIER_MAX ? BL_SOLDIER_MAX : SOLDIERS_PER_BARRACKS);
 		return false;
 	}
 	if (a->survival && (a->inv[BL_COBBLE] < SOLDIER_COBBLE || a->inv[BL_PLANKS] < SOLDIER_PLANKS)) {
 		sound(a, "no");
-		say(a, "A soldier costs %d cobble and %d planks", SOLDIER_COBBLE, SOLDIER_PLANKS);
+		say(a, tr("A soldier costs %d cobble and %d planks"), SOLDIER_COBBLE, SOLDIER_PLANKS);
 		return false;
 	}
 	float p[3];
 	if (!worker_spot(a, where[0], where[2], 2.6f, where[1] + 0.5f, p) || !bl_mobs_add(&a->mobs, a->world, BL_MOB_SOLDIER, p[0], p[1], p[2])) {
-		say(a, "There is no room for a soldier by the barracks");
+		say(a, tr("There is no room for a soldier by the barracks"));
 		return false;
 	}
 	if (a->survival) {
@@ -1631,7 +1632,7 @@ static bool train_soldier(struct app *a)
 		a->inv[BL_PLANKS] -= SOLDIER_PLANKS;
 	}
 	sound(a, "join");
-	say(a, "A soldier joins you (%d)", nsoldiers(a));
+	say(a, tr("A soldier joins you (%d)"), nsoldiers(a));
 	return true;
 }
 
@@ -1949,10 +1950,10 @@ static void camp_done(struct app *a)
 	a->rsite = -1;
 	a->rbuilt |= 1 << k;
 	if (k == CAMP_HOUSE) {
-		say(a, "The %s has built a longhouse: more men", RIVAL_NAME);
+		say(a, tr("The %s has built a longhouse: more men"), RIVAL_NAME);
 	} else {
 		camp_post(a, k);
-		say(a, "The %s has built a watchtower", RIVAL_NAME);
+		say(a, tr("The %s has built a watchtower"), RIVAL_NAME);
 	}
 }
 
@@ -1972,7 +1973,7 @@ static void camp_step(struct app *a, float dt)
 	for (int k = 0; k < CAMP_BUILDINGS; k++)
 		if ((a->rbuilt & 1 << k) && !camp_standing(a, k)) {
 			a->rbuilt &= ~(1 << k);
-			say(a, "A %s of the %s is down", k_camp[k].name, RIVAL_NAME);
+			say(a, tr("A %s of the %s is down"), tr(k_camp[k].name), RIVAL_NAME);
 		}
 	for (int k = 0; a->rsite < 0 && k < CAMP_BUILDINGS; k++) {
 		if (a->rbuilt & 1 << k)
@@ -2018,7 +2019,7 @@ static void chief_shop(struct app *a)
 		if (a->rgold >= KEEP_GOLD + k_buy[i].price) {
 			a->rgold -= k_buy[i].price;
 			a->chief_arms |= 1u << k_buy[i].weapon;
-			say(a, "The %s has got himself a %s", CHIEF_NAME, bl_weapon(k_buy[i].weapon)->name);
+			say(a, tr("The %s has got himself a %s"), CHIEF_NAME, tr(bl_weapon(k_buy[i].weapon)->name));
 		}
 		return;                                             /* (one at a time, in this order) */
 	}
@@ -2030,7 +2031,7 @@ static void chief_step(struct app *a, float dt)
 	const bool there = bl_mobs_chief(&a->mobs) >= 0;
 	if (a->chief_was && !there) {
 		a->chief_t = CHIEF_BACK;
-		say(a, "The %s has fallen! He is back in %.0f seconds if their keep stands", CHIEF_NAME, CHIEF_BACK);
+		say(a, tr("The %s has fallen! He is back in %.0f seconds if their keep stands"), CHIEF_NAME, CHIEF_BACK);
 		sound(a, "dawn");
 	}
 	a->chief_was = there;
@@ -2051,7 +2052,7 @@ static const char *bearing_to(const struct app *a, float tx, float tz, float *di
 	while (d < -(float)M_PI)
 		d += 2.0f * (float)M_PI;
 	*dist = hypotf(dx, dz);
-	return fabsf(d) < 0.6f ? "ahead" : fabsf(d) > 2.5f ? "behind" : d > 0.0f ? "to the right" : "to the left";
+	return fabsf(d) < 0.6f ? tr("ahead") : fabsf(d) > 2.5f ? tr("behind") : d > 0.0f ? tr("to the right") : tr("to the left");
 }
 
 /* which way their keep is, and how far */
@@ -2113,9 +2114,9 @@ static bool raid_send(struct app *a)
 	float dist;
 	const char *way = rival_bearing(a, &dist);
 	if (a->raids % 2 == 0 && a->raids >= k_level[a->level].chief_from && bl_mobs_chief_raid(&a->mobs))          /* every second party has him at its head */
-		say(a, "The %s leads %d raiders at you! Their camp is %s", CHIEF_NAME, came, way);
+		say(a, tr("The %s leads %d raiders at you! Their camp is %s"), CHIEF_NAME, came, way);
 	else
-		say(a, "The %s sends %d raiders at you! Their camp is %s", RIVAL_NAME, came, way);
+		say(a, tr("The %s sends %d raiders at you! Their camp is %s"), RIVAL_NAME, came, way);
 	sound(a, "horn");
 	return true;
 }
@@ -2132,14 +2133,14 @@ static void raid_step(struct app *a, float dt)
 		if (bl_mobs_count_raiders(&a->mobs) == 0) {
 			a->raid_out = false;
 			a->raid_t = k_level[a->level].pause;
-			say(a, a->raid_home ? "The raiders have gone home" : "The raiding party is beaten");
+			say(a, a->raid_home ? tr("The raiders have gone home") : tr("The raiding party is beaten"));
 			return;
 		}
 		for (int i = 0; i < BL_MOBS_MAX && !a->raid_here; i++) {
 			const struct bl_mob *m = &a->mobs.mob[i];
 			if (m->alive && m->raider && !m->retreat && hypotf(m->x - at[0], m->z - at[2]) < RAID_NEAR) {
 				a->raid_here = true;
-				say(a, "The raiders are here!");
+				say(a, tr("The raiders are here!"));
 				sound(a, "alarm");
 			}
 		}
@@ -2155,7 +2156,7 @@ static bool rival_start(struct app *a)
 {
 	int at[3] = { 0, 0, 0 };
 	if (!rival_site(a, at)) {
-		say(a, "There is no room for the camp of the %s", RIVAL_NAME);
+		say(a, tr("There is no room for the camp of the %s"), RIVAL_NAME);
 		return false;
 	}
 	rival_build(a, at[0], at[1], at[2]);
@@ -2186,7 +2187,7 @@ static bool rival_start(struct app *a)
 	chief_spawn(a, BL_CHIEF_HP);
 	float dist;
 	const char *way = rival_bearing(a, &dist);
-	say(a, "The %s has made camp %.0f blocks away, %s", RIVAL_NAME, dist, way);
+	say(a, tr("The %s has made camp %.0f blocks away, %s"), RIVAL_NAME, dist, way);
 	sound(a, "horn");
 	return true;
 }
@@ -2201,7 +2202,7 @@ static void rival_fall(struct app *a)
 		a->rgold -= KEEP_GOLD;
 		a->rkeep_back = RIVAL_BACK;
 		rival_sync(a);
-		say(a, "Their keep is down, but they pay %d gold: it stands again in %.0f seconds (%d gold left)", KEEP_GOLD, RIVAL_BACK, a->rgold);
+		say(a, tr("Their keep is down, but they pay %d gold: it stands again in %.0f seconds (%d gold left)"), KEEP_GOLD, RIVAL_BACK, a->rgold);
 		return;
 	}
 	bl_mobs_clear_kind(&a->mobs, BL_MOB_GUARD);
@@ -2216,7 +2217,7 @@ static void rival_fall(struct app *a)
 	rival_sync(a);
 	sound(a, "dawn");
 	pause_game(a, P_WON);
-	say(a, "The %s has fallen", RIVAL_NAME);
+	say(a, tr("The %s has fallen"), RIVAL_NAME);
 }
 
 static void rival_hit(struct app *a, float damage)
@@ -2241,7 +2242,7 @@ static void rival_step(struct app *a, float dt)
 		a->rkeep_back = 0.0f;
 		keep_build(a, a->rkeep, BL_REDKEEP);
 		a->rhp = RIVAL_HP;
-		say(a, "The %s has built its keep again", RIVAL_NAME);
+		say(a, tr("The %s has built its keep again"), RIVAL_NAME);
 		sound(a, "horn");
 	}
 	rival_sync(a);
@@ -2307,17 +2308,17 @@ static void apply_build(struct app *a, const struct bl_mobs_result *R, float dt)
 			smashed += bl_set(a->world, c->x, c->y, c->z, BL_AIR);
 	}
 	if (smashed) {
-		say(a, "Your wall has been broken through!");
+		say(a, tr("Your wall has been broken through!"));
 		sound(a, "wall-break");
 		a->siege_msg_t = 8.0f;
 	} else if (R->siege_hits > 0 && a->siege_msg_t <= 0.0f) {
-		say(a, "Your walls are being hammered");
+		say(a, tr("Your walls are being hammered"));
 		a->siege_msg_t = 12.0f;
 	}
 	if (R->siege_hits > 0 || R->keep_hits > 0)
 		sound(a, "wall-hit");
 	for (int k = 0; k < R->nbuilt; k++) {
-		static const char *const k_done[BL_PLAN_COUNT] = { "The barracks is ready: V trains a soldier", "The watchtower is ready: right-click it with a soldier chosen", "A wall is finished", "A gate is finished" };
+		static const char *const k_done[BL_PLAN_COUNT] = { N_("The barracks is ready: V trains a soldier"), N_("The watchtower is ready: right-click it with a soldier chosen"), N_("A wall is finished"), N_("A gate is finished") };
 		if (R->built[k] >= 0 && R->built[k] < BL_PLAN_COUNT)
 			say(a, "%s", k_done[R->built[k]]);
 		sound(a, "built");
@@ -2441,7 +2442,7 @@ static void cmd_select_box(struct app *a, double x0, double y0, double x1, doubl
 
 static const char *plan_title(int plan)
 {
-	static const char *const k[BL_PLAN_COUNT] = { "Barracks", "Watchtower", "Wall", "Gate", "Smithy", "Mage tower", "Infirmary", "Mine" };
+	static const char *const k[BL_PLAN_COUNT] = { N_("Barracks"), N_("Watchtower"), N_("Wall"), N_("Gate"), N_("Smithy"), N_("Mage tower"), N_("Infirmary"), N_("Mine") };
 	return plan >= 0 && plan < BL_PLAN_COUNT ? k[plan] : "?";
 }
 
@@ -2473,7 +2474,7 @@ static bool plan_at_pointer(const struct app *a, struct bl_site *s, const char *
 	cmd_ray(a, &cam, a->px, a->py, dir);
 	struct bl_hit h;
 	*any = false;
-	*why = "Point at the ground";
+	*why = tr("Point at the ground");
 	if (!bl_pick(a->world, eye, dir, 200.0f, &h))
 		return false;
 	int x = h.face == BL_PY ? h.x : h.px, y = h.face == BL_PY ? h.y + 1 : h.py, z = h.face == BL_PY ? h.z : h.pz;
@@ -2481,13 +2482,13 @@ static bool plan_at_pointer(const struct app *a, struct bl_site *s, const char *
 	bool ok = bl_plan_lay(a->world, a->plan, quarter, x, y, z, a->mobs.site, BL_SITES_MAX, s, why);
 	*any = s->n > 0;
 	if (ok && bl_mobs_count_sites(&a->mobs) >= BL_SITES_MAX) {
-		*why = "Too many buildings are under way: wait for one to be finished";
+		*why = tr("Too many buildings are under way: wait for one to be finished");
 		ok = false;
 	}
 	if (ok && a->plan == BL_PLAN_BARRACKS) {
 		float cx = a->have_keep ? (float)a->keep[0] : a->pl.x, cz = a->have_keep ? (float)a->keep[2] : a->pl.z, cy = a->have_keep ? (float)a->keep[1] : a->pl.y;
 		if (fabsf((float)x - cx) > (float)(BARRACKS_RANGE - 3) || fabsf((float)z - cz) > (float)(BARRACKS_RANGE - 3) || fabsf((float)y - cy) > 11.0f) {
-			*why = a->have_keep ? "Too far from the keep for a barracks" : "Too far from you for a barracks";
+			*why = a->have_keep ? tr("Too far from the keep for a barracks") : tr("Too far from you for a barracks");
 			ok = false;
 		}
 	}
@@ -2498,7 +2499,7 @@ static bool plan_at_pointer(const struct app *a, struct bl_site *s, const char *
 				for (int dx = -MINE_RANGE; dx <= MINE_RANGE && !gold; dx++)
 					gold = bl_get(a->world, x + dx, y + 3 + dy, z + dz) == BL_GOLD;
 		if (!gold) {
-			*why = "A mine needs gold beside it";
+			*why = tr("A mine needs gold beside it");
 			ok = false;
 		}
 	}
@@ -2506,7 +2507,7 @@ static bool plan_at_pointer(const struct app *a, struct bl_site *s, const char *
 		static char msg[120];
 		char cost[64];
 		plan_cost_text(a->plan, false, cost, sizeof cost);
-		snprintf(msg, sizeof msg, "The %s costs %s", bl_plan_name(a->plan), cost);
+		snprintf(msg, sizeof msg, tr("The %s costs %s"), tr(bl_plan_name(a->plan)), cost);
 		*why = msg;
 		ok = false;
 	}
@@ -2523,7 +2524,7 @@ static bool build_place(struct app *a)
 		return false;
 	if (!plan_at_pointer(a, &s, &why, &any)) {
 		sound(a, "no");
-		say(a, "%s", why ? why : "It cannot be built there");
+		say(a, "%s", why ? why : tr("It cannot be built there"));
 		return false;
 	}
 	int si = bl_mobs_add_site(&a->mobs, &s);
@@ -2547,9 +2548,9 @@ static bool build_place(struct app *a)
 	}
 	sound(a, "order");
 	if (sent)
-		say(a, "%s: %d worker%s to build it", plan_title(a->plan), sent, sent == 1 ? "" : "s");
+		say(a, trn("%s: %d worker to build it", "%s: %d workers to build it", sent), plan_title(a->plan), sent);
 	else
-		say(a, "%s planned. No worker is free: choose one and right-click the plan", plan_title(a->plan));
+		say(a, tr("%s planned. No worker is free: choose one and right-click the plan"), plan_title(a->plan));
 	if (a->plan != BL_PLAN_WALL && a->plan != BL_PLAN_GATE)     /* (walls and gates come in rows: the plan stays in hand) */
 		a->plan = -1;
 	return true;
@@ -2585,7 +2586,7 @@ static bool build_cancel(struct app *a)
 {
 	int si = site_at_pointer(a);
 	if (si < 0) {
-		say(a, "Point at a planned building to take it away");
+		say(a, tr("Point at a planned building to take it away"));
 		return false;
 	}
 	const struct bl_site *s = &a->mobs.site[si];
@@ -2597,9 +2598,9 @@ static bool build_cancel(struct app *a)
 	if (a->survival) {
 		inv_add(a, BL_COBBLE, cob);
 		inv_add(a, BL_PLANKS, pl);
-		say(a, "The %s is given up: %d cobble and %d planks come back", bl_plan_name(plan), cob, pl);
+		say(a, tr("The %s is given up: %d cobble and %d planks come back"), tr(bl_plan_name(plan)), cob, pl);
 	} else {
-		say(a, "The %s is given up", bl_plan_name(plan));
+		say(a, tr("The %s is given up"), tr(bl_plan_name(plan)));
 	}
 	return true;
 }
@@ -2650,7 +2651,7 @@ static void choose_plan(struct app *a, int plan)
 	a->plan = a->plan == plan ? -1 : plan;
 	a->drag_sel = false;
 	if (a->plan >= 0)
-		say(a, "%s: left click builds it, R turns it, right click puts it aside", plan_title(plan));
+		say(a, tr("%s: left click builds it, R turns it, right click puts it aside"), plan_title(plan));
 }
 
 /* the right button: the chosen workers go there, or break the block under the pointer and then the next of its kind */
@@ -2658,7 +2659,7 @@ static void cmd_order(struct app *a)
 {
 	int n = cmd_selected(a);
 	if (n == 0) {
-		say(a, "Choose workers or soldiers first: the left button");
+		say(a, tr("Choose workers or soldiers first: the left button"));
 		return;
 	}
 	if (a->order_mode == 0) {                                   /* a planned building: the chosen workers build it */
@@ -2671,7 +2672,7 @@ static void cmd_order(struct app *a)
 			}
 		}
 		if (si >= 0 && workers) {
-			say(a, sent ? "%d worker%s: build the %s" : "They cannot reach it", sent, sent == 1 ? "" : "s", bl_plan_name(a->mobs.site[si].plan));
+			say(a, sent ? trn("%d worker: build the %s", "%d workers: build the %s", sent) : tr("They cannot reach it"), sent, tr(bl_plan_name(a->mobs.site[si].plan)));
 			sound(a, sent ? "order" : "no");
 			return;
 		}
@@ -2682,7 +2683,7 @@ static void cmd_order(struct app *a)
 	cmd_ray(a, &cam, a->px, a->py, dir);
 	struct bl_hit h;
 	if (!bl_pick(a->world, eye, dir, 200.0f, &h)) {
-		say(a, "Nothing there");
+		say(a, tr("Nothing there"));
 		return;
 	}
 	int ok = 0, k = 0, soldiers = 0, manned = -1, post[3], going = BL_AIR;
@@ -2710,14 +2711,14 @@ static void cmd_order(struct app *a)
 		k++;
 	}
 	if (manned >= 0) {
-		say(a, ok ? "A soldier goes up the watchtower, %d unit%s there" : "A soldier goes up the watchtower", ok, ok == 1 ? " goes" : "s go");
+		say(a, ok ? trn("A soldier goes up the watchtower, %d unit goes there", "A soldier goes up the watchtower, %d units go there", ok) : tr("A soldier goes up the watchtower"), ok);
 		ok++;
 	} else if (a->order_mode == 1 && ok > soldiers)
-		say(a, "%d unit%s: break %s%s", ok - soldiers, ok - soldiers == 1 ? "" : "s", bl_block_name(going != BL_AIR ? going : bl_get(a->world, h.x, h.y, h.z)), soldiers ? " (the soldiers go and stand guard there)" : "");
+		say(a, trn("%d unit: break %s%s", "%d units: break %s%s", ok - soldiers), ok - soldiers, tr(bl_block_name(going != BL_AIR ? going : bl_get(a->world, h.x, h.y, h.z))), soldiers ? tr(" (the soldiers go and stand guard there)") : "");
 	else if (a->order_mode == 1 && ok == 0)
-		say(a, "They cannot reach that");
+		say(a, tr("They cannot reach that"));
 	else
-		say(a, "%d unit%s: %s there", ok, ok == 1 ? "" : "s", soldiers == ok ? "guard" : "go");
+		say(a, soldiers == ok ? trn("%d unit: guard there", "%d units: guard there", ok) : trn("%d unit: go there", "%d units: go there", ok), ok);
 	sound(a, ok ? "order" : "no");
 }
 
@@ -2815,16 +2816,16 @@ static bool game_path(const struct app *a, const char *name, char *out, size_t n
 	while (l && name[l - 1] == ' ')
 		l--;
 	if (!l) {
-		*why = "Give the game a name";
+		*why = tr("Give the game a name");
 		return false;
 	}
 	if (l > 60 || name[0] == '.' || memchr(name, '/', l)) {
-		*why = "A name has no / in it, does not begin with a dot and is at most 60 letters";
+		*why = tr("A name has no / in it, does not begin with a dot and is at most 60 letters");
 		return false;
 	}
 	snprintf(out, n, "%.500s/%.*s.bl", a->dir, (int)l, name);
 	if (access(out, F_OK) == 0) {
-		*why = "There is a game of that name already";
+		*why = tr("There is a game of that name already");
 		return false;
 	}
 	return true;
@@ -2842,7 +2843,7 @@ static void new_world(struct app *a, const char *path, int mode)
 	if (a->path[0] && !a->nosave)
 		save_all(a, false);
 	if (!make_world(a, a->test_seed ? a->test_seed : fresh_seed(), false)) {
-		say(a, "Cannot make a world");
+		say(a, tr("Cannot make a world"));
 		return;
 	}
 	state_reset(a);
@@ -2855,7 +2856,7 @@ static void new_world(struct app *a, const char *path, int mode)
 	title_update(a);
 	char name[300];
 	world_name(a->path, name, sizeof name);
-	say(a, "A new %s: %s", a->survival ? "game" : "world to build in", name);
+	say(a, "A new %s: %s", a->survival ? "game" : tr("world to build in"), name);
 }
 
 /* what belongs to one world, as it is before the world's own lines are read */
@@ -3050,13 +3051,13 @@ static bool field_path(const struct app *a, bool saving, char *out, size_t n, co
 	card_base(a, base, sizeof base);
 	size_t l = strlen(a->field);
 	if (l == 0) {
-		*why = saving ? "Type a name for the world" : "Choose a world";
+		*why = saving ? tr("Type a name for the world") : tr("Choose a world");
 		return false;
 	}
 	lm_resolve_path(base, a->field, out, n - 4);
 	struct stat st;
 	if (a->field[l - 1] == '/' || (stat(out, &st) == 0 && S_ISDIR(st.st_mode))) {
-		*why = saving ? "That is a folder: type a name after it" : "That is a folder: choose a world in it";
+		*why = saving ? tr("That is a folder: type a name after it") : tr("That is a folder: choose a world in it");
 		return false;
 	}
 	size_t ol = strlen(out);
@@ -3083,27 +3084,27 @@ static bool world_open(struct app *a)
 	}
 	if (a->path[0] && !a->nosave) {
 		if (same_file(path, a->path)) {
-			say(a, "That world is open already");
+			say(a, tr("That world is open already"));
 			return true;
 		}
 		if (!save_all(a, false)) {
-			snprintf(a->card_msg, sizeof a->card_msg, "The world that is open cannot be saved, so it stays open");
+			snprintf(a->card_msg, sizeof a->card_msg, tr("The world that is open cannot be saved, so it stays open"));
 			return false;
 		}
 	}
 	if (access(path, R_OK) != 0) {
-		snprintf(a->card_msg, sizeof a->card_msg, "There is no such world");
+		snprintf(a->card_msg, sizeof a->card_msg, tr("There is no such world"));
 		return false;
 	}
 	if (!world_load(a, path, &why, -1, -1, -1)) {
-		snprintf(a->card_msg, sizeof a->card_msg, "%s", why ? why : "It cannot be read");
+		snprintf(a->card_msg, sizeof a->card_msg, "%s", why ? why : tr("It cannot be read"));
 		return false;
 	}
 	conf_save(a);                                           /* (the next start opens this one; the world's own file is not touched) */
 	title_update(a);
 	char name[300];
 	world_name(a->path, name, sizeof name);
-	say(a, "Opened %s", name);
+	say(a, tr("Opened %s"), name);
 	return true;
 }
 
@@ -3118,7 +3119,7 @@ static bool world_save_to(struct app *a, const char *path)
 	if (!save_all(a, true)) {
 		snprintf(a->path, sizeof a->path, "%s", old);
 		a->nosave = was_nosave;
-		snprintf(a->card_msg, sizeof a->card_msg, "It cannot be written there");
+		snprintf(a->card_msg, sizeof a->card_msg, tr("It cannot be written there"));
 		return false;
 	}
 	title_update(a);
@@ -3245,7 +3246,7 @@ static void resume_game(struct app *a)
 	a->lock_ok = wlwin_lock_pointer(&a->win, true);
 	wlwin_hide_cursor(&a->win, true);
 	if (!a->lock_ok)
-		say(a, "No pointer lock here: look with the arrow keys");
+		say(a, tr("No pointer lock here: look with the arrow keys"));
 	a->win.redraw = true;
 }
 
@@ -3266,12 +3267,12 @@ static const struct {
 	int building;                               /* ... and where: BL_SMITHY, BL_MAGE */
 	const char *what;
 } k_arms[BL_WP_COUNT] = {
-	{ 0, 0, 0, 0, "close by, quick" },
-	{ 2, BL_PLANKS, 4, BL_SMITHY, "reaches farther" },
-	{ 4, BL_COBBLE, 8, BL_SMITHY, "slow and heavy; breaks walls and keeps" },
-	{ 3, BL_PLANKS, 6, BL_SMITHY, "far; an arrow costs a plank" },
-	{ 10, 0, 0, BL_MAGE, "a burst that hurts all near it; 1 gold = 5 shots" },
-	{ 15, 0, 0, BL_MAGE, "a beam, very far; 1 gold = 30 shots" },
+	{ 0, 0, 0, 0, N_("close by, quick") },
+	{ 2, BL_PLANKS, 4, BL_SMITHY, N_("reaches farther") },
+	{ 4, BL_COBBLE, 8, BL_SMITHY, N_("slow and heavy; breaks walls and keeps") },
+	{ 3, BL_PLANKS, 6, BL_SMITHY, N_("far; an arrow costs a plank") },
+	{ 10, 0, 0, BL_MAGE, N_("a burst that hurts all near it; 1 gold = 5 shots") },
+	{ 15, 0, 0, BL_MAGE, N_("a beam, very far; 1 gold = 30 shots") },
 };
 #define FIRE_SHOTS 5
 #define LASER_SHOTS 30
@@ -3279,7 +3280,7 @@ static const struct {
 static void arms_price(int wp, char *out, size_t n)
 {
 	if (k_arms[wp].price_n)
-		snprintf(out, n, "%d gold, %d %s", k_arms[wp].price_gold, k_arms[wp].price_n, bl_block_name(k_arms[wp].price_block));
+		snprintf(out, n, "%d gold, %d %s", k_arms[wp].price_gold, k_arms[wp].price_n, tr(bl_block_name(k_arms[wp].price_block)));
 	else
 		snprintf(out, n, "%d gold", k_arms[wp].price_gold);
 }
@@ -3293,7 +3294,7 @@ static void arms_hold(struct app *a, int wp)
 {
 	a->weapon = wp;
 	a->weapon_until = lm_mono_ms() + 2500;
-	say(a, "In your hand: the %s", bl_weapon(wp)->name);
+	say(a, tr("In your hand: the %s"), tr(bl_weapon(wp)->name));
 }
 
 /* the next weapon he has (Q) */
@@ -3303,7 +3304,7 @@ static void arms_next(struct app *a)
 		const int wp = (a->weapon + i) % BL_WP_COUNT;
 		if (arms_has(a, wp)) {
 			if (wp == a->weapon)
-				say(a, "You have only the %s: R makes more at a smithy", bl_weapon(wp)->name);
+				say(a, tr("You have only the %s: R makes more at a smithy"), tr(bl_weapon(wp)->name));
 			else
 				arms_hold(a, wp);
 			return;
@@ -3323,7 +3324,7 @@ static bool arms_choose(struct app *a, int wp)
 	survey(a);
 	if ((k_arms[wp].building == BL_SMITHY ? a->nsmithy : a->nmage) == 0) {
 		sound(a, "no");
-		say(a, "The %s is made at a %s: have your workers build one (Tab, %s)", bl_weapon(wp)->name, k_arms[wp].building == BL_SMITHY ? "smithy" : "mage tower",
+		say(a, tr("The %s is made at a %s: have your workers build one (Tab, %s)"), tr(bl_weapon(wp)->name), k_arms[wp].building == BL_SMITHY ? tr("smithy") : tr("mage tower"),
 		    k_arms[wp].building == BL_SMITHY ? "7" : "8");
 		return false;
 	}
@@ -3331,7 +3332,7 @@ static bool arms_choose(struct app *a, int wp)
 		char p[64];
 		arms_price(wp, p, sizeof p);
 		sound(a, "no");
-		say(a, "The %s costs %s", bl_weapon(wp)->name, p);
+		say(a, tr("The %s costs %s"), tr(bl_weapon(wp)->name), p);
 		return false;
 	}
 	a->inv[BL_GOLD] -= k_arms[wp].price_gold;
@@ -3398,7 +3399,7 @@ static bool sword_swing(struct app *a, int64_t now)
 	if (arms_shots(a, a->weapon) == 0) {
 		a->next_sword = now + 700;
 		sound(a, "no");
-		say(a, a->weapon == BL_WP_BOW ? "No arrows: each costs a plank (Q: another weapon)" : "No gold for another shot (Q: another weapon)");
+		say(a, a->weapon == BL_WP_BOW ? tr("No arrows: each costs a plank (Q: another weapon)") : tr("No gold for another shot (Q: another weapon)"));
 		return true;
 	}
 	arms_spend(a, a->weapon);
@@ -3429,11 +3430,11 @@ static bool sword_swing(struct app *a, int64_t now)
 		;                                                   /* (chief_step tells of it) */
 	} else if (dead && guard) {
 		sound(a, "goblin-die");
-		say(a, kind == BL_MOB_RWORKER ? "A worker of the %s is down" : raider ? "A raider of the %s is down" : "A guard of the %s is down", RIVAL_NAME);
+		say(a, kind == BL_MOB_RWORKER ? tr("A worker of the %s is down") : raider ? tr("A raider of the %s is down") : tr("A guard of the %s is down"), RIVAL_NAME);
 	} else if (dead) {
 		a->kills++;
 		sound(a, "goblin-die");
-		say(a, "Goblin down (%d)", a->kills);
+		say(a, tr("Goblin down (%d)"), a->kills);
 	} else if (wi->shot != BL_SHOT_LASER) {
 		sound(a, "hit");
 	}
@@ -3483,7 +3484,7 @@ static void dig_step(struct app *a, int64_t now, float dt)
 	if (!bl_breakable(b)) {
 		if (bl_own_keep(b) && !a->dig_on) {
 			a->dig_on = true;                                       /* (said once while the button is held) */
-			say(a, "The keep cannot be broken");
+			say(a, tr("The keep cannot be broken"));
 		}
 		return;
 	}
@@ -3527,7 +3528,7 @@ static void do_place(struct app *a)
 	}
 	if (a->survival && a->inv[hand_block(a)] < 1) {
 		sound(a, "no");
-		say(a, "You have no %s", bl_block_name(hand_block(a)));
+		say(a, tr("You have no %s"), tr(bl_block_name(hand_block(a))));
 		return;
 	}
 	if (bl_place(a->world, &a->aim, hand_block(a), &a->pl)) {
@@ -3577,7 +3578,7 @@ static void lost_game(struct app *a)
 	if (!a->path[0] || a->nosave)                           /* (a seed's world, or --no-save: the file is not ours to touch) */
 		return;
 	if (unlink(a->path) != 0 && errno != ENOENT) {
-		say(a, "The lost game's file cannot be deleted: %s", strerror(errno));
+		say(a, tr("The lost game's file cannot be deleted: %s"), strerror(errno));
 		a->nosave = true;
 		return;
 	}
@@ -3600,13 +3601,13 @@ static void keep_fall(struct app *a)
 		a->keep_back = KEEP_BACK;
 		keep_sync(a);
 		bl_mobs_raid_retreat(&a->mobs);                     /* (they have had their day: no second fall to the same party) */
-		say(a, "Your keep is down! You pay %d gold: it stands again in %.0f seconds", KEEP_GOLD, KEEP_BACK);
+		say(a, tr("Your keep is down! You pay %d gold: it stands again in %.0f seconds"), KEEP_GOLD, KEEP_BACK);
 		return;
 	}
 	a->have_keep = false;
 	keep_sync(a);
 	pause_game(a, P_LOST);
-	say(a, "The keep has fallen");
+	say(a, tr("The keep has fallen"));
 	lost_game(a);
 }
 
@@ -3619,7 +3620,7 @@ static void keep_rise(struct app *a)
 	keep_sync(a);
 	for (int i = 0; i < BL_KEEP_TALL + 3 && bl_box_hits(a->world, a->pl.x, a->pl.y, a->pl.z, BL_PLAYER_W * 0.5f, BL_PLAYER_H); i++)
 		a->pl.y += 1.0f;
-	say(a, "Your keep stands again");
+	say(a, tr("Your keep stands again"));
 	sound(a, "built");
 }
 
@@ -3675,13 +3676,13 @@ static void mobs_advance(struct app *a, float dt)
 	if (R.rbuilt)
 		camp_done(a);
 	if (R.rworkers_slain > 0) {
-		say(a, "Your soldiers brought down a worker of the %s", RIVAL_NAME);
+		say(a, tr("Your soldiers brought down a worker of the %s"), RIVAL_NAME);
 		sound(a, "goblin-die");
 	}
 	if (R.chief_slain > 0)
 		a->kills += R.chief_slain;
 	if (R.guards_slain > 0) {
-		say(a, R.raiders_slain ? "Your soldiers brought down a raider of the %s" : "Your soldiers brought down a guard of the %s", RIVAL_NAME);
+		say(a, R.raiders_slain ? tr("Your soldiers brought down a raider of the %s") : tr("Your soldiers brought down a guard of the %s"), RIVAL_NAME);
 		sound(a, "goblin-die");
 	}
 	if (R.raiders_home > 0)
@@ -3690,11 +3691,11 @@ static void mobs_advance(struct app *a, float dt)
 	if (R.rkeep_damage > 0.0f)
 		rival_hit(a, R.rkeep_damage);
 	if (R.workers_lost > 0) {
-		say(a, R.workers_lost == 1 ? "A worker has been killed!" : "Workers have been killed!");
+		say(a, R.workers_lost == 1 ? tr("A worker has been killed!") : tr("Workers have been killed!"));
 		sound(a, "lost");
 	}
 	if (R.soldiers_lost > 0) {
-		say(a, R.soldiers_lost == 1 ? "A soldier has been killed!" : "Soldiers have been killed!");
+		say(a, R.soldiers_lost == 1 ? tr("A soldier has been killed!") : tr("Soldiers have been killed!"));
 		sound(a, "lost");
 	}
 	if (R.slain > 0) {
@@ -3713,7 +3714,7 @@ static void mobs_advance(struct app *a, float dt)
 	if (R.keep_damage > 0.0f && a->survival && a->have_keep && !a->keep_down) {
 		a->keep_hp -= R.keep_damage;
 		if (a->keep_msg_t <= 0.0f) {
-			say(a, "The keep is under attack!");
+			say(a, tr("The keep is under attack!"));
 			sound(a, "alarm");
 			a->keep_msg_t = 8.0f;
 		}
@@ -3722,13 +3723,13 @@ static void mobs_advance(struct app *a, float dt)
 	}
 	if (R.born_brutes > 0 && !a->brute_warned) {
 		a->brute_warned = true;
-		say(a, "A brute! Seven blows of the sword, and it hits for five");
+		say(a, tr("A brute! Seven blows of the sword, and it hits for five"));
 	}
 	if (R.born_brutes > 0)
 		sound(a, "brute");
 	if (R.born && !a->warned && before == 0) {
 		a->warned = true;
-		say(a, "A goblin! The left button is the sword");
+		say(a, tr("A goblin! The left button is the sword"));
 	}
 	if (bl_mobs_count_kind(&a->mobs, BL_MOB_GOBLIN) == 0 && bl_daylight(a->time_h) > 0.6f)
 		a->warned = false;
@@ -3746,7 +3747,7 @@ static void mobs_advance(struct app *a, float dt)
 		if (a->hp <= 0.0f) {
 			a->hp = 0.0f;
 			pause_game(a, P_DEAD);
-			say(a, R.chief_hits ? "The Red Captain got you" : R.guard_hits ? "The Red Banner got you" : "A goblin got you");
+			say(a, R.chief_hits ? tr("The Red Captain got you") : R.guard_hits ? tr("The Red Banner got you") : tr("A goblin got you"));
 		}
 	} else if (a->hp < MAX_HP) {
 		a->regen_t += dt;
@@ -3767,7 +3768,7 @@ static void respawn(struct app *a)
 	bl_mobs_clear_kind(&a->mobs, BL_MOB_GOBLIN);
 	bl_mobs_raid_retreat(&a->mobs);                             /* (raiders do not wait for him at the start) */
 	a->mobs.spawn_t = 8.0f;                                    /* a breather before the next one */
-	say(a, "Back at the start");
+	say(a, tr("Back at the start"));
 }
 
 /* survival: the keep mends by day, the nights are counted (a night is over when the sun is well up again) */
@@ -3779,7 +3780,7 @@ static void survival_tick(struct app *a, float dt)
 	a->mobs.calm = a->nights < lv->quiet_nights;
 	if (day < 0.3f) {
 		if (!a->in_night && a->have_keep && !a->keep_down && a->mobs_on && a->mobs.calm) {
-			say(a, "Night %d: the goblins stay away", a->nights + 1);
+			say(a, tr("Night %d: the goblins stay away"), a->nights + 1);
 		} else if (!a->in_night && a->have_keep && !a->keep_down && a->mobs_on) {       /* a night begins: a wave comes for the keep (the bigger the more nights are behind him) */
 			const int k = a->nights - lv->quiet_nights + lv->wave_shift;
 			int n = 3 + 2 * k > 18 ? 18 : 3 + 2 * k, cap = 3 + k > 10 ? 10 : 3 + k;
@@ -3787,9 +3788,9 @@ static void survival_tick(struct app *a, float dt)
 			bl_mobs_start_wave(&a->mobs, n, cap, brutes);
 			a->wave_msg_done = false;
 			if (brutes > 0)
-				say(a, "Night %d: a wave of %d goblins, %d of them brute%s, comes for the keep!", a->nights + 1, n, brutes, brutes == 1 ? "" : "s");
+				say(a, trn("Night %d: a wave of %d goblins, %d of them a brute, comes for the keep!", "Night %d: a wave of %d goblins, %d of them brutes, comes for the keep!", brutes), a->nights + 1, n, brutes);
 			else
-				say(a, "Night %d: a wave of %d goblins comes for the keep!", a->nights + 1, n);
+				say(a, tr("Night %d: a wave of %d goblins comes for the keep!"), a->nights + 1, n);
 			sound(a, "horn");
 		}
 		a->in_night = true;
@@ -3800,9 +3801,9 @@ static void survival_tick(struct app *a, float dt)
 				int planks = 4 + 2 * a->nights > 30 ? 30 : 4 + 2 * a->nights, cobble = 3 + 2 * a->nights > 24 ? 24 : 3 + 2 * a->nights;
 				inv_add(a, BL_PLANKS, planks);
 				inv_add(a, BL_COBBLE, cobble);
-				say(a, "Night %d survived: %d planks and %d cobble were left at the keep", a->nights, planks, cobble);
+				say(a, tr("Night %d survived: %d planks and %d cobble were left at the keep"), a->nights, planks, cobble);
 			} else {
-				say(a, "Night %d survived", a->nights);
+				say(a, tr("Night %d survived"), a->nights);
 			}
 			sound(a, "dawn");
 			a->mobs.wave_size = 0;
@@ -3954,8 +3955,9 @@ static void paint_weapon(struct app *a, const struct lay *L)
 {
 	struct wlwin *w = &a->win;
 	char l[80], name[32];
-	snprintf(name, sizeof name, "%s", bl_weapon(a->weapon)->name);
-	name[0] = (char)(name[0] - 'a' + 'A');
+	snprintf(name, sizeof name, "%s", tr(bl_weapon(a->weapon)->name));
+	if (name[0] >= 'a' && name[0] <= 'z')
+		name[0] = (char)(name[0] - 'a' + 'A');
 	const int shots = arms_shots(a, a->weapon);
 	if (shots >= 0)
 		snprintf(l, sizeof l, "%s (%d)   Q", name, shots);
@@ -4017,7 +4019,7 @@ static void paint_hotbar(struct app *a, const struct lay *L)
 		}
 	}
 	if (lm_mono_ms() < a->name_until) {
-		const char *nm = bl_block_name(hand_block(a));
+		const char *nm = tr(bl_block_name(hand_block(a)));
 		shadow_text(w, (w->bw - lm_font_text_width(nm)) / 2, L->y0 - 30, nm, 0xffffffu);
 	}
 }
@@ -4032,20 +4034,20 @@ static bool panel_on(const struct app *a)
 static void toggle_panel(struct app *a)
 {
 	a->panel = !a->panel;
-	say(a, !wlwin_panes(&a->win) ? "There are no panels here: the text stays over the picture" : a->panel ? "The text is in its panel (drag it anywhere)" : "The text is over the picture");
+	say(a, !wlwin_panes(&a->win) ? tr("There are no panels here: the text stays over the picture") : a->panel ? tr("The text is in its panel (drag it anywhere)") : tr("The text is over the picture"));
 }
 
 /* where the game stands: whether their keep can come back */
 static void goal_theirs(const struct app *a, char *out, size_t n)
 {
 	if (a->rival == 2)
-		snprintf(out, n, "You have beaten the %s", RIVAL_NAME);
+		snprintf(out, n, tr("You have beaten the %s"), RIVAL_NAME);
 	else if (a->rkeep_back > 0.0f)
-		snprintf(out, n, "Their keep rises in %.0f s", ceilf(a->rkeep_back));
+		snprintf(out, n, tr("Their keep rises in %.0f s"), ceilf(a->rkeep_back));
 	else if (a->rgold >= KEEP_GOLD)
-		snprintf(out, n, "Their gold %d: they can rebuild (needs %d)", a->rgold, KEEP_GOLD);
+		snprintf(out, n, tr("Their gold %d: they can rebuild (needs %d)"), a->rgold, KEEP_GOLD);
 	else
-		snprintf(out, n, "Their gold %d: pull their keep down and you win!", a->rgold);
+		snprintf(out, n, tr("Their gold %d: pull their keep down and you win!"), a->rgold);
 }
 
 /* the nearest deposit with gold left in it: its number, -1: there is none */
@@ -4067,24 +4069,24 @@ static int nearest_gold(const struct app *a)
 static const char *next_step(const struct app *a)
 {
 	if (a->rival == 2)
-		return "Play on: build what you like";
+		return tr("Play on: build what you like");
 	if (a->keep_down)
-		return "Hold on: your keep is being built again";
+		return tr("Hold on: your keep is being built again");
 	if (nworkers(a) < 2)
-		return "Train workers: Tab, then B (8 planks; X makes planks of logs)";
+		return tr("Train workers: Tab, then B (8 planks; X makes planks of logs)");
 	if (a->inv[BL_LOG] + a->inv[BL_PLANKS] / 4 < 3 && nsoldiers(a) == 0)
-		return "Gather wood and stone: Tab, choose workers, 2, right-click a tree";
+		return tr("Gather wood and stone: Tab, choose workers, 2, right-click a tree");
 	if (a->inv[BL_GOLD] == 0 && a->nmine == 0 && a->arms == 1u << BL_WP_SWORD)
-		return "Dig gold: Tab, choose workers, 2, right-click a gold deposit";
+		return tr("Dig gold: Tab, choose workers, 2, right-click a gold deposit");
 	if (nsoldiers(a) == 0)
-		return "Build a barracks (Tab, 3) and train a soldier (V)";
+		return tr("Build a barracks (Tab, 3) and train a soldier (V)");
 	if (a->nsmithy == 0 && a->arms == 1u << BL_WP_SWORD)
-		return "Build a smithy (Tab, 7) and take a better weapon (R)";
+		return tr("Build a smithy (Tab, 7) and take a better weapon (R)");
 	if (a->inv[BL_GOLD] < KEEP_GOLD && nsoldiers(a) < 4)
-		return "Save 20 gold for a spare keep and train more soldiers";
+		return tr("Save 20 gold for a spare keep and train more soldiers");
 	if (a->rgold >= KEEP_GOLD)
-		return "Rob their gold: dig the deposits, kill their diggers, strike their keep";
-	return "Attack their keep now: they cannot build it again";
+		return tr("Rob their gold: dig the deposits, kill their diggers, strike their keep");
+	return tr("Attack their keep now: they cannot build it again");
 }
 
 /* survival: the keep's hit points over the middle of the top, the nights survived, and under the crosshair how far the block is broken */
@@ -4101,19 +4103,19 @@ static void paint_survival(struct app *a)
 			wlwin_round_fill(w, x, y, LM_MAX(8, (int)((float)bw * f)), 12, 5, f > 0.5f ? 0x4cb050u : f > 0.25f ? 0xe0a030u : 0xe04030u);
 		char l[160];
 		if (a->keep_down)
-			snprintf(l, sizeof l, "Your keep rises in %.0f s", ceilf(a->keep_back));
+			snprintf(l, sizeof l, tr("Your keep rises in %.0f s"), ceilf(a->keep_back));
 		else if (a->rival >= 1)
 			goal_theirs(a, l, sizeof l);
 		else
-			snprintf(l, sizeof l, "Keep %d   Nights %d", (int)ceilf(a->keep_hp), a->nights);
+			snprintf(l, sizeof l, tr("Keep %d   Nights %d"), (int)ceilf(a->keep_hp), a->nights);
 		if (!panel_on(a))
 			shadow_text(w, (w->bw - lm_font_text_width(l)) / 2, y + 18, l, a->keep_down ? 0xff9a70u : 0xffffffu);
 		if (!panel_on(a) && a->mobs.wave_on && bl_mobs_wave_remaining(&a->mobs) > 0) {
 			int br = bl_mobs_count_brutes(&a->mobs) + a->mobs.wave_brutes;
 			if (br > 0)
-				snprintf(l, sizeof l, "Wave: %d goblins left, %d of them brute%s", bl_mobs_wave_remaining(&a->mobs), br, br == 1 ? "" : "s");
+				snprintf(l, sizeof l, trn("Wave: %d goblins left, %d of them a brute", "Wave: %d goblins left, %d of them brutes", br), bl_mobs_wave_remaining(&a->mobs), br);
 			else
-				snprintf(l, sizeof l, "Wave: %d goblins left", bl_mobs_wave_remaining(&a->mobs));
+				snprintf(l, sizeof l, tr("Wave: %d goblins left"), bl_mobs_wave_remaining(&a->mobs));
 			shadow_text(w, (w->bw - lm_font_text_width(l)) / 2, y + 18 + LM_FONT_H + 2, l, 0xff9a70u);
 		}
 	}
@@ -4147,7 +4149,7 @@ static int stock_layout(const struct app *a, int *x, int *y, int *wd, int list[B
 	const int n = stock_list(a, list);
 	*wd = 0;
 	for (int i = 0; i < n; i++)
-		*wd = LM_MAX(*wd, lm_font_text_width(bl_block_name(list[i])));
+		*wd = LM_MAX(*wd, lm_font_text_width(tr(bl_block_name(list[i]))));
 	*wd += 72;
 	*x = a->win.bw - *wd - 8;
 	*y = a->rival == 1 && a->rival_on && bl_mobs_count_raiders(&a->mobs) > 0 ? 100 : 90;       /* (under the line about the raiders) */
@@ -4169,7 +4171,7 @@ static void paint_stock(struct app *a)
 		char n[16];
 		snprintf(n, sizeof n, "%d", have > 99999 ? 99999 : have);
 		wlwin_round_fill(w, x + 8, ry + 3, 11, 11, 3, bl_block_color(b) & 0xffffffu);
-		wlwin_text(w, x + 26, ry + 1, bl_block_name(b), 1, have ? lm_theme.text_soft : lm_theme.text_dim, 0);
+		wlwin_text(w, x + 26, ry + 1, tr(bl_block_name(b)), 1, have ? lm_theme.text_soft : lm_theme.text_dim, 0);
 		wlwin_text(w, x + wd - 8 - lm_font_text_width(n), ry + 1, n, 1, have ? lm_theme.text_bright : lm_theme.text_dim, 0);
 	}
 }
@@ -4213,9 +4215,9 @@ static void paint_rival(struct app *a)
 	if (n) {
 		const char *to = bearing_to(a, nx, nz, &near);
 		if (a->cmd)
-			snprintf(l, sizeof l, "Raiders %d", n);
+			snprintf(l, sizeof l, tr("Raiders %d"), n);
 		else
-			snprintf(l, sizeof l, "Raiders %d: %.0f, %s", n, near, to);
+			snprintf(l, sizeof l, tr("Raiders %d: %.0f, %s"), n, near, to);
 		shadow_text(w, w->bw - lm_font_text_width(l) - 8, 40 + LM_FONT_H + 6 + 16, l, 0xffb040u);
 	}
 }
@@ -4224,17 +4226,17 @@ static void paint_rival(struct app *a)
 static const char *order_text(const struct app *a, const struct bl_mob *m, char *buf, size_t n)
 {
 	if (m->order == BL_ORDER_GATHER) {
-		snprintf(buf, n, "%s %s", m->work > 0.0f ? "breaking" : "going to", bl_block_name(m->gblock));
+		snprintf(buf, n, "%s %s", m->work > 0.0f ? tr("breaking") : tr("going to"), tr(bl_block_name(m->gblock)));
 		return buf;
 	}
 	if (m->order == BL_ORDER_BUILD && m->site >= 0 && m->site < BL_SITES_MAX && a->mobs.site[m->site].on) {
-		snprintf(buf, n, "%s %s", m->at_site ? "building the" : "going to the", bl_plan_name(a->mobs.site[m->site].plan));
+		snprintf(buf, n, "%s %s", m->at_site ? tr("building the") : tr("going to the"), tr(bl_plan_name(a->mobs.site[m->site].plan)));
 		return buf;
 	}
 	if (m->order == BL_ORDER_TOWER)
-		return m->posted ? "on the watchtower" : "going to the tower";
+		return m->posted ? tr("on the watchtower") : tr("going to the tower");
 	if (m->kind == BL_MOB_SOLDIER)
-		return hypotf(m->tx - m->x, m->tz - m->z) > 1.2f ? "going to its post" : "on guard";
+		return hypotf(m->tx - m->x, m->tz - m->z) > 1.2f ? tr("going to its post") : tr("on guard");
 	return m->order == BL_ORDER_MOVE ? "going" : "idle";
 }
 
@@ -4313,7 +4315,7 @@ static void paint_cmd(struct app *a, const struct bl_camera *cam)
 			if (panel_on(a))
 				snprintf(l, sizeof l, "%s", RIVAL_NAME);
 			else
-				snprintf(l, sizeof l, "%s: %d material", RIVAL_NAME, a->rstock);
+				snprintf(l, sizeof l, tr("%s: %d material"), RIVAL_NAME, a->rstock);
 			shadow_text(w, (int)sx - lm_font_text_width(l) / 2, (int)sy - LM_FONT_H, l, 0xff8a7au);
 		}
 	}
@@ -4336,20 +4338,20 @@ static void paint_cmd(struct app *a, const struct bl_camera *cam)
 		if (cmd_project(a, cam, a->pl.x, a->pl.y + (a->body ? 2.2f : 1.0f), a->pl.z, &sx, &sy)) {
 			wlwin_round_fill(w, (int)sx - 6, (int)sy - 6, 12, 12, 6, 0x10141cu);
 			wlwin_round_fill(w, (int)sx - 4, (int)sy - 4, 8, 8, 4, 0xffd34cu);
-			shadow_text(w, (int)sx - lm_font_text_width("you") / 2, (int)sy - LM_FONT_H - 8, "you", 0xffe080u);
+			shadow_text(w, (int)sx - lm_font_text_width(tr("you")) / 2, (int)sy - LM_FONT_H - 8, tr("you"), 0xffe080u);
 		}
 	}
 	char l[200];
 	if (!panel_on(a)) {                                                      /* (else the panel says it) */
 		int y0 = a->survival ? 88 : 6;                                       /* (the keep's bar and the message are at the top in survival) */
-		shadow_text(w, 8, y0, "COMMAND VIEW", 0xffe080u);
-		snprintf(l, sizeof l, "Left: choose (drag a box, Shift adds)   Right: %s   1 go there, 2 break blocks", a->order_mode == 1 ? "break that block and the rest of its kind" : "go there");
+		shadow_text(w, 8, y0, tr("COMMAND VIEW"), 0xffe080u);
+		snprintf(l, sizeof l, tr("Left: choose (drag a box, Shift adds)   Right: %s   1 go there, 2 break blocks"), a->order_mode == 1 ? tr("break that block and the rest of its kind") : tr("go there"));
 		shadow_text(w, 8, y0 + LM_FONT_H + 2, l, 0xffffffu);
-		shadow_text(w, 8, y0 + 2 * (LM_FONT_H + 2), "Build: 3 to 0 or the bar below, R turns it, Delete takes a plan away", 0xffffffu);
-		snprintf(l, sizeof l, "B: a worker (%d planks)   V: a soldier (a barracks, %d cobble, %d planks)", WORKER_COST, SOLDIER_COBBLE, SOLDIER_PLANKS);
+		shadow_text(w, 8, y0 + 2 * (LM_FONT_H + 2), tr("Build: 3 to 0 or the bar below, R turns it, Delete takes a plan away"), 0xffffffu);
+		snprintf(l, sizeof l, tr("B: a worker (%d planks)   V: a soldier (a barracks, %d cobble, %d planks)"), WORKER_COST, SOLDIER_COBBLE, SOLDIER_PLANKS);
 		shadow_text(w, 8, y0 + 3 * (LM_FONT_H + 2), l, 0xffffffu);
-		shadow_text(w, 8, y0 + 4 * (LM_FONT_H + 2), a->rival == 1 && a->rival_on ? "WASD move   arrows turn   wheel zoom   Home back   End: their camp   Tab or Esc: back to him" : "WASD move   arrows turn   wheel zoom   Home back   Tab or Esc: back to him", 0xffffffu);
-		snprintf(l, sizeof l, "Workers %d, soldiers %d, chosen %d, being built %d", nworkers(a), nsoldiers(a), cmd_selected(a), bl_mobs_count_sites(&a->mobs));
+		shadow_text(w, 8, y0 + 4 * (LM_FONT_H + 2), a->rival == 1 && a->rival_on ? tr("WASD move   arrows turn   wheel zoom   Home back   End: their camp   Tab or Esc: back to him") : tr("WASD move   arrows turn   wheel zoom   Home back   Tab or Esc: back to him"), 0xffffffu);
+		snprintf(l, sizeof l, tr("Workers %d, soldiers %d, chosen %d, being built %d"), nworkers(a), nsoldiers(a), cmd_selected(a), bl_mobs_count_sites(&a->mobs));
 		shadow_text(w, 8, y0 + 5 * (LM_FONT_H + 2), l, 0xc8e8ffu);
 	}
 	for (int i = 0; i < BL_PLAN_COUNT; i++) {                                /* the plans */
@@ -4380,7 +4382,7 @@ static void paint_cmd(struct app *a, const struct bl_camera *cam)
 		struct bl_site s;
 		const char *why = NULL;
 		bool any, ok = plan_at_pointer(a, &s, &why, &any);
-		const char *t = ok ? "Click to build" : why ? why : "";
+		const char *t = ok ? tr("Click to build") : why ? why : "";
 		int tw = lm_font_text_width(t);
 		shadow_text(w, LM_CLAMP((int)a->px - tw / 2, 4, LM_MAX(4, w->bw - tw - 4)), (int)a->py + 18, t, ok ? 0x90ff90u : 0xff9080u);
 	}
@@ -4394,217 +4396,217 @@ static void paint_debug(struct app *a)
 	snprintf(l, sizeof l, "x %.2f  y %.2f  z %.2f", a->pl.x, a->pl.y, a->pl.z);
 	shadow_text(w, 8, y, l, 0xffffffu);
 	y += LM_FONT_H + 2;
-	snprintf(l, sizeof l, "looking %.0f / %.0f degrees   %s%s%s", a->pl.yaw * 180.0 / M_PI, a->pl.pitch * 180.0 / M_PI, a->pl.on_ground ? "on the ground" : "in the air",
-	         a->pl.in_water ? ", in water" : "", a->pl.flying ? ", flying" : "");
+	snprintf(l, sizeof l, "looking %.0f / %.0f degrees   %s%s%s", a->pl.yaw * 180.0 / M_PI, a->pl.pitch * 180.0 / M_PI, a->pl.on_ground ? tr("on the ground") : tr("in the air"),
+	         a->pl.in_water ? tr(", in water") : "", a->pl.flying ? ", flying" : "");
 	shadow_text(w, 8, y, l, 0xffffffu);
 	y += LM_FONT_H + 2;
-	snprintf(l, sizeof l, "%d frames a second, %dx%d drawn in %.0f ms", a->fps, a->rw, a->rh, a->ms_render);
+	snprintf(l, sizeof l, tr("%d frames a second, %dx%d drawn in %.0f ms"), a->fps, a->rw, a->rh, a->ms_render);
 	shadow_text(w, 8, y, l, 0xffffffu);
 	y += LM_FONT_H + 2;
 	int h = (int)a->time_h, m = (int)((a->time_h - (float)h) * 60.0f);
-	snprintf(l, sizeof l, "%02d:%02d   seed %u   %d x %d x %d", h, m, a->world->seed, a->world->w, a->world->d, a->world->h);
+	snprintf(l, sizeof l, tr("%02d:%02d   seed %u   %d x %d x %d"), h, m, a->world->seed, a->world->w, a->world->d, a->world->h);
 	shadow_text(w, 8, y, l, 0xffffffu);
 	y += LM_FONT_H + 2;
 	if (a->aimed)
-		snprintf(l, sizeof l, "aiming at %s (%d %d %d)", bl_block_name(bl_get(a->world, a->aim.x, a->aim.y, a->aim.z)), a->aim.x, a->aim.y, a->aim.z);
+		snprintf(l, sizeof l, tr("aiming at %s (%d %d %d)"), tr(bl_block_name(bl_get(a->world, a->aim.x, a->aim.y, a->aim.z))), a->aim.x, a->aim.y, a->aim.z);
 	else
-		snprintf(l, sizeof l, "aiming at nothing");
+		snprintf(l, sizeof l, tr("aiming at nothing"));
 	shadow_text(w, 8, y, l, 0xffffffu);
 }
 
 /* ---- the help: pages of text with a list of topics (F1; wlhelp.h; a feature of the game needs its line here) ---- */
 static const char *const HP_WELCOME[] = {
 	"# What this is",
-	"A world made of blocks, in the first person. A new game is either a game or free building; you choose when you give it its name, and it stays so.",
-	"- A game: you have a keep, the Red Banner has one too, there is gold to fight over, and at night goblins come out of the ground.",
-	"- Free building: every block, breaking at once, nothing used up, nobody about.",
+	N_("A world made of blocks, in the first person. A new game is either a game or free building; you choose when you give it its name, and it stays so."),
+	N_("- A game: you have a keep, the Red Banner has one too, there is gold to fight over, and at night goblins come out of the ground."),
+	N_("- Free building: every block, breaking at once, nothing used up, nobody about."),
 	"# How to win",
-	"Pull down the Red Banner's keep when they have under 20 gold, so that they cannot build it again. You lose when your keep falls and you have under 20 gold. The page Winning tells how; G in the game shows it in short, and the panel says what to do next.",
+	N_("Pull down the Red Banner's keep when they have under 20 gold, so that they cannot build it again. You lose when your keep falls and you have under 20 gold. The page Winning tells how; G in the game shows it in short, and the panel says what to do next."),
 	"# The window",
-	"- The row of nine squares at the bottom is the hotbar: what is in your hand is the lit one. In a game the number under a block is how many you have.",
-	"- Ten hearts over the hotbar are your hit points, at the right the weapon in your hand. Your keep's bar is at the top.",
-	"- The panel beside the window holds everything the game says in words. Drag it anywhere while the game is paused or in the command view; I or the panel button at the left switches between the panel and text over the picture.",
+	N_("- The row of nine squares at the bottom is the hotbar: what is in your hand is the lit one. In a game the number under a block is how many you have."),
+	N_("- Ten hearts over the hotbar are your hit points, at the right the weapon in your hand. Your keep's bar is at the top."),
+	N_("- The panel beside the window holds everything the game says in words. Drag it anywhere while the game is paused or in the command view; I or the panel button at the left switches between the panel and text over the picture."),
 	"# To start",
-	"|Click|Click in the window: the pointer is locked to it and the game goes on. Esc lets the pointer go and pauses.",
-	"|F1|These pages.",
-	"|Ctrl+Q|Quit.",
+	N_("|Click|Click in the window: the pointer is locked to it and the game goes on. Esc lets the pointer go and pauses."),
+	N_("|F1|These pages."),
+	N_("|Ctrl+Q|Quit."),
 	"# Saved games",
-	"Every game is a file of its own with the name you gave it. The one that was open last is opened the next time.",
-	"|Ctrl+N|A new game: it asks for its name. The old one stays saved.",
-	"|Ctrl+O|Open another game; the one you are in is saved first.",
-	"|Shift+Delete|On the Open card (or its Delete button): delete the chosen game for good. It asks first.",
-	"|Lost|A game that is lost is deleted at once.",
-	"|Ctrl+S|Save (the game also saves itself every minute and when you pause or quit).",
-	"|Ctrl+Shift+S|Save as: the game goes into another file and goes on there.",
+	N_("Every game is a file of its own with the name you gave it. The one that was open last is opened the next time."),
+	N_("|Ctrl+N|A new game: it asks for its name. The old one stays saved."),
+	N_("|Ctrl+O|Open another game; the one you are in is saved first."),
+	N_("|Shift+Delete|On the Open card (or its Delete button): delete the chosen game for good. It asks first."),
+	N_("|Lost|A game that is lost is deleted at once."),
+	N_("|Ctrl+S|Save (the game also saves itself every minute and when you pause or quit)."),
+	N_("|Ctrl+Shift+S|Save as: the game goes into another file and goes on there."),
 };
 
 static const char *const HP_WINNING[] = {
 	"# The two keeps",
-	"A keep is the castle with corner turrets and a tall tower: yours grey with red shields, theirs dark with red banners. Yours cannot be broken by your own hand. A keep is not a barracks.",
+	N_("A keep is the castle with corner turrets and a tall tower: yours grey with red shields, theirs dark with red banners. Yours cannot be broken by your own hand. A keep is not a barracks."),
 	"# A keep can be built again - for gold",
-	"A keep that falls rises again if its owner has 20 gold: yours after half a minute, theirs after forty-five seconds. Whoever cannot pay has lost.",
-	"They start with 20 gold, enough for one new keep. Their workers dig more of it from the deposits. So take their gold away:",
-	"- Kill their gold diggers (a deposit near their camp is where they go).",
-	"- Dig the deposits yourself before they do: the gold is limited, there is no more of it in the world.",
-	"- Pull their keep down once to make them spend it, then again.",
+	N_("A keep that falls rises again if its owner has 20 gold: yours after half a minute, theirs after forty-five seconds. Whoever cannot pay has lost."),
+	N_("They start with 20 gold, enough for one new keep. Their workers dig more of it from the deposits. So take their gold away:"),
+	N_("- Kill their gold diggers (a deposit near their camp is where they go)."),
+	N_("- Dig the deposits yourself before they do: the gold is limited, there is no more of it in the world."),
+	N_("- Pull their keep down once to make them spend it, then again."),
 	"# A way to win",
-	"- 1. Tab: choose workers, press 2, right-click trees and stone. Press B for more workers.",
-	"- 2. Send some to the gold near your keep (Tab shows every deposit and what is left in it). A mine beside a deposit digs by itself.",
-	"- 3. Build a barracks (3) and train soldiers (V). Build a smithy (7) and take a better weapon (R).",
-	"- 4. Guard a deposit near their camp, or raid their workers there.",
-	"- 5. Strike their keep: the war hammer and the fire staff do it quickest. Soldiers you send to it (right-click it in the command view) strike too.",
+	N_("- 1. Tab: choose workers, press 2, right-click trees and stone. Press B for more workers."),
+	N_("- 2. Send some to the gold near your keep (Tab shows every deposit and what is left in it). A mine beside a deposit digs by itself."),
+	N_("- 3. Build a barracks (3) and train soldiers (V). Build a smithy (7) and take a better weapon (R)."),
+	N_("- 4. Guard a deposit near their camp, or raid their workers there."),
+	N_("- 5. Strike their keep: the war hammer and the fire staff do it quickest. Soldiers you send to it (right-click it in the command view) strike too."),
 };
 
 static const char *const HP_MOVING[] = {
 	"# Walking about",
-	"|W A S D|Walk forward, left, back, right. The keys count by their place, whatever the letters on them are.",
-	"|Mouse|Look round. The arrow keys look round too.",
-	"|Space|Jump. In water it swims you up; while flying it goes up.",
-	"|Shift|Sneak: slow, lower, and you do not walk off an edge. While flying it goes down.",
-	"|Ctrl|Run.",
-	"|F|Fly (double speed with Ctrl). Press it again to come down.",
-	"A fall does not hurt. Water slows you down and holds you up.",
+	N_("|W A S D|Walk forward, left, back, right. The keys count by their place, whatever the letters on them are."),
+	N_("|Mouse|Look round. The arrow keys look round too."),
+	N_("|Space|Jump. In water it swims you up; while flying it goes up."),
+	N_("|Shift|Sneak: slow, lower, and you do not walk off an edge. While flying it goes down."),
+	N_("|Ctrl|Run."),
+	N_("|F|Fly (double speed with Ctrl). Press it again to come down."),
+	N_("A fall does not hurt. Water slows you down and holds you up."),
 	"# Blocks",
-	"|Left button|Break the block you aim at (hold it). In a game a block takes time.",
-	"|Right button|Put the block in your hand against the face you aim at.",
-	"|Middle button|Take the block you aim at into your hand.",
-	"|1 to 9, wheel|Choose the square of the hotbar.",
-	"|E|The palette: every block you can put; in a game only what you have.",
-	"|X|Make something of the block in your hand: a log makes four planks, planks two torches, sand glass, cobble stone, stone brick.",
-	"- Dirt, sand and snow take half a second, planks and logs about one, stone, brick and gold two and more. Grass leaves dirt, stone leaves cobble, leaves and glass nothing.",
-	"- A torch gives light and stands on a block. Water you put by hand is a source and flows.",
+	N_("|Left button|Break the block you aim at (hold it). In a game a block takes time."),
+	N_("|Right button|Put the block in your hand against the face you aim at."),
+	N_("|Middle button|Take the block you aim at into your hand."),
+	N_("|1 to 9, wheel|Choose the square of the hotbar."),
+	N_("|E|The palette: every block you can put; in a game only what you have."),
+	N_("|X|Make something of the block in your hand: a log makes four planks, planks two torches, sand glass, cobble stone, stone brick."),
+	N_("- Dirt, sand and snow take half a second, planks and logs about one, stone, brick and gold two and more. Grass leaves dirt, stone leaves cobble, leaves and glass nothing."),
+	N_("- A torch gives light and stands on a block. Water you put by hand is a source and flows."),
 	"# Time",
-	"|[ and ]|Move the clock an hour back or on.",
-	"|T|The clock stands still, runs (a day is twenty minutes), or follows the real sun.",
+	N_("|[ and ]|Move the clock an hour back or on."),
+	N_("|T|The clock stands still, runs (a day is twenty minutes), or follows the real sun."),
 	"|F3|Numbers.",
 };
 
 static const char *const HP_WEAPONS[] = {
 	"# Fighting",
-	"The left button uses the weapon in your hand when an enemy (or their keep) is within its reach and in sight; else it breaks the block you aim at. The crosshair turns red when a blow lands.",
-	"|Q|Take the next weapon you have.",
-	"|R|The weapons: take one, or have one made. In a game a smithy or a mage tower has to stand somewhere.",
+	N_("The left button uses the weapon in your hand when an enemy (or their keep) is within its reach and in sight; else it breaks the block you aim at. The crosshair turns red when a blow lands."),
+	N_("|Q|Take the next weapon you have."),
+	N_("|R|The weapons: take one, or have one made. In a game a smithy or a mage tower has to stand somewhere."),
 	"# The weapons",
-	"|Sword|You have it. Quick, close by.",
-	"|Spear|Smithy: 2 gold, 4 planks. Reaches farther.",
-	"|War hammer|Smithy: 4 gold, 8 cobble. Slow; much harder on the keep, and it breaks walls four times as fast.",
-	"|Bow|Smithy: 3 gold, 6 planks. Far; each arrow costs a plank.",
-	"|Fire staff|Mage tower: 10 gold. A burst that hurts everybody near the one it hits; one gold is five shots. Good against the keep.",
-	"|Laser|Mage tower: 15 gold. A beam that reaches very far; one gold is thirty shots.",
+	N_("|Sword|You have it. Quick, close by."),
+	N_("|Spear|Smithy: 2 gold, 4 planks. Reaches farther."),
+	N_("|War hammer|Smithy: 4 gold, 8 cobble. Slow; much harder on the keep, and it breaks walls four times as fast."),
+	N_("|Bow|Smithy: 3 gold, 6 planks. Far; each arrow costs a plank."),
+	N_("|Fire staff|Mage tower: 10 gold. A burst that hurts everybody near the one it hits; one gold is five shots. Good against the keep."),
+	N_("|Laser|Mage tower: 15 gold. A beam that reaches very far; one gold is thirty shots."),
 	"# Hit points",
-	"Hit points come back, one every three seconds, six seconds after the last blow; near an infirmary much faster. At nought you die: Respawn puts you back at the start with the world as you left it.",
+	N_("Hit points come back, one every three seconds, six seconds after the last blow; near an infirmary much faster. At nought you die: Respawn puts you back at the start with the world as you left it."),
 };
 
 static const char *const HP_COMMAND[] = {
 	"# The command view",
-	"|Tab|Look down from above and command your people. Tab or Esc takes you back to the hero, who stands still meanwhile.",
-	"|Left button|Click one to choose him, or pull a box over several. Shift adds or takes one away.",
-	"|Ctrl+A|Choose everybody.",
-	"|Right button|Send the chosen where the pointer is (mode 1), or have workers break that block and the next of its kind (mode 2).",
-	"|1, 2|Mode 1: go there. Mode 2: break (trees, stone, gold).",
-	"|Backspace|Stop what the chosen are doing.",
-	"|B|Train a worker: 8 planks, up to eight.",
-	"|V|Train a soldier: 6 cobble, 4 planks, at a barracks.",
+	N_("|Tab|Look down from above and command your people. Tab or Esc takes you back to the hero, who stands still meanwhile."),
+	N_("|Left button|Click one to choose him, or pull a box over several. Shift adds or takes one away."),
+	N_("|Ctrl+A|Choose everybody."),
+	N_("|Right button|Send the chosen where the pointer is (mode 1), or have workers break that block and the next of its kind (mode 2)."),
+	N_("|1, 2|Mode 1: go there. Mode 2: break (trees, stone, gold)."),
+	N_("|Backspace|Stop what the chosen are doing."),
+	N_("|B|Train a worker: 8 planks, up to eight."),
+	N_("|V|Train a soldier: 6 cobble, 4 planks, at a barracks."),
 	"# Gathering",
-	"A worker goes on to the next block of the same kind within six blocks. For a tree click its trunk or leaves. What he breaks goes into your pockets.",
+	N_("A worker goes on to the next block of the same kind within six blocks. For a tree click its trunk or leaves. What he breaks goes into your pockets."),
 	"# The camera",
-	"|W A S D|Move the view.",
-	"|Arrows|Turn it.",
-	"|Wheel|Come nearer or go further.",
-	"|Home, End|Back to your keep; look at theirs.",
+	N_("|W A S D|Move the view."),
+	N_("|Arrows|Turn it."),
+	N_("|Wheel|Come nearer or go further."),
+	N_("|Home, End|Back to your keep; look at theirs."),
 };
 
 static const char *const HP_BUILDINGS[] = {
 	"# How to build",
-	"In the command view pick a building with the keys 3 to 0 or the bar at the bottom. The preview is green where it can be built. The left button places it and the price is taken from your pockets. The chosen workers build it, else every idle one.",
-	"|R|Turn the building.",
-	"|Delete|Point at a planned building: it is given up and the price comes back.",
-	"|Esc, right button|Put the plan aside.",
+	N_("In the command view pick a building with the keys 3 to 0 or the bar at the bottom. The preview is green where it can be built. The left button places it and the price is taken from your pockets. The chosen workers build it, else every idle one."),
+	N_("|R|Turn the building."),
+	N_("|Delete|Point at a planned building: it is given up and the price comes back."),
+	N_("|Esc, right button|Put the plan aside."),
 	"# The buildings",
-	"|3 Barracks|12 cobble, 8 planks. Soldiers are trained there, four to each. Within forty blocks of the keep.",
-	"|4 Watchtower|20 cobble, 10 planks. A soldier on it shoots arrows (right-click it with him chosen).",
-	"|5 Wall|6 cobble. Stays in your hand, so a row is quick.",
-	"|6 Gate|6 cobble, 4 planks. Your people walk through, goblins and the Red Banner do not.",
-	"|7 Smithy|12 cobble, 6 planks. Spear, war hammer and bow.",
-	"|8 Mage tower|24 cobble, 8 planks, 8 gold. Fire staff and laser.",
-	"|9 Infirmary|6 cobble, 12 planks. You and your people near it mend quickly.",
-	"|0 Mine|6 cobble, 10 planks. Beside gold: it digs one piece every ten seconds from within six blocks.",
-	"The block with the sign (banner, anvil, crystal, cross, winch) is what counts: without it the house does nothing.",
+	N_("|3 Barracks|12 cobble, 8 planks. Soldiers are trained there, four to each. Within forty blocks of the keep."),
+	N_("|4 Watchtower|20 cobble, 10 planks. A soldier on it shoots arrows (right-click it with him chosen)."),
+	N_("|5 Wall|6 cobble. Stays in your hand, so a row is quick."),
+	N_("|6 Gate|6 cobble, 4 planks. Your people walk through, goblins and the Red Banner do not."),
+	N_("|7 Smithy|12 cobble, 6 planks. Spear, war hammer and bow."),
+	N_("|8 Mage tower|24 cobble, 8 planks, 8 gold. Fire staff and laser."),
+	N_("|9 Infirmary|6 cobble, 12 planks. You and your people near it mend quickly."),
+	N_("|0 Mine|6 cobble, 10 planks. Beside gold: it digs one piece every ten seconds from within six blocks."),
+	N_("The block with the sign (banner, anvil, crystal, cross, winch) is what counts: without it the house does nothing."),
 };
 
 static const char *const HP_SOLDIERS[] = {
 	"# Soldiers",
-	"A soldier has fourteen hit points and a sword like yours. He goes after an enemy that comes near his post, then goes back. Send him somewhere with the right button and that is his new post; send him to the Red Banner's keep and he strikes it.",
+	N_("A soldier has fourteen hit points and a sword like yours. He goes after an enemy that comes near his post, then goes back. Send him somewhere with the right button and that is his new post; send him to the Red Banner's keep and he strikes it."),
 	"# Goblins",
-	"At night goblins come out of the ground. They go for you, your people and your keep. In daylight those in the open burn up. From the second night on the last of a wave are brutes: bigger, twenty-six hit points, five a blow.",
+	N_("At night goblins come out of the ground. They go for you, your people and your keep. In daylight those in the open burn up. From the second night on the last of a wave are brutes: bigger, twenty-six hit points, five a blow."),
 	"# Waves",
-	"When night begins a wave comes for your keep: three the first night, two more each night. Surviving a night with a wave leaves planks and cobble at the keep.",
+	N_("When night begins a wave comes for your keep: three the first night, two more each night. Surviving a night with a wave leaves planks and cobble at the keep."),
 	"# Walls",
-	"Goblins and raiders that cannot get round a wall hammer at it until it breaks. Stone and earth of the land they leave alone.",
+	N_("Goblins and raiders that cannot get round a wall hammer at it until it breaks. Stone and earth of the land they leave alone."),
 };
 
 static const char *const HP_RIVAL[] = {
 	"# The Red Banner",
-	"The rival clan: every game has it, 80 to 120 blocks from your keep. A wall with two gateways, their keep in the middle, a watchtower with an archer, guards in black with red helmets and workers in dark red with a sack.",
+	N_("The rival clan: every game has it, 80 to 120 blocks from your keep. A wall with two gateways, their keep in the middle, a watchtower with an archer, guards in black with red helmets and workers in dark red with a sack."),
 	"# The Red Captain",
-	"Their chief wears a crown and a red cape. He flies, over walls and water too, and takes the best weapon he has for the distance: sword and bow to begin with, then, with gold to spare, spear, war hammer, fire staff and laser. He guards the camp and leads every second raiding party (on the easier levels not the first ones); badly hurt he flies home. When he falls he is back after ninety seconds, as long as their keep stands.",
+	N_("Their chief wears a crown and a red cape. He flies, over walls and water too, and takes the best weapon he has for the distance: sword and bow to begin with, then, with gold to spare, spear, war hammer, fire staff and laser. He guards the camp and leads every second raiding party (on the easier levels not the first ones); badly hurt he flies home. When he falls he is back after ninety seconds, as long as their keep stands."),
 	"# Their workers",
-	"They fell trees, cut stone and dig gold. Trees and stone fill their store, which pays for guards (5), raiders (4) and buildings; gold pays for a new keep and the Captain's weapons. A worker runs home when you or your people come near.",
+	N_("They fell trees, cut stone and dig gold. Trees and stone fill their store, which pays for guards (5), raiders (4) and buildings; gold pays for a new keep and the Captain's weapons. A worker runs home when you or your people come near."),
 	"# The camp grows",
-	"With material to spare they build a longhouse (then more men) and two more watchtowers. What you pull down they build again.",
+	N_("With material to spare they build a longhouse (then more men) and two more watchtowers. What you pull down they build again."),
 	"# Raids",
-	"By day a raiding party sets out for your keep: two men, one more each time, up to six. When it comes depends on the level of the game.",
+	N_("By day a raiding party sets out for your keep: two men, one more each time, up to six. When it comes depends on the level of the game."),
 	"# Levels",
-	"A level is chosen with a new game's name (Up and Down). The times are minutes of play: to the first raid, and from the end of one to the next.",
-	"|Calm|15 and 8; the Captain from raid 6; a quiet first night; 30 cobble, 30 planks, 20 gold",
-	"|Easy|10 and 6; the Captain from raid 4; 20 cobble, 20 planks, 20 gold",
-	"|Normal|5 and 4; the Captain from raid 2; empty pockets",
-	"|Hard|3 and 3; as Normal, with a man more in every raid and bigger waves",
+	N_("A level is chosen with a new game's name (Up and Down). The times are minutes of play: to the first raid, and from the end of one to the next."),
+	N_("|Calm|15 and 8; the Captain from raid 6; a quiet first night; 30 cobble, 30 planks, 20 gold"),
+	N_("|Easy|10 and 6; the Captain from raid 4; 20 cobble, 20 planks, 20 gold"),
+	N_("|Normal|5 and 4; the Captain from raid 2; empty pockets"),
+	N_("|Hard|3 and 3; as Normal, with a man more in every raid and bigger waves"),
 	"# Finding them",
-	"The top right says how far their camp is and which way. In the command view End looks at it.",
+	N_("The top right says how far their camp is and which way. In the command view End looks at it."),
 };
 
 static const char *const HP_KEYS[] = {
 	"# Moving and blocks",
 	"|W A S D|Walk",
-	"|Space, Shift, Ctrl|Jump, sneak, run",
+	N_("|Space, Shift, Ctrl|Jump, sneak, run"),
 	"|F|Fly",
-	"|Left, right, middle|Fight or break, put, take",
-	"|1 to 9, wheel|Choose a square",
+	N_("|Left, right, middle|Fight or break, put, take"),
+	N_("|1 to 9, wheel|Choose a square"),
 	"|E|Palette",
-	"|X|Make something",
+	N_("|X|Make something"),
 	"# Fighting",
-	"|Q|Next weapon",
+	N_("|Q|Next weapon"),
 	"|R|Weapons",
-	"|G|How to win (in a game)",
+	N_("|G|How to win (in a game)"),
 	"# Command view",
-	"|Tab|Command view",
-	"|B, V|Train a worker, a soldier",
+	N_("|Tab|Command view"),
+	N_("|B, V|Train a worker, a soldier"),
 	"|3 to 0|Buildings",
-	"|1, 2|Go there, break",
-	"|R, Delete|Turn a building, give a planned one up",
-	"|End, Home|Their keep, yours",
+	N_("|1, 2|Go there, break"),
+	N_("|R, Delete|Turn a building, give a planned one up"),
+	N_("|End, Home|Their keep, yours"),
 	"# Others",
-	"|I|The panel of text",
-	"|[ ]|The clock an hour",
-	"|T|Stand / run / real sun",
-	"|F1|These pages",
+	N_("|I|The panel of text"),
+	N_("|[ ]|The clock an hour"),
+	N_("|T|Stand / run / real sun"),
+	N_("|F1|These pages"),
 	"|F3|Numbers",
-	"|Esc|Pause",
-	"|Ctrl+S, Ctrl+Shift+S|Save, save as",
-	"|Ctrl+O, Ctrl+N, Ctrl+Q|Open a game, new game, quit",
+	N_("|Esc|Pause"),
+	N_("|Ctrl+S, Ctrl+Shift+S|Save, save as"),
+	N_("|Ctrl+O, Ctrl+N, Ctrl+Q|Open a game, new game, quit"),
 };
 
 static const struct wlhelp_page BLOCKS_HELP[] = {
-	{ "Welcome", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-	{ "Winning", HP_WINNING, WLHELP_N(HP_WINNING) },
-	{ "Moving, blocks", HP_MOVING, WLHELP_N(HP_MOVING) },
-	{ "Weapons", HP_WEAPONS, WLHELP_N(HP_WEAPONS) },
-	{ "The command view", HP_COMMAND, WLHELP_N(HP_COMMAND) },
-	{ "Buildings", HP_BUILDINGS, WLHELP_N(HP_BUILDINGS) },
-	{ "Soldiers, goblins", HP_SOLDIERS, WLHELP_N(HP_SOLDIERS) },
-	{ "The Red Banner", HP_RIVAL, WLHELP_N(HP_RIVAL) },
-	{ "All the keys", HP_KEYS, WLHELP_N(HP_KEYS) },
+	{ N_("Welcome"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+	{ N_("Winning"), HP_WINNING, WLHELP_N(HP_WINNING) },
+	{ N_("Moving, blocks"), HP_MOVING, WLHELP_N(HP_MOVING) },
+	{ N_("Weapons"), HP_WEAPONS, WLHELP_N(HP_WEAPONS) },
+	{ N_("The command view"), HP_COMMAND, WLHELP_N(HP_COMMAND) },
+	{ N_("Buildings"), HP_BUILDINGS, WLHELP_N(HP_BUILDINGS) },
+	{ N_("Soldiers, goblins"), HP_SOLDIERS, WLHELP_N(HP_SOLDIERS) },
+	{ N_("The Red Banner"), HP_RIVAL, WLHELP_N(HP_RIVAL) },
+	{ N_("All the keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
 };
 #define BLOCKS_HELP_N WLHELP_N(BLOCKS_HELP)
 
@@ -4732,50 +4734,50 @@ static void paint_card(struct app *a)
 	struct wlcard c;
 	int nb;
 	card_rect(a, &c, &nb);
-	const char *title = a->prompt == P_LOST ? "The keep has fallen" : a->prompt == P_DEAD ? "You died" : a->prompt == P_NEW ? "A new game" : a->prompt == P_HELP ? "Help" : a->prompt == P_PALETTE ? "Blocks" :
-	                    a->prompt == P_GOAL ? "How to win" : a->prompt == P_ARMS ? "Weapons" : a->prompt == P_WON ? "Victory" : a->prompt == P_OPEN ? "Open a world" : a->prompt == P_SAVEAS ? "Save the world as" : a->prompt == P_REPLACE ? "Replace the world" : a->prompt == P_DELETE ? "Delete a game" : a->first ? "Blocks" : "Paused";
+	const char *title = a->prompt == P_LOST ? tr("The keep has fallen") : a->prompt == P_DEAD ? tr("You died") : a->prompt == P_NEW ? tr("A new game") : a->prompt == P_HELP ? tr("Help") : a->prompt == P_PALETTE ? tr("Blocks") :
+	                    a->prompt == P_GOAL ? tr("How to win") : a->prompt == P_ARMS ? tr("Weapons") : a->prompt == P_WON ? tr("Victory") : a->prompt == P_OPEN ? tr("Open a world") : a->prompt == P_SAVEAS ? tr("Save the world as") : a->prompt == P_REPLACE ? tr("Replace the world") : a->prompt == P_DELETE ? tr("Delete a game") : a->first ? tr("Blocks") : tr("Paused");
 	wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
 	char name[300];
 	world_name(a->path, name, sizeof name);
 	bool kept = a->path[0] && !a->nosave;
-	const char *labels[4] = { "Cancel", "OK" };
+	const char *labels[4] = { N_("Cancel"), "OK" };
 	uint32_t cols[4] = { lm_theme.btn_grey, lm_theme.btn_blue };
 	int tx = c.x + WLCARD_PAD, ty = c.y + 44, tw = c.w - 2 * WLCARD_PAD;
 	if (a->prompt == P_PAUSE) {
-		labels[0] = "Quit";
-		labels[1] = "Save";
-		labels[2] = "New game";
-		labels[3] = "Play";
+		labels[0] = tr("Quit");
+		labels[1] = tr("Save");
+		labels[2] = tr("New game");
+		labels[3] = tr("Play");
 		cols[0] = lm_theme.btn_red;
 		cols[1] = lm_theme.btn_blue;
 		cols[2] = lm_theme.btn_amber;
 		cols[3] = lm_theme.btn_green;
 		char l[400];
-		snprintf(l, sizeof l, "World: %s%s%s%s", name, a->survival ? "  -  " : "", a->survival ? k_level[a->level].name : "", kept || !a->path[0] ? "" : "  (not saved)");
+		snprintf(l, sizeof l, tr("World: %s%s%s%s"), name, a->survival ? "  -  " : "", a->survival ? tr(k_level[a->level].name) : "", kept || !a->path[0] ? "" : tr("  (not saved)"));
 		wlwin_text(w, tx, ty, l, 1, lm_theme.accent, tw);
 		ty += LM_FONT_H + 6;
-		wlwin_text(w, tx, ty, a->first ? "Click in the window to look around and play." : "Click in the window to go on.", 1, lm_theme.text, tw);
-		wlwin_text(w, tx, ty + LM_FONT_H + 5, "W A S D walk, Space jumps, Shift sneaks, Ctrl runs, F flies.", 1, lm_theme.text_dim, tw);
-		wlwin_text(w, tx, ty + 2 * (LM_FONT_H + 5), "Left button breaks, right button puts a block, 1 to 9 choose it.", 1, lm_theme.text_dim, tw);
-		wlwin_text(w, tx, ty + 3 * (LM_FONT_H + 5), a->survival ? "G: how to win.  Q and R: weapons.  F1: every key." : "Esc pauses. F1 lists every key.", 1, lm_theme.text_dim, tw);
+		wlwin_text(w, tx, ty, a->first ? tr("Click in the window to look around and play.") : tr("Click in the window to go on."), 1, lm_theme.text, tw);
+		wlwin_text(w, tx, ty + LM_FONT_H + 5, tr("W A S D walk, Space jumps, Shift sneaks, Ctrl runs, F flies."), 1, lm_theme.text_dim, tw);
+		wlwin_text(w, tx, ty + 2 * (LM_FONT_H + 5), tr("Left button breaks, right button puts a block, 1 to 9 choose it."), 1, lm_theme.text_dim, tw);
+		wlwin_text(w, tx, ty + 3 * (LM_FONT_H + 5), a->survival ? tr("G: how to win.  Q and R: weapons.  F1: every key.") : tr("Esc pauses. F1 lists every key."), 1, lm_theme.text_dim, tw);
 	} else if (a->prompt == P_LOST) {
-		labels[0] = "New game";
+		labels[0] = tr("New game");
 		cols[0] = lm_theme.btn_amber;
 		char l[120];
-		wlwin_text(w, tx, ty, "It fell and you had not 20 gold for another. The game is over.", 1, lm_theme.text, tw);
-		snprintf(l, sizeof l, "Nights survived: %d     Goblins killed: %d", a->nights, a->kills);
+		wlwin_text(w, tx, ty, tr("It fell and you had not 20 gold for another. The game is over."), 1, lm_theme.text, tw);
+		snprintf(l, sizeof l, tr("Nights survived: %d     Goblins killed: %d"), a->nights, a->kills);
 		wlwin_text(w, tx, ty + LM_FONT_H + 5, l, 1, lm_theme.text_dim, tw);
 		if (a->lost_deleted)
-			wlwin_text(w, tx, ty + 2 * (LM_FONT_H + 5), "Its file is deleted: a lost game is not kept.", 1, lm_theme.text_dim, tw);
+			wlwin_text(w, tx, ty + 2 * (LM_FONT_H + 5), tr("Its file is deleted: a lost game is not kept."), 1, lm_theme.text_dim, tw);
 	} else if (a->prompt == P_DEAD) {
-		labels[0] = "Respawn";
+		labels[0] = tr("Respawn");
 		cols[0] = lm_theme.btn_green;
 		char l[120];
-		wlwin_text(w, tx, ty, "You were cut down. Your world is as you left it.", 1, lm_theme.text, tw);
-		snprintf(l, sizeof l, "Goblins killed: %d", a->kills);
+		wlwin_text(w, tx, ty, tr("You were cut down. Your world is as you left it."), 1, lm_theme.text, tw);
+		snprintf(l, sizeof l, tr("Goblins killed: %d"), a->kills);
 		wlwin_text(w, tx, ty + LM_FONT_H + 5, l, 1, lm_theme.text_dim, tw);
 	} else if (a->prompt == P_PALETTE) {
-		labels[0] = "Close";
+		labels[0] = tr("Close");
 		cols[0] = lm_theme.btn_green;
 		int gx, gy, cell = pal_cell(a), isz = cell - 18, sc = wlwin_scale(w);
 		pal_origin(a, &c, &gx, &gy);
@@ -4796,13 +4798,13 @@ static void paint_card(struct app *a)
 		}
 		char l[120];
 		int shown = a->pal_hover >= 0 ? k_palette[a->pal_hover] : hand_block(a);
-		snprintf(l, sizeof l, "%s - slot %d  (click to put it there; 1-9: other slot)", bl_block_name(shown), a->slot + 1);
+		snprintf(l, sizeof l, tr("%s - slot %d  (click to put it there; 1-9: other slot)"), tr(bl_block_name(shown)), a->slot + 1);
 		wlwin_text(w, tx, gy + ((PAL_N + PAL_COLS - 1) / PAL_COLS) * cell + 8, l, 1, lm_theme.text, tw);
 	} else if (a->prompt == P_NEW) {
 		struct wlcard nc;
 		int fx, fy, fw, my, mw;
 		name_layout(a, &nc, &fx, &fy, &fw, &my, &mw);
-		wlwin_text(w, fx, fy - LM_FONT_H - 5, "What is the game called?", 1, lm_theme.text, fw);
+		wlwin_text(w, fx, fy - LM_FONT_H - 5, tr("What is the game called?"), 1, lm_theme.text, fw);
 		wlwin_round_fill(w, fx, fy, fw, 28, 14, lm_theme.bar);
 		wltext_paint(w, fx + 12, fy + 6, fw - 24, a->gname, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_soft);
 		for (int i = 0; i < 2; i++) {
@@ -4810,8 +4812,8 @@ static void paint_card(struct app *a)
 			const bool on = (i == 0) == a->new_survival;
 			wlwin_round_fill(w, x, my, mw, MODE_H, 12, on ? lm_theme.accent : lm_theme.panel_line);
 			wlwin_round_fill(w, x + 2, my + 2, mw - 4, MODE_H - 4, 10, on ? lm_theme.bar : lm_theme.background);
-			wlwin_text_bold(w, x + 12, my + 8, i == 0 ? "Game" : "Free building", 1, on ? lm_theme.text_bright : lm_theme.text_dim, mw - 20);
-			wlwin_text(w, x + 12, my + 10 + LM_FONT_H, i == 0 ? "fight the Red Banner" : "every block, nobody about", 1, lm_theme.text_dim, mw - 20);
+			wlwin_text_bold(w, x + 12, my + 8, i == 0 ? tr("Game") : tr("Free building"), 1, on ? lm_theme.text_bright : lm_theme.text_dim, mw - 20);
+			wlwin_text(w, x + 12, my + 10 + LM_FONT_H, i == 0 ? tr("fight the Red Banner") : tr("every block, nobody about"), 1, lm_theme.text_dim, mw - 20);
 		}
 		int ly, lw;
 		level_row(fw, my, &ly, &lw);
@@ -4820,44 +4822,44 @@ static void paint_card(struct app *a)
 			const bool on = a->new_survival && a->new_level == l;
 			wlwin_round_fill(w, x, ly, lw, LEVEL_H, 13, on ? lm_theme.accent : lm_theme.panel_line);
 			wlwin_round_fill(w, x + 2, ly + 2, lw - 4, LEVEL_H - 4, 11, on ? lm_theme.bar : lm_theme.background);
-			wlwin_text(w, x + LM_MAX(4, (lw - lm_font_text_width(k_level[l].name)) / 2), ly + (LEVEL_H - LM_FONT_H) / 2, k_level[l].name, 1,
+			wlwin_text(w, x + LM_MAX(4, (lw - lm_font_text_width(tr(k_level[l].name))) / 2), ly + (LEVEL_H - LM_FONT_H) / 2, tr(k_level[l].name), 1,
 			           on ? lm_theme.text_bright : a->new_survival ? lm_theme.text : lm_theme.text_dim, lw - 8);
 		}
 		{
 			const struct level *lv = &k_level[a->new_level];
-			char t[3][120] = { "A level is for a game only.", "", "" };
+			char t[3][120] = { N_("A level is for a game only."), "", "" };
 			if (a->new_survival) {
-				snprintf(t[0], sizeof t[0], "First raid after %.0f minutes, the next %.0f after each.", lv->first / 60.0f, lv->pause / 60.0f);
-				snprintf(t[1], sizeof t[1], "Their Captain from raid %d.%s", lv->chief_from,
-				         lv->quiet_nights ? " The first night is quiet." : lv->party_extra ? " Bigger raids and waves." : "");
+				snprintf(t[0], sizeof t[0], tr("First raid after %.0f minutes, the next %.0f after each."), lv->first / 60.0f, lv->pause / 60.0f);
+				snprintf(t[1], sizeof t[1], tr("Their Captain from raid %d.%s"), lv->chief_from,
+				         lv->quiet_nights ? tr(" The first night is quiet.") : lv->party_extra ? tr(" Bigger raids and waves.") : "");
 				if (lv->cobble || lv->planks || lv->gold)
-					snprintf(t[2], sizeof t[2], "Start: %d cobble, %d planks, %d gold.", lv->cobble, lv->planks, lv->gold);
+					snprintf(t[2], sizeof t[2], tr("Start: %d cobble, %d planks, %d gold."), lv->cobble, lv->planks, lv->gold);
 				else
-					snprintf(t[2], sizeof t[2], "You start with empty pockets.");
+					snprintf(t[2], sizeof t[2], tr("You start with empty pockets."));
 			}
 			for (int i = 0; i < 3; i++)
 				wlwin_text(w, fx, ly + LEVEL_H + 6 + i * (LM_FONT_H + 2), t[i], 1, lm_theme.text_dim, fw);
 		}
 		wlwin_text(w, fx, ly + LEVEL_H + 8 + 3 * (LM_FONT_H + 2), a->card_msg, 1, lm_theme.caution, fw);
-		labels[0] = a->new_first ? "Quit" : "Cancel";
-		labels[1] = "Start";
+		labels[0] = a->new_first ? tr("Quit") : tr("Cancel");
+		labels[1] = tr("Start");
 		cols[0] = a->new_first ? lm_theme.btn_red : lm_theme.btn_slate;
 		cols[1] = lm_theme.btn_green;
 	} else if (a->prompt == P_GOAL) {
 		static const char *const k_goal[] = {
-			"Win: pull down the Red Banner's keep when they have under 20 gold,",
-			"so that they cannot build it again. They start with 20.",
-			"You lose when your keep falls and you have under 20 gold.",
+			N_("Win: pull down the Red Banner's keep when they have under 20 gold,"),
+			N_("so that they cannot build it again. They start with 20."),
+			N_("You lose when your keep falls and you have under 20 gold."),
 			"",
-			"1.  Tab: send workers to wood, stone and gold (choose, 2, right-click).",
-			"2.  Build a barracks (3) and train soldiers (V).",
-			"3.  Build a smithy (7), then take a weapon (R).",
-			"4.  Take their gold: dig it first, kill their diggers.",
-			"5.  Strike their keep. The Red Captain will not like it.",
+			N_("1.  Tab: send workers to wood, stone and gold (choose, 2, right-click)."),
+			N_("2.  Build a barracks (3) and train soldiers (V)."),
+			N_("3.  Build a smithy (7), then take a weapon (R)."),
+			N_("4.  Take their gold: dig it first, kill their diggers."),
+			N_("5.  Strike their keep. The Red Captain will not like it."),
 		};
 		for (int i = 0; i < (int)(sizeof k_goal / sizeof k_goal[0]); i++)
-			wlwin_text(w, tx, ty + i * (LM_FONT_H + 4), k_goal[i], 1, i < 3 ? lm_theme.text_bright : lm_theme.text, tw);
-		labels[0] = "Play";
+			wlwin_text(w, tx, ty + i * (LM_FONT_H + 4), tr(k_goal[i]), 1, i < 3 ? lm_theme.text_bright : lm_theme.text, tw);
+		labels[0] = tr("Play");
 		cols[0] = lm_theme.btn_green;
 	} else if (a->prompt == P_ARMS) {
 		for (int i = 0; i < BL_WP_COUNT; i++) {
@@ -4865,54 +4867,54 @@ static void paint_card(struct app *a)
 			const bool has = arms_has(a, i), cur = a->weapon == i;
 			wlwin_round_fill(w, tx - 4, y + 1, tw + 8, ARMS_ROW - 3, 10, cur ? lm_theme.panel_line : a->pal_hover == i ? lm_theme.button_hover : lm_theme.background);
 			char l[120], p[64];
-			snprintf(l, sizeof l, "%d  %s", i + 1, bl_weapon(i)->name);
+			snprintf(l, sizeof l, "%d  %s", i + 1, tr(bl_weapon(i)->name));
 			l[3] = (char)(l[3] - 'a' + 'A');
 			wlwin_text_bold(w, tx + 4, y + 3, l, 1, has ? lm_theme.text_bright : lm_theme.text_dim, tw / 2);
 			wlwin_text(w, tx + 22, y + 3 + LM_FONT_H, k_arms[i].what, 1, lm_theme.text_dim, tw - 30);
 			arms_price(i, p, sizeof p);
 			if (cur)
-				snprintf(l, sizeof l, "in your hand");
+				snprintf(l, sizeof l, tr("in your hand"));
 			else if (has)
 				snprintf(l, sizeof l, "yours");
 			else
-				snprintf(l, sizeof l, "%s: %s", k_arms[i].building == BL_SMITHY ? "smithy" : "mage tower", p);
+				snprintf(l, sizeof l, "%s: %s", k_arms[i].building == BL_SMITHY ? tr("smithy") : tr("mage tower"), p);
 			wlwin_text(w, tx + tw - 4 - lm_font_text_width(l), y + 3, l, 1, cur ? lm_theme.accent : has ? lm_theme.text : lm_theme.caution, 0);
 		}
 		char l[220];
-		snprintf(l, sizeof l, "You have %d gold.  %s", a->inv[BL_GOLD], a->msg);
+		snprintf(l, sizeof l, tr("You have %d gold.  %s"), a->inv[BL_GOLD], a->msg);
 		wlwin_text(w, tx, c.y + 42 + BL_WP_COUNT * ARMS_ROW, l, 1, lm_theme.text, tw);
-		labels[0] = "Close";
+		labels[0] = tr("Close");
 		cols[0] = lm_theme.btn_green;
 	} else if (a->prompt == P_WON) {
 		char l[120];
-		wlwin_text(w, tx, ty, "Their keep is down for good. The Red Banner is beaten.", 1, lm_theme.text, tw);
-		snprintf(l, sizeof l, "Nights survived: %d     Goblins killed: %d", a->nights, a->kills);
+		wlwin_text(w, tx, ty, tr("Their keep is down for good. The Red Banner is beaten."), 1, lm_theme.text, tw);
+		snprintf(l, sizeof l, tr("Nights survived: %d     Goblins killed: %d"), a->nights, a->kills);
 		wlwin_text(w, tx, ty + LM_FONT_H + 5, l, 1, lm_theme.text_dim, tw);
-		labels[0] = "Play on";
+		labels[0] = tr("Play on");
 		cols[0] = lm_theme.btn_green;
 	} else if (a->prompt == P_DELETE) {
 		char l[400], other[300];
 		world_name(a->target, other, sizeof other);
-		snprintf(l, sizeof l, "Delete the game %s?", other);
+		snprintf(l, sizeof l, tr("Delete the game %s?"), other);
 		wlwin_text(w, tx, ty, l, 1, lm_theme.text, tw);
-		wlwin_text(w, tx, ty + LM_FONT_H + 5, "It cannot be brought back.", 1, lm_theme.caution, tw);
-		labels[1] = "Delete";
+		wlwin_text(w, tx, ty + LM_FONT_H + 5, tr("It cannot be brought back."), 1, lm_theme.caution, tw);
+		labels[1] = tr("Delete");
 		cols[0] = lm_theme.btn_slate;
 		cols[1] = lm_theme.btn_red;
 	} else if (a->prompt == P_REPLACE) {
 		char l[400], other[300];
 		world_name(a->target, other, sizeof other);
-		snprintf(l, sizeof l, "There is a world called %s already.", other);
+		snprintf(l, sizeof l, tr("There is a world called %s already."), other);
 		wlwin_text(w, tx, ty, l, 1, lm_theme.text, tw);
-		wlwin_text(w, tx, ty + LM_FONT_H + 5, "Replace it with this one?", 1, lm_theme.caution, tw);
-		labels[1] = "Replace";
+		wlwin_text(w, tx, ty + LM_FONT_H + 5, tr("Replace it with this one?"), 1, lm_theme.caution, tw);
+		labels[1] = tr("Replace");
 		cols[0] = lm_theme.btn_slate;
 		cols[1] = lm_theme.btn_red;
 	} else if (file_card(a)) {
 		struct wlcard fc;
 		int fx, fy, fw, ly, rows;
 		file_layout(a, &fc, &fx, &fy, &fw, &ly, &rows);
-		const char *h = "Tab completes";
+		const char *h = tr("Tab completes");
 		wlwin_text(w, c.x + c.w - WLCARD_PAD - lm_font_text_width(h), c.y + WLCARD_PAD - 2, h, 1, lm_theme.text_dim, 0);
 		wlwin_round_fill(w, fx, fy, fw, 28, 14, lm_theme.bar);              /* the field */
 		wltext_paint(w, fx + 12, fy + 6, fw - 24, a->field, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_soft);
@@ -4922,10 +4924,10 @@ static void paint_card(struct app *a)
 			wlpicker_paint(w, &a->pk, base, a->field, fx, ly, fw, rows, a->px, a->py, a->has_pointer);
 		}
 		int my = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 40;
-		const char *note = a->prompt == P_SAVEAS ? "A world is one file; .bl is added to the name." : kept ? "" : "The world you are in is not saved: opening another leaves it behind.";
+		const char *note = a->prompt == P_SAVEAS ? tr("A world is one file; .bl is added to the name.") : kept ? "" : tr("The world you are in is not saved: opening another leaves it behind.");
 		wlwin_text(w, fx, my, note, 1, a->prompt == P_OPEN ? lm_theme.caution : lm_theme.text_dim, fw);
 		wlwin_text(w, fx, my + LM_FONT_H + 2, a->card_msg, 1, lm_theme.caution, fw);
-		labels[1] = a->prompt == P_OPEN ? "Open" : "Save";
+		labels[1] = a->prompt == P_OPEN ? tr("Open") : tr("Save");
 		cols[0] = lm_theme.btn_slate;
 		cols[1] = a->prompt == P_OPEN ? lm_theme.btn_blue : lm_theme.btn_green;
 		if (a->prompt == P_OPEN) {
@@ -4934,10 +4936,10 @@ static void paint_card(struct app *a)
 			const char *why = NULL;
 			delete_rect(&c, &x, &y, &bw, &bh);
 			const bool can = deletable(a, path, sizeof path, &why);
-			wlcard_drop(w, x, y, bw, bh, can ? lm_theme.btn_red : lm_theme.panel_line, can && a->pc_hover == 2, a->pc_down == 2, "Delete", can ? lm_theme.on_colour : lm_theme.text_dim);
+			wlcard_drop(w, x, y, bw, bh, can ? lm_theme.btn_red : lm_theme.panel_line, can && a->pc_hover == 2, a->pc_down == 2, tr("Delete"), can ? lm_theme.on_colour : lm_theme.text_dim);
 		}
 	} else {
-		labels[0] = "Close";
+		labels[0] = tr("Close");
 		cols[0] = lm_theme.btn_blue;
 		wlhelp_paint(&a->help, w, &c, a->px, a->py, a->has_pointer);
 	}
@@ -5257,18 +5259,18 @@ static void rail_build(const struct app *a, struct wlrail *L)
 	L->y1 = a->win.bh;
 	bool wait = modal_card(a);
 	const struct wlrail_item it[RB_N] = {
-		[RB_NEW] = { .tip = "A new world  Ctrl+N", .icon = wlrail_ic_new, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit },
-		[RB_OPEN] = { .tip = "Open a world  Ctrl+O", .icon = wlrail_ic_open, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit },
-		[RB_SAVE] = { .tip = "Save  Ctrl+S", .icon = wlrail_ic_save, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit },
-		[RB_SAVEAS] = { .tip = "Save as  Ctrl+Shift+S", .icon = wlrail_ic_saveas, .base = lm_theme.btn_olive, .lite = lm_theme.btn_olive_lit },
-		[RB_PLAY] = { .tip = a->playing ? "Pause  Esc" : "Play  Esc", .icon = a->playing ? wlrail_ic_pause : ic_play, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit, .gap = true },
-		[RB_CMD] = { .tip = "Command view  Tab", .icon = wlrail_ic_eye, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit, .lit = a->cmd },
-		[RB_BLOCKS] = { .tip = "Blocks  E", .icon = ic_cube, .base = lm_theme.btn_rust, .lite = lm_theme.btn_rust_lit },
-		[RB_SOUND] = { .tip = a->sound_on ? "Sound is on" : "Sound is off", .icon = a->sound_on ? ic_speaker : ic_mute, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit },
-		[RB_PANEL] = { .tip = !wlwin_panes(&a->win) ? "No info panel here: the text is over the picture" : a->panel ? "Info panel is on  I" : "Info panel is off  I", .icon = ic_panel,
+		[RB_NEW] = { .tip = N_("A new world  Ctrl+N"), .icon = wlrail_ic_new, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit },
+		[RB_OPEN] = { .tip = N_("Open a world  Ctrl+O"), .icon = wlrail_ic_open, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit },
+		[RB_SAVE] = { .tip = N_("Save  Ctrl+S"), .icon = wlrail_ic_save, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit },
+		[RB_SAVEAS] = { .tip = N_("Save as  Ctrl+Shift+S"), .icon = wlrail_ic_saveas, .base = lm_theme.btn_olive, .lite = lm_theme.btn_olive_lit },
+		[RB_PLAY] = { .tip = a->playing ? N_("Pause  Esc") : N_("Play  Esc"), .icon = a->playing ? wlrail_ic_pause : ic_play, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit, .gap = true },
+		[RB_CMD] = { .tip = N_("Command view  Tab"), .icon = wlrail_ic_eye, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit, .lit = a->cmd },
+		[RB_BLOCKS] = { .tip = N_("Blocks  E"), .icon = ic_cube, .base = lm_theme.btn_rust, .lite = lm_theme.btn_rust_lit },
+		[RB_SOUND] = { .tip = a->sound_on ? N_("Sound is on") : N_("Sound is off"), .icon = a->sound_on ? ic_speaker : ic_mute, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit },
+		[RB_PANEL] = { .tip = !wlwin_panes(&a->win) ? N_("No info panel here: the text is over the picture") : a->panel ? N_("Info panel is on  I") : N_("Info panel is off  I"), .icon = ic_panel,
 		               .base = lm_theme.btn_sky, .lite = lm_theme.btn_sky_lit, .lit = panel_on(a) },
-		[RB_GOAL] = { .tip = "How to win  G", .icon = ic_flag, .base = lm_theme.btn_maroon, .lite = lm_theme.btn_maroon_lit },
-		[RB_HELP] = { .tip = "Help  F1", .text = "?", .base = lm_theme.btn_grey, .lite = lm_theme.btn_slate_lit, .bottom = true },
+		[RB_GOAL] = { .tip = N_("How to win  G"), .icon = ic_flag, .base = lm_theme.btn_maroon, .lite = lm_theme.btn_maroon_lit },
+		[RB_HELP] = { .tip = N_("Help  F1"), .text = "?", .base = lm_theme.btn_grey, .lite = lm_theme.btn_slate_lit, .bottom = true },
 	};
 	for (int i = 0; i < RB_N; i++) {
 		L->it[i] = it[i];
@@ -5345,70 +5347,70 @@ static void paint_panel(struct app *a)
 		return;
 	wlwin_round_fill(w, 0, 0, PANEL_W, PANEL_H, 14, lm_theme.accent);
 	wlwin_round_fill(w, 1, 1, PANEL_W - 2, PANEL_H - 2, 13, lm_theme.background);
-	wlwin_text_bold(w, 14, 10, a->cmd ? "Command view" : "Blocks", 1, lm_theme.text_bright, 0);
-	wlwin_text(w, PANEL_W - 14 - lm_font_text_width("drag me   I hides"), 10, "drag me   I hides", 1, lm_theme.text_dim, 0);
+	wlwin_text_bold(w, 14, 10, a->cmd ? tr("Command view") : tr("Blocks"), 1, lm_theme.text_bright, 0);
+	wlwin_text(w, PANEL_W - 14 - lm_font_text_width(tr("drag me   I hides")), 10, tr("drag me   I hides"), 1, lm_theme.text_dim, 0);
 	const int bottom = PANEL_H - 10;
 	int y = 28;
 	char l[200];
 	if (a->survival && a->rival >= 1) {
-		y = panel_head(w, y, "Goal");
+		y = panel_head(w, y, tr("Goal"));
 		goal_theirs(a, l, sizeof l);
 		y = panel_line(w, y, l, a->rgold < KEEP_GOLD ? 0x90ff90u : lm_theme.text);
-		snprintf(l, sizeof l, "Your gold %d (a new keep costs %d)", a->inv[BL_GOLD], KEEP_GOLD);
+		snprintf(l, sizeof l, tr("Your gold %d (a new keep costs %d)"), a->inv[BL_GOLD], KEEP_GOLD);
 		y = panel_line(w, y, l, a->inv[BL_GOLD] >= KEEP_GOLD ? lm_theme.text : lm_theme.caution);
 		const int gi = nearest_gold(a);
 		if (gi >= 0) {
 			float d;
 			const char *to = bearing_to(a, (float)a->deposit[gi][0] + 0.5f, (float)a->deposit[gi][2] + 0.5f, &d);
-			snprintf(l, sizeof l, "Gold: %d pieces %.0f blocks, %s", a->ore[gi], d, to);
+			snprintf(l, sizeof l, tr("Gold: %d pieces %.0f blocks, %s"), a->ore[gi], d, to);
 		} else {
-			snprintf(l, sizeof l, "There is no gold left in the world");
+			snprintf(l, sizeof l, tr("There is no gold left in the world"));
 		}
 		y = panel_line(w, y, l, 0xe8c040u);
-		snprintf(l, sizeof l, "Next: %s", next_step(a));
+		snprintf(l, sizeof l, tr("Next: %s"), next_step(a));
 		y = panel_wrap(w, 14, y, PANEL_W - 28, PANEL_H - 10, l, lm_theme.accent) + 2;
 	}
 	if (a->survival && a->have_keep) {
 		if (a->keep_down)
-			snprintf(l, sizeof l, "Your keep rises in %.0f s     Nights %d", ceilf(a->keep_back), a->nights);
+			snprintf(l, sizeof l, tr("Your keep rises in %.0f s     Nights %d"), ceilf(a->keep_back), a->nights);
 		else
-			snprintf(l, sizeof l, "Your keep %d of %d      Nights %d", (int)ceilf(a->keep_hp), (int)KEEP_HP, a->nights);
-		y = panel_head(w, y, "Keep");
+			snprintf(l, sizeof l, tr("Your keep %d of %d      Nights %d"), (int)ceilf(a->keep_hp), (int)KEEP_HP, a->nights);
+		y = panel_head(w, y, tr("Keep"));
 		y = panel_line(w, y, l, lm_theme.text);
 		float f = a->keep_hp / KEEP_HP;
 		y = panel_bar(w, y, f, f > 0.5f ? 0x4cb050u : f > 0.25f ? 0xe0a030u : 0xe04030u);
 		if (a->mobs.wave_on && bl_mobs_wave_remaining(&a->mobs) > 0) {
 			int br = bl_mobs_count_brutes(&a->mobs) + a->mobs.wave_brutes;
 			if (br > 0)
-				snprintf(l, sizeof l, "Wave: %d goblins left, %d of them brute%s", bl_mobs_wave_remaining(&a->mobs), br, br == 1 ? "" : "s");
+				snprintf(l, sizeof l, trn("Wave: %d goblins left, %d of them a brute", "Wave: %d goblins left, %d of them brutes", br), bl_mobs_wave_remaining(&a->mobs), br);
 			else
-				snprintf(l, sizeof l, "Wave: %d goblins left", bl_mobs_wave_remaining(&a->mobs));
+				snprintf(l, sizeof l, tr("Wave: %d goblins left"), bl_mobs_wave_remaining(&a->mobs));
 			y = panel_line(w, y, l, 0xff9a70u);
 		}
 	}
-	snprintf(l, sizeof l, "Workers %d   Soldiers %d", nworkers(a), nsoldiers(a));
+	snprintf(l, sizeof l, tr("Workers %d   Soldiers %d"), nworkers(a), nsoldiers(a));
 	y = panel_line(w, y + 2, l, lm_theme.text_dim);
 	if (!a->cmd)
-		y = panel_line(w, y, "Tab: the command view", lm_theme.text_dim);
+		y = panel_line(w, y, tr("Tab: the command view"), lm_theme.text_dim);
 	if (a->cmd) {
-		snprintf(l, sizeof l, "Chosen %d   Being built %d", cmd_selected(a), bl_mobs_count_sites(&a->mobs));
+		snprintf(l, sizeof l, tr("Chosen %d   Being built %d"), cmd_selected(a), bl_mobs_count_sites(&a->mobs));
 		y = panel_line(w, y, l, lm_theme.text_dim);
 	}
 	if (a->rival == 1 && a->rival_on) {
 		float dist;
 		const char *way = rival_bearing(a, &dist);
 		y = panel_head(w, y, RIVAL_NAME);
-		snprintf(l, sizeof l, "Camp %.0f blocks, %s", dist, way);
+		snprintf(l, sizeof l, tr("Camp %.0f blocks, %s"), dist, way);
 		y = panel_line(w, y, l, lm_theme.text);
-		snprintf(l, sizeof l, "Their keep %.0f of %.0f      Material %d", a->rhp, RIVAL_HP, a->rstock);
+		snprintf(l, sizeof l, tr("Their keep %.0f of %.0f      Material %d"), a->rhp, RIVAL_HP, a->rstock);
 		y = panel_line(w, y, l, lm_theme.text_dim);
 		y = panel_bar(w, y, a->rhp / RIVAL_HP, 0xd02828u);
 		{
 			const int ci = bl_mobs_chief(&a->mobs);
 			if (ci >= 0)
-				snprintf(l, sizeof l, "%s %.0f: %s, %s", CHIEF_NAME, ceilf(a->mobs.mob[ci].hp), a->mobs.mob[ci].raider ? "raiding" : "at camp", bl_weapon(a->mobs.mob[ci].weapon)->name);
+				snprintf(l, sizeof l, "%s %.0f: %s, %s", CHIEF_NAME, ceilf(a->mobs.mob[ci].hp), a->mobs.mob[ci].raider ? tr("raiding") : tr("at camp"), tr(bl_weapon(a->mobs.mob[ci].weapon)->name));
 			else
-				snprintf(l, sizeof l, "%s is away: back in %.0f s", CHIEF_NAME, ceilf(fmaxf(a->chief_t, 0.0f)));
+				snprintf(l, sizeof l, tr("%s is away: back in %.0f s"), CHIEF_NAME, ceilf(fmaxf(a->chief_t, 0.0f)));
 			y = panel_line(w, y, l, 0xff8a7au);
 		}
 		int n = 0;
@@ -5427,44 +5429,44 @@ static void paint_panel(struct app *a)
 		}
 		if (n) {
 			const char *to = bearing_to(a, nx, nz, &near);
-			snprintf(l, sizeof l, "Raiders %d: %.0f blocks, %s", n, near, to);
+			snprintf(l, sizeof l, tr("Raiders %d: %.0f blocks, %s"), n, near, to);
 			y = panel_line(w, y, l, 0xffb040u);
 		}
 	}
 	int list[BL_COUNT];
 	const int n = stock_list(a, list);
 	if (n) {
-		y = panel_head(w, y, "You have");
+		y = panel_head(w, y, tr("You have"));
 		const int rows = LM_MIN((n + 1) / 2, a->cmd ? 3 : 5);
 		for (int i = 0; i < n && i < rows * 2; i++) {
 			int b = list[i], cx = 14 + (i % 2) * ((PANEL_W - 28) / 2), cy = y + (i / 2) * (LM_FONT_H + 2), cw = (PANEL_W - 28) / 2 - 12;
 			snprintf(l, sizeof l, "%d", a->inv[b] > 99999 ? 99999 : a->inv[b]);
 			wlwin_round_fill(w, cx, cy + 3, 11, 11, 3, bl_block_color(b) & 0xffffffu);
-			wlwin_text(w, cx + 18, cy + 1, bl_block_name(b), 1, a->inv[b] ? lm_theme.text_soft : lm_theme.text_dim, cw - 60);
+			wlwin_text(w, cx + 18, cy + 1, tr(bl_block_name(b)), 1, a->inv[b] ? lm_theme.text_soft : lm_theme.text_dim, cw - 60);
 			wlwin_text(w, cx + cw - lm_font_text_width(l), cy + 1, l, 1, a->inv[b] ? lm_theme.text_bright : lm_theme.text_dim, 0);
 		}
 		y += rows * (LM_FONT_H + 2);
 	}
 	if (a->debug) {
-		y = panel_head(w, y, "Numbers (F3)");
+		y = panel_head(w, y, tr("Numbers (F3)"));
 		snprintf(l, sizeof l, "x %.1f  y %.1f  z %.1f      seed %u", a->pl.x, a->pl.y, a->pl.z, a->world->seed);
 		y = panel_line(w, y, l, lm_theme.text_dim);
-		snprintf(l, sizeof l, "%d frames a second, %dx%d in %.0f ms", a->fps, a->rw, a->rh, a->ms_render);
+		snprintf(l, sizeof l, tr("%d frames a second, %dx%d in %.0f ms"), a->fps, a->rw, a->rh, a->ms_render);
 		y = panel_line(w, y, l, lm_theme.text_dim);
 		if (a->aimed)
-			snprintf(l, sizeof l, "aiming at %s (%d %d %d)", bl_block_name(bl_get(a->world, a->aim.x, a->aim.y, a->aim.z)), a->aim.x, a->aim.y, a->aim.z);
+			snprintf(l, sizeof l, tr("aiming at %s (%d %d %d)"), tr(bl_block_name(bl_get(a->world, a->aim.x, a->aim.y, a->aim.z))), a->aim.x, a->aim.y, a->aim.z);
 		else
-			snprintf(l, sizeof l, "aiming at nothing");
+			snprintf(l, sizeof l, tr("aiming at nothing"));
 		y = panel_line(w, y, l, lm_theme.text_dim);
 	}
 	static const char *const k_keys[][2] = {
-		{ "Left", "choose; box; Shift adds" }, { "Right", "go, or break (1 / 2)" }, { "3 - 0", "build; R turns it" }, { "Delete", "give a plan up" },
-		{ "B / V", "a worker / a soldier" }, { "WASD", "move; arrows turn" }, { "Wheel", "nearer, farther" }, { "Home / End", "to him / their camp" }, { "Tab, Esc", "back to him" },
+		{ N_("Left"), N_("choose; box; Shift adds") }, { N_("Right"), N_("go, or break (1 / 2)") }, { "3 - 0", N_("build; R turns it") }, { N_("Delete"), N_("give a plan up") },
+		{ "B / V", N_("a worker / a soldier") }, { "WASD", N_("move; arrows turn") }, { N_("Wheel"), N_("nearer, farther") }, { N_("Home / End"), N_("to him / their camp") }, { N_("Tab, Esc"), N_("back to him") },
 	};
 	const int nkeys = (int)(sizeof k_keys / sizeof k_keys[0]);
 	const int msg_bottom = a->cmd ? bottom - (nkeys * (LM_FONT_H + 2) + LM_FONT_H + 13) : bottom;
 	if (a->nlog && y + 2 * LM_FONT_H + 16 <= msg_bottom) {
-		y = panel_head(w, y, "Messages");
+		y = panel_head(w, y, tr("Messages"));
 		const int64_t now = lm_mono_ms();
 		for (int i = 0; i < a->nlog && y + LM_FONT_H <= msg_bottom; i++) {
 			const struct logline *g = &a->log[i];
@@ -5485,10 +5487,10 @@ static void paint_panel(struct app *a)
 		}
 	}
 	if (a->cmd) {                                                /* the orders keep their place at the bottom: the messages end above them */
-		y = panel_head(w, msg_bottom, a->order_mode == 1 ? "Orders: break that block and its kind" : "Orders: go there");
+		y = panel_head(w, msg_bottom, a->order_mode == 1 ? tr("Orders: break that block and its kind") : tr("Orders: go there"));
 		for (int i = 0; i < nkeys && y + LM_FONT_H <= bottom; i++) {
-			wlwin_text(w, 14, y, k_keys[i][0], 1, lm_theme.text_bright, 90);
-			wlwin_text(w, 108, y, k_keys[i][1], 1, lm_theme.text_dim, PANEL_W - 122);
+			wlwin_text(w, 14, y, tr(k_keys[i][0]), 1, lm_theme.text_bright, 90);
+			wlwin_text(w, 108, y, tr(k_keys[i][1]), 1, lm_theme.text_dim, PANEL_W - 122);
 			y += LM_FONT_H + 2;
 		}
 	}
@@ -5646,7 +5648,7 @@ static void paint(struct wlwin *w)
 static void open_dialog(struct app *a, enum prompt p)
 {
 	if (p == P_SAVEAS && a->lost) {
-		say(a, "A lost game is not saved");
+		say(a, tr("A lost game is not saved"));
 		a->win.redraw = true;
 		return;
 	}
@@ -5705,7 +5707,7 @@ static bool deletable(const struct app *a, char *out, size_t n, const char **why
 {
 	const char *w = NULL;
 	if (!a->field[0] || !field_path(a, false, out, n, &w)) {
-		*why = "Choose a game in the list first";
+		*why = tr("Choose a game in the list first");
 		return false;
 	}
 	struct stat st;
@@ -5716,11 +5718,11 @@ static bool deletable(const struct app *a, char *out, size_t n, const char **why
 	if (f)
 		fclose(f);
 	if (!world) {
-		*why = "That is no game to delete";
+		*why = tr("That is no game to delete");
 		return false;
 	}
 	if (a->path[0] && same_file(out, a->path)) {
-		*why = "That is the game you are in: open another one first";
+		*why = tr("That is the game you are in: open another one first");
 		return false;
 	}
 	return true;
@@ -5744,7 +5746,7 @@ static void delete_world(struct app *a)
 	if (a->path[0] && same_file(a->target, a->path))
 		return;
 	if (unlink(a->target) != 0) {
-		snprintf(a->card_msg, sizeof a->card_msg, "It cannot be deleted: %s", strerror(errno));
+		snprintf(a->card_msg, sizeof a->card_msg, tr("It cannot be deleted: %s"), strerror(errno));
 		return;
 	}
 	char *slash = strrchr(a->field, '/');                   /* the list shows the same folder */
@@ -5754,7 +5756,7 @@ static void delete_world(struct app *a)
 		a->field[0] = 0;
 	wltext_end(a->field);
 	wlpicker_reset(&a->pk);
-	snprintf(a->card_msg, sizeof a->card_msg, "%.150s is deleted", name);
+	snprintf(a->card_msg, sizeof a->card_msg, tr("%.150s is deleted"), name);
 }
 
 static void card_action(struct app *a, int which)
@@ -5905,7 +5907,7 @@ static void rail_action(struct app *a, int id)
 	case RB_BLOCKS: pause_game(a, P_PALETTE); break;
 	case RB_SOUND:
 		a->sound_on = !a->sound_on;
-		say(a, a->sound_on ? "Sound on" : "Sound off");
+		say(a, a->sound_on ? tr("Sound on") : tr("Sound off"));
 		break;
 	case RB_PANEL: toggle_panel(a); break;
 	case RB_GOAL: pause_game(a, P_GOAL); break;
@@ -6053,7 +6055,7 @@ static void file_key(struct app *a, uint32_t code)
 		char list[160];
 		int n = lm_complete_path(base, a->field, sizeof a->field, true, list, sizeof list);
 		if (n == 0)
-			snprintf(a->card_msg, sizeof a->card_msg, "Nothing here starts like that");
+			snprintf(a->card_msg, sizeof a->card_msg, tr("Nothing here starts like that"));
 		else if (n > 1)
 			snprintf(a->card_msg, sizeof a->card_msg, "%d matches: %s", n, list);
 		else
@@ -6152,7 +6154,7 @@ static void cmd_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 			build_place(a);
 		} else if (button == 273 && state == 1 && a->plan >= 0) {
 			a->plan = -1;
-			say(a, "Nothing is being placed");
+			say(a, tr("Nothing is being placed"));
 		} else if (button == 273 && bar >= 0) {
 			;
 		} else if (button == 272 && state == 1) {
@@ -6314,7 +6316,7 @@ static bool cmd_key(struct app *a, uint32_t code)
 	case K_ESC:
 		if (a->plan >= 0) {                                     /* first the plan is put aside, then the view */
 			a->plan = -1;
-			say(a, "Nothing is being placed");
+			say(a, tr("Nothing is being placed"));
 		} else {
 			leave_cmd(a);
 		}
@@ -6334,18 +6336,18 @@ static bool cmd_key(struct app *a, uint32_t code)
 	case K_1:
 		a->order_mode = 0;
 		a->plan = -1;
-		say(a, "Right button: go there");
+		say(a, tr("Right button: go there"));
 		return true;
 	case K_1 + 1:
 		a->order_mode = 1;
 		a->plan = -1;
-		say(a, "Right button: break that block and the next of its kind");
+		say(a, tr("Right button: break that block and the next of its kind"));
 		return true;
 	case K_BACKSPACE:
 		for (int i = 0; i < BL_MOBS_MAX; i++)
 			if (a->mobs.mob[i].alive && bl_mob_is_unit(a->mobs.mob[i].kind) && a->mobs.mob[i].selected)
 				bl_mobs_order_stop(&a->mobs, i);
-		say(a, "Stopped");
+		say(a, tr("Stopped"));
 		return true;
 	case K_END:
 		if (a->rival == 1 && a->rival_on) {
@@ -6557,7 +6559,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		if (a->survival)
 			craft_hand(a);
 		else
-			say(a, "Nothing to make in creative: every block is there");
+			say(a, tr("Nothing to make in creative: every block is there"));
 		return;
 	}
 	if (code >= K_1 && code <= K_9) {
@@ -6569,13 +6571,13 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	if (code == K_F) {
 		a->pl.flying = !a->pl.flying;
 		a->pl.vy = 0;
-		say(a, a->pl.flying ? "Flying" : "Walking");
+		say(a, a->pl.flying ? tr("Flying") : tr("Walking"));
 	} else if (code == K_F3) {
 		a->debug = !a->debug;
 	} else if (code == K_T) {
 		a->clockm = (a->clockm + 1) % 3;
 		a->real_ms = 0;
-		say(a, a->clockm == 0 ? "The clock stands" : a->clockm == 1 ? "The clock runs" : "The clock follows the sun");
+		say(a, a->clockm == 0 ? tr("The clock stands") : a->clockm == 1 ? tr("The clock runs") : tr("The clock follows the sun"));
 	} else if (code == K_LBRACE || code == K_RBRACE) {
 		a->time_h += code == K_RBRACE ? 1.0f : -1.0f;
 		if (a->time_h < 0)
@@ -7775,6 +7777,12 @@ static int selftest(void)
 
 /* ================================================================ main ================================================================ */
 
+/* The settings changed, the language perhaps: the window's title is made again. */
+static void look_event(struct wlwin *w)
+{
+    title_update(w->data);
+}
+
 int main(int argc, char **argv)
 {
 	wlwin_hidpi();
@@ -8023,12 +8031,12 @@ int main(int argc, char **argv)
 	aim_update(&a);
 
 	static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event,
-	                                      .lock = lock_event, .relative = relative_event, .menu = menu_event };
+	                                      .lock = lock_event, .relative = relative_event, .menu = menu_event, .look = look_event };
 	if (wlwin_connect(&a.win, "mellagui-blocks", &ops, &a) < 0)
 		return 1;
 	wlrail_init(&a.ran);
 	wlwin_set_inset(&a.win, WLRAIL_W);                          /* the rail: the window is that much wider than the picture */
-	if (wlwin_open(&a.win, "Blocks", "mellagui.blocks", win_w, win_h, 480, 320) < 0)
+	if (wlwin_open(&a.win, N_("Blocks"), "mellagui.blocks", win_w, win_h, 480, 320) < 0)
 		return 1;
 	wlclip_attach(&a.clip, &a.win);
 	wlpicker_init(&a.pk, world_file);

@@ -11,6 +11,7 @@
 #include "theme.h"
 #include "util.h"
 #include "wltext.h"
+#include "../src/lang.h"
 
 #define CARD_W 460
 #define FIELDS_H 310
@@ -27,7 +28,7 @@
 #define HOT_FIND 11
 #define HOT_ROW 100
 
-static const char *const LABEL[CCTVFORM_N] = { "Name", "Address", "Port", "User", "Password" };
+static const char *const LABEL[CCTVFORM_N] = { N_("Name"), N_("Address"), N_("Port"), N_("User"), N_("Password") };
 static const size_t ROOM[CCTVFORM_N] = { sizeof(((struct cctv_entry *)0)->name), sizeof(((struct cctv_entry *)0)->host), 8, sizeof(((struct cctv_entry *)0)->user),
                                          sizeof(((struct cctv_entry *)0)->pass) };
 
@@ -74,7 +75,7 @@ void cctvform_open(struct cctv_form *f, const struct cctv_entry *list, int n, in
     } else {
         f->at = -1;
         for (int k = f->n + 1;; k++) {      /* a name that no other camera has */
-            snprintf(e.name, sizeof(e.name), "Camera%d", k);
+            snprintf(e.name, sizeof(e.name), tr("Camera%d"), k);
             int i = 0;
             while (i < f->n && strcmp(f->list[i].name, e.name))
                 i++;
@@ -91,7 +92,7 @@ void cctvform_open(struct cctv_form *f, const struct cctv_entry *list, int n, in
     for (int i = 0; i < CCTVFORM_N; i++)
         wltext_end(f->field[i]);
     if (f->at < 0)
-        say(f, 0, "Find lists the addresses where a camera answers.");
+        say(f, 0, tr("Find lists the addresses where a camera answers."));
 }
 
 void cctvform_open_remove(struct cctv_form *f, const struct cctv_entry *list, int n, int at)
@@ -152,7 +153,7 @@ static void test(struct cctv_form *f)
         return;
     }
     f->trying = cctv_try_start(&e);
-    say(f, f->trying ? 0 : 2, f->trying ? "Trying to log in..." : "The try cannot be started");
+    say(f, f->trying ? 0 : 2, f->trying ? tr("Trying to log in...") : tr("The try cannot be started"));
     explicit_bzero(e.pass, sizeof(e.pass));
 }
 
@@ -167,7 +168,7 @@ static void find(struct cctv_form *f)
     f->scan = cctv_scan_start();
     if (!f->scan) {
         f->found.done = true;
-        snprintf(f->found.msg, sizeof(f->found.msg), "The network cannot be looked at");
+        snprintf(f->found.msg, sizeof(f->found.msg), tr("The network cannot be looked at"));
     }
 }
 
@@ -190,7 +191,7 @@ static void pick(struct cctv_form *f, int i)
     wltext_end(f->field[CCTVFORM_PORT]);
     back(f);
     f->focus = f->at < 0 ? CCTVFORM_PASSWORD : CCTVFORM_ADDRESS;
-    say(f, 0, "Give its user name and password, then Test or Save.");
+    say(f, 0, tr("Give its user name and password, then Test or Save."));
 }
 
 bool cctvform_busy(const struct cctv_form *f) { return f->trying || (f->scan && !f->found.done); }
@@ -252,16 +253,16 @@ static struct lm_rect found_rect(const struct cctv_form *f, int row)
 static int buttons(const struct cctv_form *f, const char **label, uint32_t *colour)
 {
     if (f->mode == CCTVFORM_FIELDS) {
-        label[0] = "Test", label[1] = "Cancel", label[2] = "Save";
+        label[0] = tr("Test"), label[1] = tr("Cancel"), label[2] = tr("Save");
         colour[0] = lm_theme.btn_blue, colour[1] = lm_theme.btn_slate, colour[2] = lm_theme.btn_green;
         return 3;
     }
     if (f->mode == CCTVFORM_FIND) {
-        label[0] = "Again", label[1] = "Back";
+        label[0] = tr("Again"), label[1] = tr("Back");
         colour[0] = lm_theme.btn_blue, colour[1] = lm_theme.btn_slate;
         return 2;
     }
-    label[0] = "Cancel", label[1] = "Remove";
+    label[0] = tr("Cancel"), label[1] = tr("Remove");
     colour[0] = lm_theme.btn_slate, colour[1] = lm_theme.btn_red;
     return 2;
 }
@@ -350,13 +351,13 @@ void cctvform_paint(struct cctv_form *f, struct wlwin *w)
         return;
     char title[96];
     if (f->mode == CCTVFORM_FIND)
-        snprintf(title, sizeof(title), "Cameras on the network");
+        snprintf(title, sizeof(title), tr("Cameras on the network"));
     else if (f->mode == CCTVFORM_REMOVE)
-        snprintf(title, sizeof(title), "Remove %s?", f->list[f->at].name);
+        snprintf(title, sizeof(title), tr("Remove %s?"), f->list[f->at].name);
     else if (f->at < 0)
-        snprintf(title, sizeof(title), "Add a camera");
+        snprintf(title, sizeof(title), tr("Add a camera"));
     else
-        snprintf(title, sizeof(title), "Edit %s", f->list[f->at].name);
+        snprintf(title, sizeof(title), tr("Edit %s"), f->list[f->at].name);
     f->card.w = CARD_W;
     f->card.h = f->mode == CCTVFORM_FIELDS ? FIELDS_H : f->mode == CCTVFORM_FIND ? FIND_H : REMOVE_H;
     wlcard_center(w, &f->card);
@@ -365,7 +366,7 @@ void cctvform_paint(struct cctv_form *f, struct wlwin *w)
     if (f->mode == CCTVFORM_FIELDS) {
         for (int i = 0; i < CCTVFORM_N; i++) {
             struct lm_rect r = field_rect(f, i);
-            wlwin_text(w, c->x + WLCARD_PAD, r.y + (r.h - LM_FONT_H) / 2, LABEL[i], 1, lm_theme.text, LABEL_W - 8);
+            wlwin_text(w, c->x + WLCARD_PAD, r.y + (r.h - LM_FONT_H) / 2, tr(LABEL[i]), 1, lm_theme.text, LABEL_W - 8);
             if (f->focus == i)
                 wlwin_round_fill(w, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 16, lm_theme.accent);
             wlwin_round_fill(w, r.x, r.y, r.w, r.h, 14, lm_theme.background);
@@ -376,8 +377,8 @@ void cctvform_paint(struct cctv_form *f, struct wlwin *w)
                 wltext_paint(w, r.x + 12, r.y + (r.h - LM_FONT_H) / 2, r.w - 24, f->field[i], f->focus == i, lm_theme.text_soft, lm_theme.button_hover,
                              lm_theme.text_soft);
         }
-        side_button(f, w, CCTVFORM_ADDRESS, "Find", HOT_FIND);
-        side_button(f, w, CCTVFORM_PASSWORD, f->show ? "Hide" : "Show", HOT_SHOW);
+        side_button(f, w, CCTVFORM_ADDRESS, tr("Find"), HOT_FIND);
+        side_button(f, w, CCTVFORM_PASSWORD, f->show ? tr("Hide") : tr("Show"), HOT_SHOW);
         wrapped(w, c->x + WLCARD_PAD, c->y + ROW_Y + CCTVFORM_N * ROW_STEP + 4, c->w - 2 * WLCARD_PAD, 2, f->msg,
                 f->msg_kind == 1 ? lm_theme.ok : f->msg_kind == 2 ? lm_theme.error : lm_theme.text_dim);
     } else if (f->mode == CCTVFORM_FIND) {
@@ -395,7 +396,7 @@ void cctvform_paint(struct cctv_form *f, struct wlwin *w)
             for (int k = 0; k < f->n; k++)
                 if (!strcmp(f->list[k].host, f->found.host[i]) && f->list[k].port == f->found.port) {
                     char text[80];
-                    snprintf(text, sizeof(text), "in the list: %s", f->list[k].name);
+                    snprintf(text, sizeof(text), tr("in the list: %s"), f->list[k].name);
                     wlwin_text(w, r.x + 160, r.y + (r.h - LM_FONT_H) / 2, text, 1, ink, r.w - 170);
                     break;
                 }
@@ -404,16 +405,16 @@ void cctvform_paint(struct cctv_form *f, struct wlwin *w)
         if (f->found.msg[0])
             snprintf(status, sizeof(status), "%s", f->found.msg);
         else if (!f->found.done)
-            snprintf(status, sizeof(status), "Looking... %d so far", f->found.n);
+            snprintf(status, sizeof(status), tr("Looking... %d so far"), f->found.n);
         else if (!f->found.n)
-            snprintf(status, sizeof(status), "Nothing answers on port %d", f->found.port);
+            snprintf(status, sizeof(status), tr("Nothing answers on port %d"), f->found.port);
         else
-            snprintf(status, sizeof(status), "%d answer%s on port %d - click one", f->found.n, f->found.n == 1 ? "s" : "", f->found.port);
+            snprintf(status, sizeof(status), trn("%d answer on port %d - click one", "%d answers on port %d - click one", f->found.n), f->found.n, f->found.port);
         wlwin_text(w, c->x + WLCARD_PAD, first.y + CCTVFORM_ROWS * FOUND_ROW + 8, status, 1, f->found.msg[0] ? lm_theme.error : lm_theme.text_dim,
                    c->w - 2 * WLCARD_PAD);
     } else {
         wrapped(w, c->x + WLCARD_PAD, c->y + ROW_Y + 4, c->w - 2 * WLCARD_PAD, 3,
-                "It is taken out of the list, with the small pictures of its positions. Recordings and snapshots stay, and nothing is changed in the camera.",
+                tr("It is taken out of the list, with the small pictures of its positions. Recordings and snapshots stay, and nothing is changed in the camera."),
                 lm_theme.text);
         if (f->msg[0])
             wrapped(w, c->x + WLCARD_PAD, c->y + ROW_Y + 4 + 3 * (LM_FONT_H + 2), c->w - 2 * WLCARD_PAD, 1, f->msg, lm_theme.error);
@@ -522,7 +523,7 @@ int cctvform_pointer(struct cctv_form *f, struct wlwin *w, uint32_t op, const un
         if (button == 273) {
             const char *entries = wltext_menu(f->field[i]);
             if (hidden)                     /* (no Cut and no Copy) */
-                entries = f->field[i][0] ? "~Cut\n~Copy\nPaste\nSelect all\nClear" : entries;
+                entries = f->field[i][0] ? tr("~Cut\n~Copy\nPaste\nSelect all\nClear") : entries;
             *menu = wlwin_menu(w, entries);
         } else if (hidden) {
             wltext_click_secret(f->field[i], (int)px - (r.x + 12), (w->mods & LM_MOD_SHIFT) != 0);

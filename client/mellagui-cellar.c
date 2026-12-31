@@ -41,6 +41,7 @@
 #include "wlc.h"
 #include "wlcard.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 enum { K_ESC = 1, K_Q = 16, K_ENTER = 28, K_F1 = 59, K_F2 = 60, K_F3 = 61, K_F4 = 62, K_F5 = 63, K_F6 = 64, K_SPACE = 57, K_HOME = 102, K_PGUP = 104, K_END = 107, K_PGDN = 109, K_1 = 2, K_BACKSPACE = 14, K_UP = 103, K_LEFT = 105, K_RIGHT = 106, K_DOWN = 108, K_DELETE = 111 };
 
@@ -300,7 +301,7 @@ static void level_start(struct app *a)
 static const char *game_name(const struct app *a)
 {
 	const struct cl_design *d = a->custom ? &a->ed.d : &a->own_d;
-	return d->name[0] ? d->name : "Your level";
+	return d->name[0] ? d->name : tr("Your level");
 }
 
 static void play(struct app *a)
@@ -395,7 +396,7 @@ static void paint_lift(struct app *a)
 		return;
 	int n = high - low + 1, size = n > 10 ? 34 : 40, gap = 8, cols = LM_MIN(n, 10), rows = (n + cols - 1) / cols;
 	int wide = cols * size + (cols - 1) * gap, x0 = (w->bw - wide) / 2, y = w->bh - PANEL_H - rows * (size + gap) - 6;
-	panel_text(w, w->bw / 2, y - LM_FONT_H - 8, low < 1 ? "LIFT: press the floor's number (0 is the cellar)" : "LIFT: press the floor's number", 1, 0xffffffu);
+	panel_text(w, w->bw / 2, y - LM_FONT_H - 8, low < 1 ? tr("LIFT: press the floor's number (0 is the cellar)") : tr("LIFT: press the floor's number"), 1, 0xffffffu);
 	for (int i = 0; i < n; i++) {
 		int floor = low + i, x = x0 + i % cols * (size + gap), top = y + i / cols * (size + gap);
 		char t[8];
@@ -420,7 +421,7 @@ static void paint_hud(struct app *a)
 
 	snprintf(t, sizeof t, "%d", p->health);
 	panel_text(w, col / 2, big, t, 2, p->health > 30 ? 0xffd890u : 0xff5040u);
-	panel_text(w, col / 2, small, "HEALTH", 1, 0xa89878u);
+	panel_text(w, col / 2, small, tr("HEALTH"), 1, 0xa89878u);
 
 	int w_ = p->weapon, n = w_ == CL_W_FIZZ ? p->bottles : w_ == CL_W_LASER ? (int)p->charge : p->corks;
 	if (w_ == CL_W_CLAWS)
@@ -428,9 +429,9 @@ static void paint_hud(struct app *a)
 	else
 		snprintf(t, sizeof t, "%d", n);
 	panel_text(w, col + col / 2, big, t, 2, w_ == CL_W_CLAWS || n > 0 ? 0xffd890u : 0xff5040u);
-	panel_text(w, col + col / 2, small, w_ == CL_W_FIZZ ? "BOTTLES" : w_ == CL_W_LASER ? "CHARGE" : "CORKS", 1, 0xa89878u);
+	panel_text(w, col + col / 2, small, w_ == CL_W_FIZZ ? tr("BOTTLES") : w_ == CL_W_LASER ? tr("CHARGE") : tr("CORKS"), 1, 0xa89878u);
 
-	static const char *const names[CL_W_N] = { "CLAWS", "POPGUN", "LASER", "FIZZ", "AUTO", "MINI" };
+	static const char *const names[CL_W_N] = { N_("CLAWS"), N_("POPGUN"), N_("LASER"), N_("FIZZ"), N_("AUTO"), N_("MINI") };
 	int slot = (col - 8) / CL_W_N;
 	for (int i = 0; i < CL_W_N; i++) {
 		int x = 2 * col + 4 + i * slot;
@@ -440,7 +441,7 @@ static void paint_hud(struct app *a)
 		snprintf(t, sizeof t, "%d", i + 1);
 		panel_text(w, x + slot / 2, big, t, 2, has ? cl_loaded(p, i) ? 0xffd890u : 0x9a5040u : 0x4a4238u);
 	}
-	panel_text(w, 2 * col + col / 2, small, names[p->weapon], 1, 0xa89878u);
+	panel_text(w, 2 * col + col / 2, small, tr(names[p->weapon]), 1, 0xa89878u);
 
 	int face = p->health <= 0 ? CL_FACE_DOWN : p->hurt > 0.0f ? CL_FACE_HIT : p->health < 50 ? CL_FACE_WORRIED : CL_FACE_FINE;
 	for (int i = 0; i < 64 * 64; i++)
@@ -455,7 +456,7 @@ static void paint_hud(struct app *a)
 				if (cl_key_art[r][c] == '#' || cl_key_art[r][c] == '+')
 					wlwin_fill(w, x + c * 2, y + r * 2, 2, 2, p->keys & 1u << key ? cl_key_rgb(key) : 0x3a342cu);
 	}
-	panel_text(w, 4 * col + col / 2, small, "KEYS", 1, 0xa89878u);
+	panel_text(w, 4 * col + col / 2, small, tr("KEYS"), 1, 0xa89878u);
 
 	bool world = a->map.sites > 0;
 	if (world)
@@ -463,7 +464,7 @@ static void paint_hud(struct app *a)
 	else
 		snprintf(t, sizeof t, "%d/%d", cl_foes_left(&a->map), a->map.foes);
 	panel_text(w, 5 * col + col / 2, big, t, 2, 0xffd890u);
-	panel_text(w, 5 * col + col / 2, small, world ? "CLEAN" : "ENEMIES", 1, 0xa89878u);
+	panel_text(w, 5 * col + col / 2, small, world ? tr("CLEAN") : tr("ENEMIES"), 1, 0xa89878u);
 
 	if (a->msg && lm_mono_ms() - a->msg_ms < 3000)
 		panel_text(w, w->bw / 2, 28, a->msg, 1, 0xffffffu);
@@ -474,7 +475,7 @@ static void helpers_switch(struct app *a)
 	a->helpers = !a->helpers;
 	cl_pals(&a->map, &a->pl, a->helpers ? CL_PALS : 0);
 	conf_save(a);
-	say(a, a->helpers ? "Smoke and Pepper are with you." : "You go alone.");
+	say(a, a->helpers ? tr("Smoke and Pepper are with you.") : tr("You go alone."));
 }
 
 static void sound_switch(struct app *a, bool music)
@@ -484,7 +485,7 @@ static void sound_switch(struct app *a, bool music)
 	sound_state(a);
 	conf_save(a);
 	if (a->playing)
-		say(a, music ? (a->music ? "Music on." : "Music off.") : (a->sounds ? "Sounds on." : "Sounds off."));
+		say(a, music ? (a->music ? tr("Music on.") : tr("Music off.")) : (a->sounds ? tr("Sounds on.") : tr("Sounds off.")));
 }
 
 /* what the card's buttons do, the main one last */
@@ -531,7 +532,7 @@ static int card_acts(const struct app *a, int *acts)
 	return n;
 }
 
-static const char *const k_skill_names[CL_SKILLS] = { "Kitten", "Cat", "Tiger" };
+static const char *const k_skill_names[CL_SKILLS] = { N_("Kitten"), N_("Cat"), N_("Tiger") };
 
 /* the editor takes the window; the campaign waits where its file says */
 static void editor_open(struct app *a, const char *file)
@@ -683,7 +684,7 @@ static void paint_controls(struct app *a)
 	struct wlwin *w = &a->win;
 	struct wlcard c;
 	card_rect(a, &c);
-	wlcard_frame(w, &c, c.w, c.h, "Controls", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+	wlcard_frame(w, &c, c.w, c.h, tr("Controls"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
 	for (int i = 0; i < CELLS; i++) {
 		struct rect r = cell_rect(&c, i);
 		char t[24];
@@ -699,16 +700,16 @@ static void paint_controls(struct app *a)
 	}
 	struct rect r = ctl_rect(&c, 0);
 	char t[32];
-	wlwin_text(w, c.x + WLCARD_PAD, r.y + (r.h - LM_FONT_H) / 2, "Mouse speed", 1, lm_theme.text, 94);
+	wlwin_text(w, c.x + WLCARD_PAD, r.y + (r.h - LM_FONT_H) / 2, tr("Mouse speed"), 1, lm_theme.text, 94);
 	snprintf(t, sizeof t, "%d", a->keys.sens);
 	wlwin_text(w, r.x + 30, r.y + (r.h - LM_FONT_H) / 2, t, 1, lm_theme.text_bright, 0);
-	static const char *const names[] = { "-", "+", NULL, "Defaults", "Done" };
+	static const char *const names[] = { "-", "+", NULL, N_("Defaults"), N_("Done") };
 	for (int k = 0; k < 5; k++) {
 		struct rect b = ctl_rect(&c, k);
-		const char *label = k == 2 ? a->keys.invert ? "Up/down: inverted" : "Up/down: normal" : names[k];
+		const char *label = k == 2 ? a->keys.invert ? tr("Up/down: inverted") : tr("Up/down: normal") : tr(names[k]);
 		wlcard_drop(w, b.x, b.y, b.w, b.h, k == 4 ? lm_theme.btn_green : lm_theme.accent, a->hover == k, false, label, ink_on(k == 4 ? lm_theme.btn_green : lm_theme.accent));
 	}
-	wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - 34 + (26 - LM_FONT_H) / 2, a->note[0] ? a->note : "Click, then press a key.", 1,
+	wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - 34 + (26 - LM_FONT_H) / 2, a->note[0] ? a->note : tr("Click, then press a key."), 1,
 	           lm_theme.text_dim, c.w - 2 * WLCARD_PAD - 192);
 }
 
@@ -750,7 +751,7 @@ static void control_bind(struct app *a, int code)
 	a->waiting = false;
 	a->note[0] = '\0';
 	if (from >= 0)
-		snprintf(a->note, sizeof a->note, "Taken from %s.", ck_act_name(from));
+		snprintf(a->note, sizeof a->note, tr("Taken from %s."), ck_act_name(from));
 	keys_save(a);
 }
 
@@ -760,7 +761,7 @@ static void control_key(struct app *a, int code)
 		if (code == K_ESC)
 			a->waiting = false;
 		else if (ck_reserved(code))
-			snprintf(a->note, sizeof a->note, "That key stays what it is.");
+			snprintf(a->note, sizeof a->note, tr("That key stays what it is."));
 		else
 			control_bind(a, code);
 		return;
@@ -798,39 +799,39 @@ static void paint_card(struct app *a)
 	if (done)
 		snprintf(title, sizeof title, "%s: done", game_name(a));
 	else
-		snprintf(title, sizeof title, "%s", a->pl.won ? a->map.sites ? "All clean!" : "Out of the cellar" : dead ? "Tom is down" : a->started ? "Paused" : "Tom's Cellar");
+		snprintf(title, sizeof title, "%s", a->pl.won ? a->map.sites ? tr("All clean!") : tr("Out of the cellar") : dead ? tr("Tom is down") : a->started ? tr("Paused") : tr("Tom's Cellar"));
 	wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
 	int tx = c.x + WLCARD_PAD, ty = c.y + 44, tw = c.w - 2 * WLCARD_PAD;
 	if (a->pl.won || dead)
-		snprintf(line, sizeof line, "%s %d of %d enemies broken, %d:%02d.", done ? "On to the next." : a->pl.won ? "Tom is out." : "They were too many.",
+		snprintf(line, sizeof line, tr("%s %d of %d enemies broken, %d:%02d."), done ? tr("On to the next.") : a->pl.won ? tr("Tom is out.") : tr("They were too many."),
 		         a->map.foes - cl_foes_left(&a->map), a->map.foes, (int)a->seconds / 60, (int)a->seconds % 60);
 	else if (a->custom)
-		snprintf(line, sizeof line, "%s. %s.", a->ed.d.name[0] ? a->ed.d.name : "A level of your own", k_skill_names[a->skill]);
+		snprintf(line, sizeof line, "%s. %s.", a->ed.d.name[0] ? a->ed.d.name : tr("A level of your own"), tr(k_skill_names[a->skill]));
 	else if (a->map.sites)
-		snprintf(line, sizeof line, "Clear the %d buildings, in any order: %d done. %s.", a->map.sites, __builtin_popcount(a->clean), k_skill_names[a->skill]);
+		snprintf(line, sizeof line, tr("Clear the %d buildings, in any order: %d done. %s."), a->map.sites, __builtin_popcount(a->clean), tr(k_skill_names[a->skill]));
 	else
-		snprintf(line, sizeof line, "Level %d: %s. %s.", a->own, game_name(a), k_skill_names[a->skill]);
+		snprintf(line, sizeof line, tr("Level %d: %s. %s."), a->own, game_name(a), tr(k_skill_names[a->skill]));
 	wlwin_text(w, tx, ty, line, 1, lm_theme.text, tw);
 	char help[4][160], k[7][16];
-	snprintf(help[0], sizeof help[0], "%s %s %s %s walk, %s jumps, %s runs.", key_of(a, CK_FORWARD, k[0], 16), key_of(a, CK_LEFT, k[1], 16),
+	snprintf(help[0], sizeof help[0], tr("%s %s %s %s walk, %s jumps, %s runs."), key_of(a, CK_FORWARD, k[0], 16), key_of(a, CK_LEFT, k[1], 16),
 	         key_of(a, CK_BACK, k[2], 16), key_of(a, CK_RIGHT, k[3], 16), key_of(a, CK_JUMP, k[4], 16), key_of(a, CK_RUN, k[5], 16));
-	snprintf(help[1], sizeof help[1], "Click or %s shoots, %s shows the map, Esc pauses.", key_of(a, CK_SHOOT, k[0], 16), key_of(a, CK_MAP, k[1], 16));
-	snprintf(help[2], sizeof help[2], "%s: a door or a lift. %s", key_of(a, CK_USE, k[0], 16), a->map.sites ? "The map shows the buildings." : "The way out is the green Exit room.");
-	snprintf(help[3], sizeof help[3], "Fish heals. Wheel: weapons. %s: view, %s: helpers.", key_of(a, CK_VIEW, k[0], 16),
+	snprintf(help[1], sizeof help[1], tr("Click or %s shoots, %s shows the map, Esc pauses."), key_of(a, CK_SHOOT, k[0], 16), key_of(a, CK_MAP, k[1], 16));
+	snprintf(help[2], sizeof help[2], tr("%s: a door or a lift. %s"), key_of(a, CK_USE, k[0], 16), a->map.sites ? tr("The map shows the buildings.") : tr("The way out is the green Exit room."));
+	snprintf(help[3], sizeof help[3], tr("Fish heals. Wheel: weapons. %s: view, %s: helpers."), key_of(a, CK_VIEW, k[0], 16),
 	         key_of(a, CK_HELPERS, k[1], 16));
 	for (int i = 0; i < 4; i++)
 		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), help[i], 1, lm_theme.text_dim, tw);
 	struct rect b = controls_button(&c);
-	wlcard_drop(w, b.x, b.y, b.w, b.h, lm_theme.accent, a->hover == BUTTONS, false, "Controls", ink_on(lm_theme.accent));
-	snprintf(line, sizeof line, "%s: music %s.   %s: sounds %s.", key_of(a, CK_MUSIC, k[0], 16), a->music ? "on" : "off", key_of(a, CK_SOUNDS, k[1], 16),
-	         a->sounds ? "on" : "off");
+	wlcard_drop(w, b.x, b.y, b.w, b.h, lm_theme.accent, a->hover == BUTTONS, false, tr("Controls"), ink_on(lm_theme.accent));
+	snprintf(line, sizeof line, tr("%s: %s   %s: %s"), key_of(a, CK_MUSIC, k[0], 16), a->music ? tr("Music on.") : tr("Music off."), key_of(a, CK_SOUNDS, k[1], 16),
+	         a->sounds ? tr("Sounds on.") : tr("Sounds off."));
 	wlwin_text(w, tx, ty + 5 * (LM_FONT_H + 5), line, 1, lm_theme.text_dim, tw);
 	int acts[BUTTONS], n = card_acts(a, acts);
 	const char *labels[BUTTONS];
 	uint32_t cols[BUTTONS];
 	for (int i = 0; i < n; i++) {
-		static const char *const name[] = { "Quit", "Editor", NULL, "New game", "Again", "Play", "Next level", "Again" };
-		labels[i] = acts[i] == ACT_SKILL ? k_skill_names[a->skill] : acts[i] == ACT_PLAY && !a->started && gone_on(a) ? "Continue" : name[acts[i]];
+		static const char *const name[] = { N_("Quit"), N_("Editor"), NULL, N_("New game"), N_("Again"), N_("Play"), N_("Next level"), N_("Again") };
+		labels[i] = acts[i] == ACT_SKILL ? tr(k_skill_names[a->skill]) : acts[i] == ACT_PLAY && !a->started && gone_on(a) ? tr("Continue") : tr(name[acts[i]]);
 		cols[i] = i == n - 1 ? lm_theme.btn_green : lm_theme.accent;
 	}
 	for (int k = 0; k < n; k++) {
@@ -844,115 +845,115 @@ static void paint_card(struct app *a)
 
 static const char *const HP_WELCOME[] = {
 	"# Tom's Cellar",
-	"A first person game. Tom the cat goes through six buildings and breaks the wind-up mice and rats that have taken them.",
+	N_("A first person game. Tom the cat goes through six buildings and breaks the wind-up mice and rats that have taken them."),
 	"# How to win",
-	"- Clear all six buildings, in any order. The panel at the bottom shows CLEAN n/6.",
-	"- A building is clean when no enemy is left in it, upstairs and cellar too.",
-	"- A cleared building stays cleared: Restart and the next start go on from there.",
-	"- Tom is down when the health is 0. Again then puts you back with what you had.",
+	N_("- Clear all six buildings, in any order. The panel at the bottom shows CLEAN n/6."),
+	N_("- A building is clean when no enemy is left in it, upstairs and cellar too."),
+	N_("- A cleared building stays cleared: Restart and the next start go on from there."),
+	N_("- Tom is down when the health is 0. Again then puts you back with what you had."),
 	"# How hard",
-	"Kitten, Cat or Tiger, chosen on the first card: how much a bite costs, how quick the enemies are and how many of them there are.",
+	N_("Kitten, Cat or Tiger, chosen on the first card: how much a bite costs, how quick the enemies are and how many of them there are."),
 	"# After the six",
-	"The buildings are level 0, in level-0.lvl in your folder. The game goes on to levels 1, 2 and so on, the ones you make in the editor.",
-	"In the editor Furnish puts a bed, a table or a shelf in a room (R turns it), and Clean marks the enemies of a building: the level is won when all are cleared.",
+	N_("The buildings are level 0, in level-0.lvl in your folder. The game goes on to levels 1, 2 and so on, the ones you make in the editor."),
+	N_("In the editor Furnish puts a bed, a table or a shelf in a room (R turns it), and Clean marks the enemies of a building: the level is won when all are cleared."),
 };
 static const char *const HP_MOVING[] = {
 	"# Moving",
-	"|W A S D|Walk. The arrow keys walk forward and back and turn.",
-	"|Mouse|Look round.",
-	"|Space|Jump.",
-	"|Shift|Run.",
-	"|E|Open a door, call a lift, ride it.",
+	N_("|W A S D|Walk. The arrow keys walk forward and back and turn."),
+	N_("|Mouse|Look round."),
+	N_("|Space|Jump."),
+	N_("|Shift|Run."),
+	N_("|E|Open a door, call a lift, ride it."),
 	"# Looking",
-	"|V|From Tom's eyes, or from behind him.",
-	"|Tab|The plan of the world, with the names of the buildings.",
-	"|Esc|Pause: the mouse is let go, and the buttons at the left can be pressed.",
+	N_("|V|From Tom's eyes, or from behind him."),
+	N_("|Tab|The plan of the world, with the names of the buildings."),
+	N_("|Esc|Pause: the mouse is let go, and the buttons at the left can be pressed."),
 	"# Other keys",
-	"The keys above are the usual ones. F2, or the Controls button, changes them and the speed of the mouse.",
+	N_("The keys above are the usual ones. F2, or the Controls button, changes them and the speed of the mouse."),
 };
 static const char *const HP_WEAPONS[] = {
 	"# The weapons",
-	"The number keys or the mouse wheel choose. Click or Ctrl shoots; held, it shoots again and again.",
-	"|1  Claws|Always yours. For what is right in front of you; the paws strike in turn.",
-	"|2  Popgun|One cork, one hit.",
-	"|3  Laser|Hits at once. Its charge fills again by itself.",
-	"|4  Fizz|A bottle of champagne that bursts: a heavy blow to everything near where it lands, Tom too.",
-	"|5  Automatic|About ten corks a second, straying a little.",
-	"|6  Minigun|Very fast, and uses corks as fast.",
+	N_("The number keys or the mouse wheel choose. Click or Ctrl shoots; held, it shoots again and again."),
+	N_("|1  Claws|Always yours. For what is right in front of you; the paws strike in turn."),
+	N_("|2  Popgun|One cork, one hit."),
+	N_("|3  Laser|Hits at once. Its charge fills again by itself."),
+	N_("|4  Fizz|A bottle of champagne that bursts: a heavy blow to everything near where it lands, Tom too."),
+	N_("|5  Automatic|About ten corks a second, straying a little."),
+	N_("|6  Minigun|Very fast, and uses corks as fast."),
 	"# Getting them",
-	"The stronger weapons lie about in the buildings: walk over one to take it. A number is dim until you have that weapon.",
+	N_("The stronger weapons lie about in the buildings: walk over one to take it. A number is dim until you have that weapon."),
 };
 static const char *const HP_ENEMIES[] = {
 	"# Who is in the way",
-	"|Mouse|Quick and small. Rears up, then bites.",
-	"|Rat|Slower, bigger, takes many corks and bites hard.",
-	"|Thrower|Stands off and throws nuts. Step aside.",
-	"|Ghost|You see through it. It does not bite, but while it touches Tom his health drips away. Shoot it like the rest.",
+	N_("|Mouse|Quick and small. Rears up, then bites."),
+	N_("|Rat|Slower, bigger, takes many corks and bites hard."),
+	N_("|Thrower|Stands off and throws nuts. Step aside."),
+	N_("|Ghost|You see through it. It does not bite, but while it touches Tom his health drips away. Shoot it like the rest."),
 	"# Good to know",
-	"- They wake when they see you or are hit, and come after you through the rooms.",
-	"- A shut door stops them, and hides you.",
+	N_("- They wake when they see you or are hit, and come after you through the rooms."),
+	N_("- A shut door stops them, and hides you."),
 };
 static const char *const HP_THINGS[] = {
 	"# Things to pick up",
-	"|Fish|Health +10.",
-	"|Milk|Health +25.",
-	"|Corks|Twelve more corks.",
-	"|Bottles|Three more bottles of fizz.",
-	"|Keys|A brass key opens every brass door, a red key every red one.",
-	"Something you have no room for is left lying.",
+	N_("|Fish|Health +10."),
+	N_("|Milk|Health +25."),
+	N_("|Corks|Twelve more corks."),
+	N_("|Bottles|Three more bottles of fizz."),
+	N_("|Keys|A brass key opens every brass door, a red key every red one."),
+	N_("Something you have no room for is left lying."),
 	"# The panel",
-	"Health, what is left to shoot, the six weapons, Tom's face, the keys you carry and how many buildings are clean.",
+	N_("Health, what is left to shoot, the six weapons, Tom's face, the keys you carry and how many buildings are clean."),
 };
 static const char *const HP_DOORS[] = {
 	"# Doors",
-	"Press E in front of a door. It shuts by itself after a while.",
-	"- The front doors of the houses swing on hinges, always outwards. Tom steps back for it.",
-	"- Doors inside slide apart.",
-	"- A locked door goes up once you have its key.",
+	N_("Press E in front of a door. It shuts by itself after a while."),
+	N_("- The front doors of the houses swing on hinges, always outwards. Tom steps back for it."),
+	N_("- Doors inside slide apart."),
+	N_("- A locked door goes up once you have its key."),
 	"# Stairs and lifts",
-	"- Stairs: just walk.",
-	"- A lift is a metal cabin behind sliding doors. E at the doors calls it; the lamp over them is green when it is there.",
-	"- In the cabin press the number of the floor: 1 is the ground, 0 the cellar. The mouse wheel still changes the weapon.",
+	N_("- Stairs: just walk."),
+	N_("- A lift is a metal cabin behind sliding doors. E at the doors calls it; the lamp over them is green when it is there."),
+	N_("- In the cabin press the number of the floor: 1 is the ground, 0 the cellar. The mouse wheel still changes the weapon."),
 };
 static const char *const HP_HELPERS[] = {
 	"# Smoke and Pepper",
-	"Two cats who come along and fight the enemies near you. Nothing of the enemy's hurts them.",
-	"|H|Send them away, or call them back.",
-	"- Do not shoot them: a helper you hit runs off and is gone until it is called back (H twice) or a level begins.",
+	N_("Two cats who come along and fight the enemies near you. Nothing of the enemy's hurts them."),
+	N_("|H|Send them away, or call them back."),
+	N_("- Do not shoot them: a helper you hit runs off and is gone until it is called back (H twice) or a level begins."),
 };
 static const char *const HP_EDITOR[] = {
 	"# Your own levels",
-	"F4, or the pencil button, opens the level editor. Draw houses, rooms, land and water on the plan, put in things and enemies, and set where Tom starts.",
-	"The editor has a help of its own: press F1 or the ? button while you are in it.",
+	N_("F4, or the pencil button, opens the level editor. Draw houses, rooms, land and water on the plan, put in things and enemies, and set where Tom starts."),
+	N_("The editor has a help of its own: press F1 or the ? button while you are in it."),
 };
 static const char *const HP_KEYS[] = {
 	"# The buttons at the left",
-	"Paused, click them with the mouse. While you play the pointer is locked, and each button shows the key that does the same.",
-	"Play or pause, Restart, New game, Editor, view, map, helpers, music, sounds, Controls and this help.",
+	N_("Paused, click them with the mouse. While you play the pointer is locked, and each button shows the key that does the same."),
+	N_("Play or pause, Restart, New game, Editor, view, map, helpers, music, sounds, Controls and this help."),
 	"# Keys",
-	"|Enter|Play.",
-	"|Esc|Pause, or close a card.",
-	"|M|Music off and on.",
-	"|N|Sounds off and on.",
-	"|V  Tab  H|View, map, helpers.",
-	"|F1|This help.",
+	N_("|Enter|Play."),
+	N_("|Esc|Pause, or close a card."),
+	N_("|M|Music off and on."),
+	N_("|N|Sounds off and on."),
+	N_("|V  Tab  H|View, map, helpers."),
+	N_("|F1|This help."),
 	"|F2|Controls.",
-	"|F4|The level editor, and back.",
-	"|F5|Restart. Twice, in a game under way.",
-	"|F6|New game. Twice, in a game under way.",
-	"|F3|Frames a second.",
-	"|Ctrl+Q|Quit.",
+	N_("|F4|The level editor, and back."),
+	N_("|F5|Restart. Twice, in a game under way."),
+	N_("|F6|New game. Twice, in a game under way."),
+	N_("|F3|Frames a second."),
+	N_("|Ctrl+Q|Quit."),
 };
 static const struct wlhelp_page CELLAR_HELP[] = {
-	{ "Welcome", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-	{ "Moving", HP_MOVING, WLHELP_N(HP_MOVING) },
-	{ "Weapons", HP_WEAPONS, WLHELP_N(HP_WEAPONS) },
-	{ "Enemies", HP_ENEMIES, WLHELP_N(HP_ENEMIES) },
-	{ "Things", HP_THINGS, WLHELP_N(HP_THINGS) },
-	{ "Doors and lifts", HP_DOORS, WLHELP_N(HP_DOORS) },
-	{ "Helpers", HP_HELPERS, WLHELP_N(HP_HELPERS) },
-	{ "The editor", HP_EDITOR, WLHELP_N(HP_EDITOR) },
-	{ "Buttons and keys", HP_KEYS, WLHELP_N(HP_KEYS) },
+	{ N_("Welcome"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+	{ N_("Moving"), HP_MOVING, WLHELP_N(HP_MOVING) },
+	{ N_("Weapons"), HP_WEAPONS, WLHELP_N(HP_WEAPONS) },
+	{ N_("Enemies"), HP_ENEMIES, WLHELP_N(HP_ENEMIES) },
+	{ N_("Things"), HP_THINGS, WLHELP_N(HP_THINGS) },
+	{ N_("Doors and lifts"), HP_DOORS, WLHELP_N(HP_DOORS) },
+	{ N_("Helpers"), HP_HELPERS, WLHELP_N(HP_HELPERS) },
+	{ N_("The editor"), HP_EDITOR, WLHELP_N(HP_EDITOR) },
+	{ N_("Buttons and keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
 };
 
 static struct wlhelp *help_of(struct app *a) { return a->editing ? &a->ed_help : &a->help; }
@@ -969,11 +970,11 @@ static void paint_help(struct app *a)
 	struct wlwin *w = &a->win;
 	struct wlcard c;
 	help_rect(a, &c);
-	wlcard_frame(w, &c, c.w, c.h, a->editing ? "Editor help" : "Help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+	wlcard_frame(w, &c, c.w, c.h, a->editing ? tr("Editor help") : tr("Help"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
 	wlhelp_paint(help_of(a), w, &c, a->px, a->py, a->has_pointer);
 	int x, y, bw, bh;
 	wlcard_button_rect(&c, 0, 1, &x, &y, &bw, &bh);
-	wlcard_drop(w, x, y, bw, bh, lm_theme.btn_green, a->hover == 0, false, "Close", ink_on(lm_theme.btn_green));
+	wlcard_drop(w, x, y, bw, bh, lm_theme.btn_green, a->hover == 0, false, tr("Close"), ink_on(lm_theme.btn_green));
 }
 
 static void help_open(struct app *a, bool on)
@@ -1099,34 +1100,34 @@ static void rail_build(const struct app *a, struct wlrail *L)
 	L->n = RB_N;
 	struct wlrail_item *it = L->it;
 	bool game = !a->editing;
-	it[RB_PLAY] = (struct wlrail_item){ .tip = a->editing ? "Back to the game" : a->playing ? "Pause  Esc" : "Play  Enter",
+	it[RB_PLAY] = (struct wlrail_item){ .tip = a->editing ? tr("Back to the game") : a->playing ? tr("Pause  Esc") : tr("Play  Enter"),
 	        .icon = a->editing ? wlrail_ic_home : a->playing ? wlrail_ic_pause : ic_play, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit, .show = true };
-	it[RB_RESTART] = (struct wlrail_item){ .tip = "Restart", .icon = ic_again, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit, .show = game };
-	it[RB_NEW] = (struct wlrail_item){ .tip = "New game", .icon = wlrail_ic_new, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit,
+	it[RB_RESTART] = (struct wlrail_item){ .tip = tr("Restart"), .icon = ic_again, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit, .show = game };
+	it[RB_NEW] = (struct wlrail_item){ .tip = tr("New game"), .icon = wlrail_ic_new, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit,
 	        .show = game && !a->custom };
-	it[RB_EDITOR] = (struct wlrail_item){ .tip = "Level editor", .icon = ic_pencil, .base = lm_theme.btn_lime, .lite = lm_theme.btn_lime_lit, .show = game };
-	it[RB_VIEW] = (struct wlrail_item){ .tip = "View  V", .icon = wlrail_ic_eye, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .show = game,
+	it[RB_EDITOR] = (struct wlrail_item){ .tip = tr("Level editor"), .icon = ic_pencil, .base = lm_theme.btn_lime, .lite = lm_theme.btn_lime_lit, .show = game };
+	it[RB_VIEW] = (struct wlrail_item){ .tip = tr("View  V"), .icon = wlrail_ic_eye, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .show = game,
 	        .lit = a->keys.third, .gap = true };
-	it[RB_MAP] = (struct wlrail_item){ .tip = "Map  Tab", .icon = wlrail_ic_panes, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .show = game,
+	it[RB_MAP] = (struct wlrail_item){ .tip = tr("Map  Tab"), .icon = wlrail_ic_panes, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .show = game,
 	        .lit = a->show_map };
-	it[RB_HELPERS] = (struct wlrail_item){ .tip = a->helpers ? "Helpers: with you  H" : "Helpers: away  H", .icon = ic_pals, .base = lm_theme.btn_blue,
+	it[RB_HELPERS] = (struct wlrail_item){ .tip = a->helpers ? tr("Helpers: with you  H") : tr("Helpers: away  H"), .icon = ic_pals, .base = lm_theme.btn_blue,
 	        .lite = lm_theme.btn_blue_lit, .show = game, .lit = a->helpers };
-	it[RB_MUSIC] = (struct wlrail_item){ .tip = a->music ? "Music: on  M" : "Music: off  M", .icon = ic_music, .base = lm_theme.btn_slate,
+	it[RB_MUSIC] = (struct wlrail_item){ .tip = a->music ? tr("Music: on  M") : tr("Music: off  M"), .icon = ic_music, .base = lm_theme.btn_slate,
 	        .lite = lm_theme.btn_slate_lit, .show = game, .lit = a->music };
-	it[RB_SOUNDS] = (struct wlrail_item){ .tip = a->sounds ? "Sounds: on  N" : "Sounds: off  N", .icon = ic_sound, .base = lm_theme.btn_slate,
+	it[RB_SOUNDS] = (struct wlrail_item){ .tip = a->sounds ? tr("Sounds: on  N") : tr("Sounds: off  N"), .icon = ic_sound, .base = lm_theme.btn_slate,
 	        .lite = lm_theme.btn_slate_lit, .show = game, .lit = a->sounds };
-	it[RB_KEYS] = (struct wlrail_item){ .tip = "Controls  F2", .icon = ic_keys, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit, .show = game,
+	it[RB_KEYS] = (struct wlrail_item){ .tip = tr("Controls  F2"), .icon = ic_keys, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit, .show = game,
 	        .lit = a->controls, .bottom = true };
-	it[RB_HELP] = (struct wlrail_item){ .tip = a->editing ? "Editor help  F1" : "Help  F1", .text = "?", .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit, .show = true,
+	it[RB_HELP] = (struct wlrail_item){ .tip = a->editing ? tr("Editor help  F1") : tr("Help  F1"), .text = "?", .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit, .show = true,
 	        .lit = a->help_on, .bottom = true };
 	/* while playing the pointer is locked and nothing here can be clicked: each button shows the key that does it */
-	static const char *const key[RB_N] = { "Esc", "F5", "F6", "F4", "V", "Tab", "H", "M", "N", "F2", "F1" };
+	static const char *const key[RB_N] = { N_("Esc"), "F5", "F6", "F4", "V", N_("Tab"), "H", "M", "N", "F2", "F1" };
 	static const int act[RB_N] = { [RB_VIEW] = CK_VIEW + 1, [RB_MAP] = CK_MAP + 1, [RB_HELPERS] = CK_HELPERS + 1, [RB_MUSIC] = CK_MUSIC + 1,
 	                               [RB_SOUNDS] = CK_SOUNDS + 1 };
 	static char chosen[RB_N][16];
 	for (int i = 0; a->playing && !a->editing && i < RB_N; i++) {
 		it[i].icon = NULL;
-		it[i].text = act[i] ? key_of(a, act[i] - 1, chosen[i], sizeof chosen[i]) : key[i];   /* (one's own key, if changed) */
+		it[i].text = act[i] ? key_of(a, act[i] - 1, chosen[i], sizeof chosen[i]) : tr(key[i]);   /* (one's own key, if changed) */
 		if (strlen(it[i].text) > 3) {                   /* (a long name does not fit the drop) */
 			snprintf(chosen[i], sizeof chosen[i], "%.3s", it[i].text);
 			it[i].text = chosen[i];
@@ -1154,7 +1155,7 @@ static void rail_action(struct app *a, int i)
 	if ((i == RB_RESTART || i == RB_NEW) && a->started && !sure) {
 		a->sure = i + 1;
 		a->sure_ms = lm_mono_ms();
-		say(a, i == RB_NEW ? "Press F6 (New game) again to start over." : "Press F5 (Restart) again.");
+		say(a, i == RB_NEW ? tr("Press F6 (New game) again to start over.") : tr("Press F5 (Restart) again."));
 		return;
 	}
 	switch (i) {
@@ -1353,7 +1354,7 @@ static void paint(struct wlwin *w)
 		paint_lift(a);
 	if (a->show_fps) {
 		char t[64];
-		snprintf(t, sizeof t, "%d fps  %dx%d", a->fps, rw, rh);
+		snprintf(t, sizeof t, tr("%d fps  %dx%d"), a->fps, rw, rh);
 		wlwin_text(w, 9, 9, t, 1, 0x000000u, 0);
 		wlwin_text(w, 8, 8, t, 1, 0xffffffu, 0);
 	}
@@ -1592,7 +1593,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	}
 	for (int i = 0; !lift && i < CL_W_N; i++)
 		if (ck_is(&a->keys, CK_W1 + i, c) && !cl_select(&a->pl, i))
-			say(a, "You do not have that one yet.");
+			say(a, tr("You do not have that one yet."));
 	if (ck_is(&a->keys, CK_HELPERS, c))
 		helpers_switch(a);
 	if (ck_is(&a->keys, CK_USE, c)) {
@@ -1602,11 +1603,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		else if (did == CL_USE_LIFT)
 			hs_play(HS_C_LIFT);
 		if (did == CL_USE_NEEDS_BRASS)
-			say(a, "Locked. It needs the brass key.");
+			say(a, tr("Locked. It needs the brass key."));
 		else if (did == CL_USE_NEEDS_RED)
-			say(a, "Locked. It needs the red key.");
+			say(a, tr("Locked. It needs the red key."));
 		else if (did == CL_USE_NEEDS_CLEAR)
-			say(a, "Not yet: there are still rats in the last building.");
+			say(a, tr("Not yet: there are still rats in the last building."));
 	}
 }
 
@@ -1664,7 +1665,7 @@ static void advance(struct app *a, float dt)
 		unsigned now = cl_sites_clean(&a->map), fresh = now & ~a->clean;
 		if (fresh) {
 			char *msg = a->note_clean;
-			snprintf(msg, sizeof a->note_clean, "%s is clean! %d of %d.", cl_site_name(&a->map, __builtin_ctz(fresh)), __builtin_popcount(now), a->map.sites);
+			snprintf(msg, sizeof a->note_clean, tr("%s is clean! %d of %d."), cl_site_name(&a->map, __builtin_ctz(fresh)), __builtin_popcount(now), a->map.sites);
 			say(a, msg);
 			a->clean = now;
 			a->entry = a->pl;
@@ -1684,28 +1685,28 @@ static void advance(struct app *a, float dt)
 	if (ev & (CL_EV_FISH | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_LASER | CL_EV_FIZZ | CL_EV_AUTO | CL_EV_MINI))
 		hs_play(HS_C_ITEM);
 	if (ev & (CL_EV_PAL_0 | CL_EV_PAL_1))
-		say(a, (ev & CL_EV_PAL_0) && (ev & CL_EV_PAL_1) ? "Smoke and Pepper ran off!" :
-		       ev & CL_EV_PAL_0 ? "You hit Smoke! Smoke runs away." : "You hit Pepper! Pepper runs away.");
+		say(a, (ev & CL_EV_PAL_0) && (ev & CL_EV_PAL_1) ? tr("Smoke and Pepper ran off!") :
+		       ev & CL_EV_PAL_0 ? tr("You hit Smoke! Smoke runs away.") : tr("You hit Pepper! Pepper runs away."));
 	if (ev & CL_EV_BRASS)
-		say(a, "You have the brass key.");
+		say(a, tr("You have the brass key."));
 	if (ev & CL_EV_RED)
-		say(a, "You have the red key.");
+		say(a, tr("You have the red key."));
 	if (ev & CL_EV_FISH)
-		say(a, "A fish. Better.");
+		say(a, tr("A fish. Better."));
 	if (ev & CL_EV_MILK)
-		say(a, "A bottle of milk. Much better.");
+		say(a, tr("A bottle of milk. Much better."));
 	if (ev & CL_EV_CORKS)
-		say(a, "Corks.");
+		say(a, tr("Corks."));
 	if (ev & CL_EV_BOTTLES)
-		say(a, "Bottles of fizz.");
+		say(a, tr("Bottles of fizz."));
 	if (ev & CL_EV_LASER)
-		say(a, "You found the laser!");
+		say(a, tr("You found the laser!"));
 	if (ev & CL_EV_MINI)
-		say(a, "THE MINIGUN! Hold the button and nothing is left.");
+		say(a, tr("THE MINIGUN! Hold the button and nothing is left."));
 	if (ev & CL_EV_AUTO)
-		say(a, "An automatic! Hold the button. It eats corks.");
+		say(a, tr("An automatic! Hold the button. It eats corks."));
 	if (ev & CL_EV_FIZZ)
-		say(a, "You found the champagne! Not too close.");
+		say(a, tr("You found the champagne! Not too close."));
 	if (ev & (CL_EV_WON | CL_EV_DOWN)) {
 		if (ev & CL_EV_WON)
 			conf_save(a);
@@ -1773,7 +1774,7 @@ int main(int argc, char **argv)
 		return 1;
 	wlclip_attach(&a.ed.clip, &a.win);
 	wlwin_set_inset(&a.win, WLRAIL_W);                      /* the rail: the window is that much wider than the picture */
-	if (wlwin_open(&a.win, "Tom's Cellar", "mellagui.cellar", win_w, win_h, 480, 320) < 0)
+	if (wlwin_open(&a.win, N_("Tom's Cellar"), "mellagui.cellar", win_w, win_h, 480, 320) < 0)
 		return 1;
 	if (edit)
 		editor_open(&a, edit_file);

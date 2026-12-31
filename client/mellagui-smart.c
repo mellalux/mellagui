@@ -73,6 +73,7 @@
 #include "wltext.h"
 #include "wlwin.h"
 #include "loop.h"
+#include "../src/lang.h"
 
 #define HEAD_H 50
 #define FOOT_H 30
@@ -374,7 +375,7 @@ static int lan_send(const struct lanent *e, struct tuya_dev *d, const char *code
     struct tuya_dp *dp = tuya_find_dp(d, code);
     char dps[200];
     if (!dp || !dp->lan_ok || dp->lan_id <= 0) {
-        snprintf(err, errsz, "%s only goes through the cloud", code);
+        snprintf(err, errsz, tr("%s only goes through the cloud"), code);
         return 0;
     }
     snprintf(dps, sizeof(dps), "{\"%d\":%s}", dp->lan_id, value_json);
@@ -756,7 +757,7 @@ static void send_value(struct app *a, struct tuya_dev *d, struct tuya_dp *dp)
         json_quote(dp->str, json, sizeof(json));
     dp->has = true;
     if (!push_job(a, J_CMD, d->id, dp->code, json)) {
-        set_msg(a, true, "Too many commands are waiting");
+        set_msg(a, true, tr("Too many commands are waiting"));
         return;
     }
     hold_value(a, d, dp);
@@ -804,7 +805,7 @@ static void run_scene(struct app *a, const char *id)
     shown = *s;                                                 /* (the worker owns `s` once it is queued) */
     if (!push_scene(a, s)) {
         free(s);
-        set_msg(a, true, "Too many commands are waiting");
+        set_msg(a, true, tr("Too many commands are waiting"));
         return;
     }
     s = &shown;
@@ -824,7 +825,7 @@ static void run_scene(struct app *a, const char *id)
     }
     copy(a->ran_id, sizeof(a->ran_id), s->id);
     a->ran_until = lm_now_ms() + 1500;
-    set_msg(a, false, "Running %s...", s->name);
+    set_msg(a, false, tr("Running %s..."), s->name);
     a->msg_until = lm_now_ms() + 20000;
     a->poll_at = lm_now_ms() + 2500;
 }
@@ -835,14 +836,14 @@ static void run_scene(struct app *a, const char *id)
 static void pretty(const char *code, char *out, size_t n)
 {
     static const char *const names[][2] = {
-        { "switch", "Power" }, { "power", "Power" }, { "power_go", "Clean" }, { "switch_go", "Clean" }, { "switch_charge", "Return to dock" },
-        { "pause", "Pause" }, { "percent_control", "Position" }, { "percent_state", "Position" }, { "position", "Position" },
-        { "electricity_left", "Battery" }, { "battery_percentage", "Battery" }, { "residual_electricity", "Battery" }, { "status", "State" },
-        { "bright_value", "Brightness" }, { "temp_value", "Colour temperature" }, { "suction", "Suction" }, { "mode", "Mode" },
-        { "temp_current", "Temperature" }, { "humidity_value", "Humidity" }, { "child_lock", "Child lock" }, { "seek", "Find the robot" },
-        { "cur_power", "Power" }, { "cur_voltage", "Voltage" }, { "cur_current", "Current" }, { "add_ele", "Energy" },
-        { "va_temperature", "Temperature" }, { "va_humidity", "Humidity" }, { "manual_feed", "Feed" }, { "feed_state", "Feeder" },
-        { "direction_control", "Drive" }, { "chargego", "To the dock" }, { "wall_follow", "Along the walls" }, { "switch_alarm_sound", "Alarm sound" }, { "relay_status", "After a power cut" }, { "light_mode", "Indicator light" },
+        { "switch", N_("Power") }, { "power", N_("Power") }, { "power_go", N_("Clean") }, { "switch_go", N_("Clean") }, { "switch_charge", N_("Return to dock") },
+        { "pause", N_("Pause") }, { "percent_control", N_("Position") }, { "percent_state", N_("Position") }, { "position", N_("Position") },
+        { "electricity_left", N_("Battery") }, { "battery_percentage", N_("Battery") }, { "residual_electricity", N_("Battery") }, { "status", N_("State") },
+        { "bright_value", N_("Brightness") }, { "temp_value", N_("Colour temperature") }, { "suction", N_("Suction") }, { "mode", N_("Mode") },
+        { "temp_current", N_("Temperature") }, { "humidity_value", N_("Humidity") }, { "child_lock", N_("Child lock") }, { "seek", N_("Find the robot") },
+        { "cur_power", N_("Power") }, { "cur_voltage", N_("Voltage") }, { "cur_current", N_("Current") }, { "add_ele", N_("Energy") },
+        { "va_temperature", N_("Temperature") }, { "va_humidity", N_("Humidity") }, { "manual_feed", N_("Feed") }, { "feed_state", N_("Feeder") },
+        { "direction_control", N_("Drive") }, { "chargego", N_("To the dock") }, { "wall_follow", N_("Along the walls") }, { "switch_alarm_sound", N_("Alarm sound") }, { "relay_status", N_("After a power cut") }, { "light_mode", N_("Indicator light") },
     };
     if (!strncmp(code, "switch_usb", 10)) {
         snprintf(out, n, "USB %s", code + 10);
@@ -850,7 +851,7 @@ static void pretty(const char *code, char *out, size_t n)
     }
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (!strcmp(code, names[i][0])) {
-            copy(out, n, names[i][1]);
+            copy(out, n, tr(names[i][1]));
             return;
         }
     copy(out, n, code);
@@ -904,7 +905,7 @@ static void info_text(struct tuya_dev *d, char *out, size_t n)
     size_t o = 0;
     out[0] = 0;
     if (!d->online)
-        o += (size_t)snprintf(out, n, "Offline");
+        o += (size_t)snprintf(out, n, tr("Offline"));
     for (int k = 0; k < d->ndp && d->online && o + 40 < n; k++) {      /* a countdown that runs */
         struct tuya_dp *dp = &d->dp[k];
         char code[48];
@@ -912,7 +913,7 @@ static void info_text(struct tuya_dev *d, char *out, size_t n)
             continue;
         snprintf(code, sizeof(code), "switch%s", dp->code + 9);
         struct tuya_dp *sw = tuya_find_dp(d, code);
-        o += (size_t)snprintf(out + o, n - o, "%s%s in %d min", o ? "   " : "", sw && sw->has && sw->b ? "Off" : "On",
+        o += (size_t)snprintf(out + o, n - o, tr("%s%s in %d min"), o ? "   " : "", sw && sw->has && sw->b ? tr("Off") : tr("On"),
                               LM_MAX((int)(dp->num / countdown_unit(dp) + 0.5), 1));
     }
     for (int i = 0; codes[i] && o + 40 < n; i++) {
@@ -1039,7 +1040,7 @@ static void flow_feed(struct flow *f, int k)
     struct tuya_dp *dp = &f->a->dev[f->dev].dp[k];
     for (int r = 1; r <= 3 && r <= (int)dp->max; r++) {
         char label[16], v[8];
-        snprintf(label, sizeof(label), "Feed %d", r);
+        snprintf(label, sizeof(label), tr("Feed %d"), r);
         snprintf(v, sizeof(v), "%d", r);
         flow_add(f, C_BUTTON, k, lm_font_text_width(label) + 28, label, v);
     }
@@ -1066,7 +1067,7 @@ static void card_controls(struct flow *f)
         else if (!strcmp(dp->code, "control") && dp->nrange <= 4)     /* the blind's open / stop / close */
             flow_choices(f, k);
         else if (!strcmp(dp->code, "mode") && in_range(dp, "chargego"))
-            flow_add(f, C_BUTTON, k, lm_font_text_width("Dock") + 28, "Dock", "chargego");
+            flow_add(f, C_BUTTON, k, lm_font_text_width(tr("Dock")) + 28, tr("Dock"), "chargego");
     }
 }
 
@@ -1082,29 +1083,29 @@ static void vacuum_controls(struct flow *f, bool *done)
     int k;
     for (int i = 0; go[i]; i++)
         if ((k = dp_index(d, go[i])) >= 0 && controllable(&d->dp[k]) && d->dp[k].type == TUYA_BOOL) {
-            struct ctl *c = flow_add(f, C_PUSH, k, 150, "Start cleaning", "Stop cleaning");
+            struct ctl *c = flow_add(f, C_PUSH, k, 150, tr("Start cleaning"), tr("Stop cleaning"));
             (void)c;
             done[k] = true;
             break;
         }
     if ((k = dp_index(d, "pause")) >= 0 && controllable(&d->dp[k]) && d->dp[k].type == TUYA_BOOL) {
-        flow_add(f, C_PUSH, k, 100, "Pause", "Go on");
+        flow_add(f, C_PUSH, k, 100, tr("Pause"), tr("Go on"));
         done[k] = true;
     }
     if ((k = dp_index(d, "switch_charge")) >= 0 && controllable(&d->dp[k]) && d->dp[k].type == TUYA_BOOL) {
-        flow_add(f, C_PUSH, k, 150, "Return to dock", "Stop returning");
+        flow_add(f, C_PUSH, k, 150, tr("Return to dock"), tr("Stop returning"));
         done[k] = true;
     } else if ((k = dp_index(d, "mode")) >= 0 && controllable(&d->dp[k]) && in_range(&d->dp[k], "chargego")) {
-        flow_add(f, C_BUTTON, k, 150, "Return to dock", "chargego");
+        flow_add(f, C_BUTTON, k, 150, tr("Return to dock"), "chargego");
     }
     if ((k = dp_index(d, "power")) >= 0 && controllable(&d->dp[k]) && d->dp[k].type == TUYA_BOOL) {
         flow_toggle(f, k);
         done[k] = true;
     }
-    static const char *const lists[][2] = { { "mode", "Mode" }, { "suction", "Suction" }, { "cistern", "Water" } };
+    static const char *const lists[][2] = { { "mode", N_("Mode") }, { "suction", N_("Suction") }, { "cistern", N_("Water") } };
     for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++)
         if ((k = dp_index(d, lists[i][0])) >= 0 && controllable(&d->dp[k]) && d->dp[k].type == TUYA_ENUM) {
-            flow_line(f, C_LABEL, lists[i][1]);
+            flow_line(f, C_LABEL, tr(lists[i][1]));
             flow_choices(f, k);
             done[k] = true;
         }
@@ -1113,7 +1114,7 @@ static void vacuum_controls(struct flow *f, bool *done)
         static const struct { const char *value; int col, row; } keys[] = {
             { "forward", 1, 0 }, { "turn_left", 0, 1 }, { "stop", 1, 1 }, { "turn_right", 2, 1 }, { "backward", 1, 2 },
         };
-        flow_line(f, C_LABEL, "Drive by hand (hold a button, or an arrow key)");
+        flow_line(f, C_LABEL, tr("Drive by hand (hold a button, or an arrow key)"));
         for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             if (!in_range(dp, keys[i].value))
                 continue;
@@ -1143,7 +1144,7 @@ static void modal_controls(struct flow *f)
         if (controllable(&d->dp[k]) && !done[k])
             left++;
     if (left && f->a->nctl > 0 && f->a->ctl[f->a->nctl - 1].modal && f->a->ctl[f->a->nctl - 1].kind != C_CLOSE)
-        flow_line(f, C_LABEL, "Other settings");
+        flow_line(f, C_LABEL, tr("Other settings"));
     for (int k = 0; k < d->ndp; k++)                            /* the switches together, then the numbers, then the choices */
         if (controllable(&d->dp[k]) && !done[k] && d->dp[k].type == TUYA_BOOL)
             flow_toggle(f, k);
@@ -1176,9 +1177,9 @@ static void modal_controls(struct flow *f)
         const char *what = sw && sw->has && sw->type == TUYA_BOOL ? (sw->b ? "off" : "on") : "over";
         int left = dp->has ? (int)(dp->num / countdown_unit(dp) + 0.5) : 0;
         if (dp->has && dp->num > 0)
-            snprintf(label, sizeof(label), "%s turns %s in %d min", name, what, LM_MAX(left, 1));
+            snprintf(label, sizeof(label), tr("%s turns %s in %d min"), name, what, LM_MAX(left, 1));
         else
-            snprintf(label, sizeof(label), "Turn %s %s after", name, what);
+            snprintf(label, sizeof(label), tr("Turn %s %s after"), name, what);
         flow_line(f, C_LABEL, label);
         for (size_t i = 0; i < sizeof(minutes) / sizeof(minutes[0]); i++) {
             char text[16], v[16];
@@ -1192,14 +1193,14 @@ static void modal_controls(struct flow *f)
             flow_add(f, C_BUTTON, k, lm_font_text_width(text) + 28, text, v);
         }
         if (dp->has && dp->num > 0)
-            flow_add(f, C_BUTTON, k, lm_font_text_width("Cancel") + 28, "Cancel", "0");
+            flow_add(f, C_BUTTON, k, lm_font_text_width(tr("Cancel")) + 28, tr("Cancel"), "0");
     }
     flow_break(f);
-    flow_line(f, C_LABEL, "On the desktop");                    /* the pin: the device's main switch (or the blind's buttons) on the desktop card */
+    flow_line(f, C_LABEL, tr("On the desktop"));                    /* the pin: the device's main switch (or the blind's buttons) on the desktop card */
     {
         char ids[FAV_MAX][FAV_ID_MAX];
         bool pinned = fav_find(ids, fav_load(ids, FAV_MAX), d->id) >= 0;
-        const char *text = pinned ? "Remove it from the desktop" : "Show it on the desktop";
+        const char *text = pinned ? tr("Remove it from the desktop") : tr("Show it on the desktop");
         flow_add(f, C_EDIT, -1, lm_font_text_width(text) + 28, text, "fav");
         struct ctl *pin = f->a->nctl > 0 ? &f->a->ctl[f->a->nctl - 1] : NULL;
         if (pin)
@@ -1213,7 +1214,7 @@ static void modal_controls(struct flow *f)
         if (controllable(&d->dp[k]) || is_countdown(&d->dp[k]))
             continue;
         if (!head)
-            flow_line(f, C_LABEL, "It reports");
+            flow_line(f, C_LABEL, tr("It reports"));
         head = true;
         tuya_dp_text(&d->dp[k], v, sizeof(v));
         pretty(d->dp[k].code, name, sizeof(name));
@@ -1240,11 +1241,11 @@ static void build_actions(struct app *a, struct tuya_dev *d)
             for (int r = 1; r <= 3 && r <= (int)dp->max; r++) {
                 char v[8];
                 snprintf(v, sizeof(v), "%d", r);
-                ACT(k, false, v, "Feed %d", r);
+                ACT(k, false, v, tr("Feed %d"), r);
             }
         } else if (dp->type == TUYA_BOOL && (!strcmp(dp->code, "power_go") || !strcmp(dp->code, "switch_go"))) {
-            ACT(k, false, "true", "Start cleaning");
-            ACT(k, false, "false", "Stop cleaning");
+            ACT(k, false, "true", tr("Start cleaning"));
+            ACT(k, false, "false", tr("Stop cleaning"));
         } else if (dp->type == TUYA_BOOL) {
             ACT(k, false, "true", "%.40s on", name);
             ACT(k, false, "false", "%.40s off", name);
@@ -1257,7 +1258,7 @@ static void build_actions(struct app *a, struct tuya_dev *d)
                 ACT(k, false, dp->range[r], "%.40s", name);
             }
         } else if (!strcmp(dp->code, "mode") && in_range(dp, "chargego")) {
-            ACT(k, false, "chargego", "To the dock");
+            ACT(k, false, "chargego", tr("To the dock"));
         }
     }
 #undef ACT
@@ -1283,11 +1284,11 @@ static void what_text(struct tuya_dev *d, const char *code, const char *value, c
     struct tuya_dp *dp = d ? tuya_find_dp(d, code) : NULL;
     pretty(code, name, sizeof(name));
     if (dp && dp->type == TUYA_BOOL && (!strcmp(code, "power_go") || !strcmp(code, "switch_go")))
-        snprintf(what, n, "%s", !strcmp(value, "true") ? "Start cleaning" : "Stop cleaning");
+        snprintf(what, n, "%s", !strcmp(value, "true") ? tr("Start cleaning") : tr("Stop cleaning"));
     else if (dp && dp->type == TUYA_BOOL)
         snprintf(what, n, "%.40s %s", name, !strcmp(value, "toggle") ? "toggle" : !strcmp(value, "true") ? "on" : "off");
     else if (dp && dp->type == TUYA_INT && !strcmp(code, "manual_feed"))
-        snprintf(what, n, "Feed %.10s", value);
+        snprintf(what, n, tr("Feed %.10s"), value);
     else if (dp && dp->type == TUYA_INT) {
         struct tuya_dp v = *dp;
         char num[40];
@@ -1389,7 +1390,8 @@ static void schedule_controls(struct flow *f)
         build_actions(a, d);
     } else {
         a->nacts = 1;
-        a->acts[0] = (struct sact){ .dp = -1, .value = "run", .label = "Run the scene" };
+        a->acts[0] = (struct sact){ .dp = -1, .value = "run" };
+        snprintf(a->acts[0].label, sizeof(a->acts[0].label), "%s", tr("Run the scene"));
     }
     if (!a->nacts)
         return;                                                 /* nothing a rule could tell it */
@@ -1398,9 +1400,9 @@ static void schedule_controls(struct flow *f)
         s->dp = -1;
         s->is_int = false;
         memcpy(s->value, a->rules[a->ed.rule].value, sizeof(s->value));
-        copy(s->label, sizeof(s->label), "As it is");
+        copy(s->label, sizeof(s->label), tr("As it is"));
     }
-    flow_line(f, C_LABEL, "Timetable (while this computer is on)");
+    flow_line(f, C_LABEL, tr("Timetable (while this computer is on)"));
     for (int i = 0; i < a->nrules; i++) {
         char text[160], v[16];
         if (!rule_for(a, d, &a->rules[i]))
@@ -1413,17 +1415,17 @@ static void schedule_controls(struct flow *f)
         if (below)
             f->cy += 24;
         snprintf(v, sizeof(v), "tog:%d", i);
-        modal_ctl(f, C_EDIT, -1, (struct box){ f->x1 - btns, f->cy, 48, 24 }, a->rules[i].on ? "On" : "Off", v, a->rules[i].on);
+        modal_ctl(f, C_EDIT, -1, (struct box){ f->x1 - btns, f->cy, 48, 24 }, a->rules[i].on ? tr("On") : tr("Off"), v, a->rules[i].on);
         snprintf(v, sizeof(v), "ed:%d", i);
-        modal_ctl(f, C_EDIT, -1, (struct box){ f->x1 - 62 - 6 - 56, f->cy, 56, 24 }, "Edit", v, editing);
+        modal_ctl(f, C_EDIT, -1, (struct box){ f->x1 - 62 - 6 - 56, f->cy, 56, 24 }, tr("Edit"), v, editing);
         snprintf(v, sizeof(v), "del:%d", i);
-        modal_ctl(f, C_EDIT, -1, (struct box){ f->x1 - 62, f->cy, 62, 24 }, "Delete", v, false);
+        modal_ctl(f, C_EDIT, -1, (struct box){ f->x1 - 62, f->cy, 62, 24 }, tr("Delete"), v, false);
         f->cy += 30;
         if (editing) {
             f->cx = f->x0;
             f->used = false;
             a->ed.y0 = f->cy - (below ? 54 : 30);
-            flow_line(f, C_LABEL, "Change this time");
+            flow_line(f, C_LABEL, tr("Change this time"));
             schedule_form(f);
             a->ed.y1 = f->cy;
             f->cy += 6;
@@ -1432,7 +1434,7 @@ static void schedule_controls(struct flow *f)
     f->cx = f->x0;
     f->used = false;
     if (!a->ed.open) {
-        flow_add(f, C_EDIT, -1, lm_font_text_width("Add a time...") + 28, "Add a time...", "add");
+        flow_add(f, C_EDIT, -1, lm_font_text_width(tr("Add a time...")) + 28, tr("Add a time..."), "add");
         flow_break(f);
     } else if (a->ed.rule < 0) {
         a->ed.y0 = f->cy;
@@ -1447,50 +1449,50 @@ static void schedule_form(struct flow *f)
     struct app *a = f->a;
     bool d = f->dev >= 0;                                       /* a device's rule says what to tell it, a scene's does not */
     char text[200];
-    static const char *const day[7] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+    static const char *const day[7] = { N_("Mon"), N_("Tue"), N_("Wed"), N_("Thu"), N_("Fri"), N_("Sat"), N_("Sun") };
     static const char *const step[4][2] = { { "h-", "- 1 h" }, { "h+", "+ 1 h" }, { "m-", "- 5 min" }, { "m+", "+ 5 min" } };
     static const char *const ostep[4][2] = { { "o:-30", "- 30 min" }, { "o:-5", "- 5 min" }, { "o:5", "+ 5 min" }, { "o:30", "+ 30 min" } };
-    static const char *const kinds[4][2] = { { "k:0", "At a time" }, { "k:1", "At sunrise" }, { "k:2", "At sunset" }, { "k:3", "Cheapest hours" } };
+    static const char *const kinds[4][2] = { { "k:0", N_("At a time") }, { "k:1", N_("At sunrise") }, { "k:2", N_("At sunset") }, { "k:3", N_("Cheapest hours") } };
     for (int i = 0; i < (d ? 4 : 3); i++) {                     /* (a scene runs once: it has no "off" for the end of the cheap hours) */
-        struct ctl *c = flow_add(f, C_EDIT, -1, lm_font_text_width(kinds[i][1]) + 28, kinds[i][1], kinds[i][0]);
+        struct ctl *c = flow_add(f, C_EDIT, -1, lm_font_text_width(tr(kinds[i][1])) + 28, tr(kinds[i][1]), kinds[i][0]);
         if (c)
             c->lit = i == a->ed.kind;
     }
     flow_break(f);
     if (a->ed.kind == 0) {
-        snprintf(text, sizeof(text), "At %02d:%02d", a->ed.hour, a->ed.min);
+        snprintf(text, sizeof(text), tr("At %02d:%02d"), a->ed.hour, a->ed.min);
         flow_line(f, C_TEXT, text);
         f->cy += 4;
         for (int i = 0; i < 4; i++)
             flow_add(f, C_EDIT, -1, lm_font_text_width(step[i][1]) + 24, step[i][1], step[i][0]);
     } else if (a->ed.kind == 3) {
         static const char *const cstep[4][2] = { { "c:-60", "- 1 h" }, { "c:60", "+ 1 h" }, { "c:-15", "- 15 min" }, { "c:15", "+ 15 min" } };
-        static const char *const wstep[4][2] = { { "f:-60", "From - 1 h" }, { "f:60", "From + 1 h" }, { "u:-60", "Until - 1 h" }, { "u:60", "Until + 1 h" } };
+        static const char *const wstep[4][2] = { { "f:-60", N_("From - 1 h") }, { "f:60", N_("From + 1 h") }, { "u:-60", N_("Until - 1 h") }, { "u:60", N_("Until + 1 h") } };
         struct sched_rule probe = { .cheap = a->ed.block ? 2 : 1, .cmin = a->ed.cmin, .from = a->ed.from, .to = a->ed.to, .days = a->ed.days ? a->ed.days : 0x7f };
         char at[80], runs[96];
         bool later;
         sched_time_text(&probe, at, sizeof(at));
-        snprintf(text, sizeof(text), "The %s", at);
+        snprintf(text, sizeof(text), tr("The %s"), at);
         flow_line(f, C_TEXT, text);
         f->cy += 4;
         for (int i = 0; i < 4; i++)
             flow_add(f, C_EDIT, -1, lm_font_text_width(cstep[i][1]) + 24, cstep[i][1], cstep[i][0]);
-        struct ctl *c = flow_add(f, C_EDIT, -1, lm_font_text_width("In one go") + 28, "In one go", "blk");
+        struct ctl *c = flow_add(f, C_EDIT, -1, lm_font_text_width(tr("In one go")) + 28, tr("In one go"), "blk");
         if (c)
             c->lit = a->ed.block;
         flow_break(f);
         for (int i = 0; i < 4; i++)
-            flow_add(f, C_EDIT, -1, lm_font_text_width(wstep[i][1]) + 24, wstep[i][1], wstep[i][0]);
+            flow_add(f, C_EDIT, -1, lm_font_text_width(tr(wstep[i][1])) + 24, tr(wstep[i][1]), wstep[i][0]);
         flow_break(f);
         cheap_runs(&probe, runs, sizeof(runs), &later);
         if (runs[0])
-            snprintf(text, sizeof(text), "%s by the price: %s", later ? "Next" : "This time", runs);
+            snprintf(text, sizeof(text), tr("%s by the price: %s"), later ? tr("Next") : tr("This time"), runs);
         else if (sp_busy(&g_spot))
-            snprintf(text, sizeof(text), "Fetching the exchange's prices...");
+            snprintf(text, sizeof(text), tr("Fetching the exchange's prices..."));
         else
-            snprintf(text, sizeof(text), "The prices of those hours are not out yet (about 14:00 the day before)");
+            snprintf(text, sizeof(text), tr("The prices of those hours are not out yet (about 14:00 the day before)"));
         flow_line(f, C_TEXT, text);
-        flow_line(f, C_TEXT, "On in the cheap units, off after each run of them.");
+        flow_line(f, C_TEXT, tr("On in the cheap units, off after each run of them."));
     } else {
         struct sched_rule probe = { .sun = a->ed.kind, .offset = a->ed.offset };
         char at[48], hint[64] = "";
@@ -1499,32 +1501,32 @@ static void schedule_form(struct flow *f)
         char place[64];
         sched_time_text(&probe, at, sizeof(at));
         if (sched_minute(&probe, time(NULL), &due))
-            snprintf(hint, sizeof(hint), ", today %02d:%02d", due / 60, due % 60);
+            snprintf(hint, sizeof(hint), tr(", today %02d:%02d"), due / 60, due % 60);
         else if (!sun_place(&lat, &lon, place, sizeof(place)))
-            snprintf(hint, sizeof(hint), " - the place is not known");
-        snprintf(text, sizeof(text), "At %s%s", at, hint);
+            snprintf(hint, sizeof(hint), tr(" - the place is not known"));
+        snprintf(text, sizeof(text), tr("At %s%s"), at, hint);
         flow_line(f, C_TEXT, text);
         f->cy += 4;
         for (int i = 0; i < 4; i++)
             flow_add(f, C_EDIT, -1, lm_font_text_width(ostep[i][1]) + 24, ostep[i][1], ostep[i][0]);
         if (sun_place(&lat, &lon, place, sizeof(place))) {
             flow_break(f);
-            snprintf(text, sizeof(text), "Place: %.2f %c %.2f %c (%s)", lat < 0 ? -lat : lat, lat < 0 ? 'S' : 'N', lon < 0 ? -lon : lon, lon < 0 ? 'W' : 'E', place);
+            snprintf(text, sizeof(text), tr("Place: %.2f %c %.2f %c (%s)"), lat < 0 ? -lat : lat, lat < 0 ? 'S' : 'N', lon < 0 ? -lon : lon, lon < 0 ? 'W' : 'E', place);
             flow_line(f, C_TEXT, text);
         } else {
             flow_break(f);
-            flow_line(f, C_TEXT, "Tell the place with: mellagui-smart --place LAT LON");
+            flow_line(f, C_TEXT, tr("Tell the place with: mellagui-smart --place LAT LON"));
         }
     }
     flow_break(f);
     for (int i = 0; i < 7; i++) {
         char v[4] = { 'd', (char)('0' + i), 0 };
-        struct ctl *c = flow_add(f, C_EDIT, -1, 46, day[i], v);
+        struct ctl *c = flow_add(f, C_EDIT, -1, 46, tr(day[i]), v);
         if (c)
             c->lit = a->ed.days & (1u << i);
     }
-    flow_add(f, C_EDIT, -1, lm_font_text_width("Weekdays") + 24, "Weekdays", "dw");
-    flow_add(f, C_EDIT, -1, lm_font_text_width("Every day") + 24, "Every day", "da");
+    flow_add(f, C_EDIT, -1, lm_font_text_width(tr("Weekdays")) + 24, tr("Weekdays"), "dw");
+    flow_add(f, C_EDIT, -1, lm_font_text_width(tr("Every day")) + 24, tr("Every day"), "da");
     flow_break(f);
     a->ed.action = LM_CLAMP(a->ed.action, 0, a->nacts - 1);
     for (int i = 0; d && i < a->nacts; i++) {
@@ -1540,8 +1542,8 @@ static void schedule_form(struct flow *f)
         (void)c;
         flow_break(f);
     }
-    flow_add(f, C_EDIT, -1, 80, "Save", "save");
-    flow_add(f, C_EDIT, -1, 80, "Cancel", "cancel");
+    flow_add(f, C_EDIT, -1, 80, tr("Save"), "save");
+    flow_add(f, C_EDIT, -1, 80, tr("Cancel"), "cancel");
     flow_break(f);
 }
 
@@ -1558,23 +1560,23 @@ static void scene_view_controls(struct flow *f)
 {
     struct app *a = f->a;
     const struct scene *s = &a->scene[scene_find(a->scene, a->nscene, a->view_scene)];
-    scene_button(f, "Run now", "s:run", false);
-    scene_button(f, "Change...", "s:change", false);
-    flow_line(f, C_LABEL, "What it does");
+    scene_button(f, tr("Run now"), "s:run", false);
+    scene_button(f, tr("Change..."), "s:change", false);
+    flow_line(f, C_LABEL, tr("What it does"));
     for (int i = 0; i < s->n; i++) {
         struct tuya_dev *d = find_dev(a, s->act[i].dev);
         char what[80], line[200];
         what_text(d, s->act[i].code, s->act[i].value, what, sizeof(what));
-        snprintf(line, sizeof(line), "%s: %s%s", d ? d->name : "A device that is gone", what, d && !d->online ? " (offline now)" : "");
+        snprintf(line, sizeof(line), "%s: %s%s", d ? d->name : tr("A device that is gone"), what, d && !d->online ? tr(" (offline now)") : "");
         flow_line(f, C_TEXT, line);
     }
-    flow_line(f, C_LABEL, "On the desktop");
-    scene_button(f, s->desk ? "A button on the desktop card" : "Not on the desktop card", "s:desk", s->desk);
+    flow_line(f, C_LABEL, tr("On the desktop"));
+    scene_button(f, s->desk ? tr("A button on the desktop card") : tr("Not on the desktop card"), "s:desk", s->desk);
     flow_break(f);
     schedule_controls(f);
     flow_break(f);
     f->cy += 14;
-    scene_button(f, a->del_sure ? "Really delete it?" : "Delete this scene", "s:del", a->del_sure);
+    scene_button(f, a->del_sure ? tr("Really delete it?") : tr("Delete this scene"), "s:del", a->del_sure);
     flow_break(f);
 }
 
@@ -1585,13 +1587,13 @@ static const char *action_word(const struct tuya_dev *d, const struct sact *s)
 {
     const struct tuya_dp *dp = &d->dp[s->dp];
     if (s->is_int)
-        return "Set";
+        return tr("Set");
     if (dp->type != TUYA_BOOL)
         return s->label;
     bool on = !strcmp(s->value, "true");
     if (!strcmp(dp->code, "power_go") || !strcmp(dp->code, "switch_go"))
-        return on ? "Start cleaning" : "Stop cleaning";
-    return !strcmp(s->value, "toggle") ? "Toggle" : on ? "On" : "Off";
+        return on ? tr("Start cleaning") : tr("Stop cleaning");
+    return !strcmp(s->value, "toggle") ? tr("Toggle") : on ? tr("On") : tr("Off");
 }
 
 /* The editor: the name, and for every device what the scene can tell it (a button per thing, lit = chosen, nothing lit = left alone). */
@@ -1599,14 +1601,14 @@ static void editor_controls(struct flow *f)
 {
     struct app *a = f->a;
     const struct scene *s = &a->sed.s;
-    flow_line(f, C_LABEL, "Name");
+    flow_line(f, C_LABEL, tr("Name"));
     flow_add(f, C_NAME, -1, f->x1 - f->x0, "", NULL);
     flow_break(f);
-    scene_button(f, "Take the current state", "x:current", false);
-    scene_button(f, s->desk ? "A button on the desktop card" : "Not on the desktop card", "x:desk", s->desk);
+    scene_button(f, tr("Take the current state"), "x:current", false);
+    scene_button(f, s->desk ? tr("A button on the desktop card") : tr("Not on the desktop card"), "x:desk", s->desk);
     flow_break(f);
-    flow_line(f, C_LABEL, "What it does");
-    flow_line(f, C_TEXT, "Press what it should do. Nothing lit: left alone.");
+    flow_line(f, C_LABEL, tr("What it does"));
+    flow_line(f, C_TEXT, tr("Press what it should do. Nothing lit: left alone."));
     f->cy += 8;
     int x0 = f->x0;
     for (int i = 0; i < a->ndev; i++) {
@@ -1812,7 +1814,7 @@ static void build_layout(struct app *a)
         struct flow f = { .a = a, .dev = i, .x0 = cx + 12, .x1 = cx + cw - 12, .cx = cx + 12, .cy = cy + 54 };
         card_controls(&f);
         flow_break(&f);
-        add_ctl(a, C_DETAILS, i, -1, (struct box){ cx + cw - 12 - 68, cy + 8, 68, 22 }, "Details", NULL);
+        add_ctl(a, C_DETAILS, i, -1, (struct box){ cx + cw - 12 - 68, cy + 8, 68, 22 }, tr("Details"), NULL);
         a->card[i] = (struct box){ cx, cy, cw, f.cy + 6 - cy };
         ybot[col] = f.cy + 6 + 10;
     }
@@ -1846,11 +1848,11 @@ static void build_layout(struct app *a)
     for (int i = first; i < a->nctl; i++)                       /* what is scrolled out of the view is not there */
         a->ctl[i].hidden = a->ctl[i].b.y < ctop || a->ctl[i].b.y + a->ctl[i].b.h > top + mh - 6;
     if (a->sed.open) {                                          /* the editor's two buttons are in its head, always in sight */
-        modal_ctl(&f, C_EDIT, -1, (struct box){ mx + mw - 16 - 70 - 8 - 62, top + 12, 62, 24 }, "Save", "x:save", false);
-        modal_ctl(&f, C_EDIT, -1, (struct box){ mx + mw - 16 - 70, top + 12, 70, 24 }, "Cancel", "x:cancel", false);
+        modal_ctl(&f, C_EDIT, -1, (struct box){ mx + mw - 16 - 70 - 8 - 62, top + 12, 62, 24 }, tr("Save"), "x:save", false);
+        modal_ctl(&f, C_EDIT, -1, (struct box){ mx + mw - 16 - 70, top + 12, 70, 24 }, tr("Cancel"), "x:cancel", false);
         return;
     }
-    struct ctl *c = add_ctl(a, C_CLOSE, f.dev, -1, (struct box){ mx + mw - 16 - 60, top + 12, 60, 24 }, "Close", NULL);
+    struct ctl *c = add_ctl(a, C_CLOSE, f.dev, -1, (struct box){ mx + mw - 16 - 60, top + 12, 60, 24 }, tr("Close"), NULL);
     if (c)
         c->modal = true;
 }
@@ -2023,13 +2025,13 @@ static void smart_rail(const struct app *a, struct wlrail *L)
     L->y0 = 0;
     L->y1 = a->win.bh > 0 ? a->win.bh - FOOT_H : 400;
     L->n = R_N;
-    L->it[R_REFRESH] = (struct wlrail_item){ .tip = "Ask the devices again  F5", .icon = wlrail_ic_reload, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit,
+    L->it[R_REFRESH] = (struct wlrail_item){ .tip = tr("Ask the devices again  F5"), .icon = wlrail_ic_reload, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit,
                                              .show = true, .idle = idle };
-    L->it[R_SCENE] = (struct wlrail_item){ .tip = "New scene  N", .icon = wlrail_ic_new, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit,
+    L->it[R_SCENE] = (struct wlrail_item){ .tip = tr("New scene  N"), .icon = wlrail_ic_new, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit,
                                            .show = true, .idle = idle || !a->loaded };
-    L->it[R_PRICE] = (struct wlrail_item){ .tip = a->price_card ? "Take the electricity price card away  E" : "Electricity price on the desktop  E", .icon = ic_price,
+    L->it[R_PRICE] = (struct wlrail_item){ .tip = a->price_card ? tr("Take the electricity price card away  E") : tr("Electricity price on the desktop  E"), .icon = ic_price,
                                            .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit, .show = true, .idle = idle, .lit = a->price_card };
-    L->it[R_ACCOUNT] = (struct wlrail_item){ .tip = a->confirm_logout ? "Stay logged in" : "Log out...", .icon = ic_logout,
+    L->it[R_ACCOUNT] = (struct wlrail_item){ .tip = a->confirm_logout ? tr("Stay logged in") : tr("Log out..."), .icon = ic_logout,
                                              .base = a->confirm_logout ? lm_theme.btn_red : lm_theme.btn_slate,
                                              .lite = a->confirm_logout ? lm_theme.btn_red_lit : lm_theme.btn_slate_lit,
                                              .show = true, .idle = idle, .lit = a->confirm_logout, .bottom = true };
@@ -2133,17 +2135,17 @@ static void paint_login(struct app *a)
     struct wlwin *w = &a->win;
     int tw = w->bw - 48;
     if (a->view == V_LOGIN) {
-        int y = wrap_text(w, 24, HEAD_H + 10, tw, "Log in once with the Smart Life app on your phone. Your password is not asked for here.", lm_theme.text);
-        y = wrap_text(w, 24, y + 8, tw, "1. In the app: Me > Settings (the gear) > Account and Security > User Code.", lm_theme.text_dim);
-        y = wrap_text(w, 24, y + 2, tw, "2. Type that code here and press Enter.", lm_theme.text_dim);
-        wrap_text(w, 24, y + 2, tw, "3. Scan the QR code that appears with the app.", lm_theme.text_dim);
+        int y = wrap_text(w, 24, HEAD_H + 10, tw, tr("Log in once with the Smart Life app on your phone. Your password is not asked for here."), lm_theme.text);
+        y = wrap_text(w, 24, y + 8, tw, tr("1. In the app: Me > Settings (the gear) > Account and Security > User Code."), lm_theme.text_dim);
+        y = wrap_text(w, 24, y + 2, tw, tr("2. Type that code here and press Enter."), lm_theme.text_dim);
+        wrap_text(w, 24, y + 2, tw, tr("3. Scan the QR code that appears with the app."), lm_theme.text_dim);
         struct box f = login_field(a);
-        wlwin_text(w, f.x, f.y - 20, "User code", 1, lm_theme.text, 0);
+        wlwin_text(w, f.x, f.y - 20, tr("User code"), 1, lm_theme.text, 0);
         wlwin_fill(w, f.x - 1, f.y - 1, f.w + 2, f.h + 2, lm_theme.accent);
         wlwin_fill(w, f.x, f.y, f.w, f.h, lm_theme.field);
         wlwin_text(w, f.x + 8, f.y + 7, a->code, 1, lm_theme.text, f.w - 20);
         wlwin_fill(w, f.x + 8 + lm_font_text_width(a->code), f.y + 7, 2, LM_FONT_H, lm_theme.accent);
-        button(w, login_go(a), a->qr_busy ? "Asking..." : "Show QR code", in(a->px, a->py, login_go(a)), T_GREEN);
+        button(w, login_go(a), a->qr_busy ? tr("Asking...") : tr("Show QR code"), in(a->px, a->py, login_go(a)), T_GREEN);
         return;
     }
     int top = HEAD_H + 8, room_h = w->bh - FOOT_H - 48 - top - 44, room_w = w->bw - 48;
@@ -2155,9 +2157,9 @@ static void paint_login(struct app *a)
         for (int x = 0; x < a->qr.size; x++)
             if (qr_dark(&a->qr, x, y))
                 wlwin_fill(w, qx + (x + 4) * scale, qy + (y + 4) * scale, scale, scale, 0x000000);
-    int y = wrap_text(w, 24, qy + side + 10, tw, "Scan this with the Smart Life app (the scan button at the top right of its home screen) and confirm there.", lm_theme.text);
-    wlwin_text(w, 24, y + 2, "Waiting for the scan...", 1, lm_theme.text_dim, tw);
-    button(w, qr_back(a), "Back", in(a->px, a->py, qr_back(a)), T_SLATE);
+    int y = wrap_text(w, 24, qy + side + 10, tw, tr("Scan this with the Smart Life app (the scan button at the top right of its home screen) and confirm there."), lm_theme.text);
+    wlwin_text(w, 24, y + 2, tr("Waiting for the scan..."), 1, lm_theme.text_dim, tw);
+    button(w, qr_back(a), tr("Back"), in(a->px, a->py, qr_back(a)), T_SLATE);
 }
 
 /* A filled arrow (or the stop square) in the middle of a button of the driving cross. */
@@ -2318,7 +2320,7 @@ static void paint_devices(struct app *a)
     build_layout(a);
     bool live = !modal_open(a) && a->py >= HEAD_H && a->py < w->bh - FOOT_H;
     if (!a->ndev)
-        wlwin_text(w, 24, HEAD_H + 16, a->loaded ? "This account has no devices." : "Asking for the devices...", 1, lm_theme.text_dim, w->bw - 48);
+        wlwin_text(w, 24, HEAD_H + 16, a->loaded ? tr("This account has no devices.") : tr("Asking for the devices..."), 1, lm_theme.text_dim, w->bw - 48);
     for (int i = 0; i < a->ndev; i++) {
         struct tuya_dev *d = &a->dev[i];
         struct box c = a->card[i];
@@ -2333,7 +2335,7 @@ static void paint_devices(struct app *a)
         rbox(w, c, 8, lm_theme.card);
         wlwin_text(w, c.x + 12, c.y + 10, d->name, 1, d->online ? lm_theme.text : lm_theme.text_dim, c.w - 172);
         if (d->online && lan_lookup(a, d->id, NULL))             /* heard in this network: its commands do not go round by the cloud */
-            wlwin_text(w, c.x + c.w - 12 - 68 - 8 - lm_font_text_width("local"), c.y + 11, "local", 1, lm_theme.ok, 0);
+            wlwin_text(w, c.x + c.w - 12 - 68 - 8 - lm_font_text_width(tr("local")), c.y + 11, tr("local"), 1, lm_theme.ok, 0);
         char info[300];
         info_text(d, info, sizeof(info));
         wlwin_text(w, c.x + 12, c.y + 30, info[0] ? info : d->product, 1, d->online ? lm_theme.text_dim : lm_theme.alert, c.w - 24);
@@ -2374,12 +2376,12 @@ static void paint_modal(struct app *a)
     char info[300], count[40];
     const char *title;
     if (a->sed.open) {
-        title = a->sed.is_new ? "New scene" : "Change the scene";
-        snprintf(info, sizeof(info), "%d thing%s to do", a->sed.s.n, a->sed.s.n == 1 ? "" : "s");
+        title = a->sed.is_new ? tr("New scene") : tr("Change the scene");
+        snprintf(info, sizeof(info), trn("%d thing to do", "%d things to do", a->sed.s.n), a->sed.s.n);
     } else if (at >= 0) {
         title = a->scene[at].name;
-        snprintf(count, sizeof(count), "%d thing%s to do", a->scene[at].n, a->scene[at].n == 1 ? "" : "s");
-        snprintf(info, sizeof(info), "A scene, %s", count);
+        snprintf(count, sizeof(count), trn("%d thing to do", "%d things to do", a->scene[at].n), a->scene[at].n);
+        snprintf(info, sizeof(info), tr("A scene, %s"), count);
     } else {
         title = d->name;
         info_text(d, info, sizeof(info));
@@ -2425,17 +2427,17 @@ static void paint(struct wlwin *w)
             online += a->dev[i].online;
             local += a->dev[i].online && lan_lookup(a, a->dev[i].id, NULL);
         }
-        snprintf(title, sizeof(title), "%s", a->username[0] ? a->username : "Smart home");
-        int o = snprintf(sub, sizeof(sub), "%d device%s", a->ndev, a->ndev == 1 ? "" : "s");
+        snprintf(title, sizeof(title), "%s", a->username[0] ? a->username : tr("Smart home"));
+        int o = snprintf(sub, sizeof(sub), trn("%d device", "%d devices", a->ndev), a->ndev);
         if (a->loaded && a->ndev)
-            o += snprintf(sub + o, sizeof(sub) - (size_t)o, ", %d online", online);
+            o += snprintf(sub + o, sizeof(sub) - (size_t)o, tr(", %d online"), online);
         if (local)
-            o += snprintf(sub + o, sizeof(sub) - (size_t)o, ", %d in this network", local);
+            o += snprintf(sub + o, sizeof(sub) - (size_t)o, tr(", %d in this network"), local);
         if (a->poll_busy)
-            snprintf(sub + o, sizeof(sub) - (size_t)o, "   asking...");
+            snprintf(sub + o, sizeof(sub) - (size_t)o, "   %s", tr("asking..."));
     } else {
-        snprintf(title, sizeof(title), "Smart Life account");
-        snprintf(sub, sizeof(sub), "not logged in");
+        snprintf(title, sizeof(title), tr("Smart Life account"));
+        snprintf(sub, sizeof(sub), tr("not logged in"));
     }
     wlwin_text(w, PAD, 6, title, 1, lm_theme.accent, w->bw - 2 * PAD);
     wlwin_text(w, PAD, 26, sub, 1, lm_theme.text_dim, w->bw - 2 * PAD);
@@ -2444,17 +2446,20 @@ static void paint(struct wlwin *w)
     int foot_w = w->bw - 2 * PAD - (a->view == V_DEVICES && a->confirm_logout ? 176 : 0);
     if (a->view == V_DEVICES && a->confirm_logout) {
         char q[160];
-        snprintf(q, sizeof(q), "Log out%s%s?", a->username[0] ? " of " : "", a->username);
+        if (a->username[0])
+            snprintf(q, sizeof(q), tr("Log out of %s?"), a->username);
+        else
+            snprintf(q, sizeof(q), "%s", tr("Log out?"));
         wlwin_text(w, PAD, sy + 7, q, 1, lm_theme.caution, foot_w);
-        button(w, btn_logout(a), "Log out", in(a->px, a->py, btn_logout(a)), T_RED);
-        button(w, btn_cancel(a), "Cancel", in(a->px, a->py, btn_cancel(a)), T_GREY);
+        button(w, btn_logout(a), tr("Log out"), in(a->px, a->py, btn_logout(a)), T_RED);
+        button(w, btn_cancel(a), tr("Cancel"), in(a->px, a->py, btn_cancel(a)), T_GREY);
     } else if (a->msg[0]) {
         wlwin_text(w, PAD, sy + 7, a->msg, 1, a->msg_err ? lm_theme.error : lm_theme.caution, foot_w);
     } else {
-        const char *hint = a->view == V_DEVICES ? "Click a card to open it, drag it to move it   N new scene   F5 asks again" : "Esc closes";
+        const char *hint = a->view == V_DEVICES ? tr("Click a card to open it, drag it to move it   N new scene   F5 asks again") : tr("Esc closes");
         for (int i = 0; i < a->nctl; i++)
             if (a->ctl[i].kind == C_SCENE && !modal_open(a) && in(a->px, a->py, a->ctl[i].b))
-                hint = "Click runs it   Right click: its times, change, delete";
+                hint = tr("Click runs it   Right click: its times, change, delete");
         wlwin_text(w, PAD, sy + 7, hint, 1, lm_theme.text_dim, foot_w);
     }
     if (a->view == V_DEVICES)
@@ -2473,14 +2478,14 @@ static void paint(struct wlwin *w)
 static void start_qr(struct app *a)
 {
     if (!a->code[0]) {
-        set_msg(a, true, "Type the user code first");
+        set_msg(a, true, tr("Type the user code first"));
         return;
     }
     if (a->qr_busy)
         return;
     if (push_job(a, J_QR_START, a->code, NULL, NULL)) {
         a->qr_busy = true;
-        set_msg(a, false, "Asking for a login code...");
+        set_msg(a, false, tr("Asking for a login code..."));
     }
 }
 
@@ -2516,7 +2521,7 @@ static void slider_set(struct app *a, const struct ctl *c)
 static void rules_changed(struct app *a)
 {
     if (!sched_save(a->rules, a->nrules))
-        set_msg(a, true, "The timetable could not be saved");
+        set_msg(a, true, tr("The timetable could not be saved"));
     sched_spawn_background();                                   /* (it ends by itself when another one runs or no rule is on) */
 }
 
@@ -2536,7 +2541,7 @@ static void open_editor(struct app *a, const char *id)
 {
     int at = id ? scene_find(a->scene, a->nscene, id) : -1;
     if (at < 0 && a->nscene >= SCENE_MAX) {
-        set_msg(a, true, "There is no room for more scenes");
+        set_msg(a, true, tr("There is no room for more scenes"));
         return;
     }
     close_modal(a);
@@ -2570,17 +2575,17 @@ static void editor_save(struct app *a)
     for (size_t n = strlen(s.name); n && s.name[n - 1] == ' '; n--)
         s.name[n - 1] = 0;
     if (!s.name[0]) {
-        set_msg(a, true, "Give the scene a name");
+        set_msg(a, true, tr("Give the scene a name"));
         return;
     }
     if (!s.n) {
-        set_msg(a, true, "Press what the scene should do first");
+        set_msg(a, true, tr("Press what the scene should do first"));
         return;
     }
     int at = a->sed.is_new ? -1 : scene_find(a->scene, a->nscene, s.id);
     if (at < 0) {
         if (a->nscene >= SCENE_MAX) {
-            set_msg(a, true, "There is no room for more scenes");
+            set_msg(a, true, tr("There is no room for more scenes"));
             return;
         }
         scene_new_id(a->scene, a->nscene, s.id, sizeof(s.id));
@@ -2588,9 +2593,9 @@ static void editor_save(struct app *a)
     }
     a->scene[at] = s;
     if (!scene_save(a->scene, a->nscene))
-        set_msg(a, true, "The scenes could not be saved");
+        set_msg(a, true, tr("The scenes could not be saved"));
     else
-        set_msg(a, false, "Saved the scene %s", s.name);
+        set_msg(a, false, tr("Saved the scene %s"), s.name);
     open_scene(a, s.id);
 }
 
@@ -2621,9 +2626,9 @@ static void editor_current(struct app *a)
         }
     }
     if (full)
-        set_msg(a, true, "Only %d things fit in a scene", s->n);
+        set_msg(a, true, tr("Only %d things fit in a scene"), s->n);
     else
-        set_msg(a, false, "Taken: %d thing%s. Press a lit button to leave that one alone.", s->n, s->n == 1 ? "" : "s");
+        set_msg(a, false, trn("Taken: %d thing. Press a lit button to leave that one alone.", "Taken: %d things. Press a lit button to leave that one alone.", s->n), s->n);
 }
 
 static void editor_press(struct app *a, const struct ctl *c, const char *v)
@@ -2660,7 +2665,7 @@ static void editor_press(struct app *a, const struct ctl *c, const char *v)
         else if (!strcmp(code, "percent_control"))
             scene_act_remove(s, d->id, "control");
         if (!scene_act_set(s, d->id, code, value))
-            set_msg(a, true, "Only %d things fit in a scene", SCENE_ACTS);
+            set_msg(a, true, tr("Only %d things fit in a scene"), SCENE_ACTS);
     }
 }
 
@@ -2689,7 +2694,7 @@ static void scene_view_press(struct app *a, const char *v)
     } else if (!strcmp(v, "desk")) {
         a->scene[at].desk = !a->scene[at].desk;
         if (!scene_save(a->scene, a->nscene))
-            set_msg(a, true, "The scenes could not be saved");
+            set_msg(a, true, tr("The scenes could not be saved"));
     } else if (!strcmp(v, "del")) {
         if (!sure) {
             a->del_sure = true;
@@ -2703,11 +2708,11 @@ static void scene_view_press(struct app *a, const char *v)
             a->nrules = left;
             rules_changed(a);
         }
-        set_msg(a, false, "Deleted the scene %s", a->scene[at].name);
+        set_msg(a, false, tr("Deleted the scene %s"), a->scene[at].name);
         memmove(&a->scene[at], &a->scene[at + 1], sizeof(a->scene[0]) * (size_t)(a->nscene - at - 1));
         a->nscene--;
         if (!scene_save(a->scene, a->nscene))
-            set_msg(a, true, "The scenes could not be saved");
+            set_msg(a, true, tr("The scenes could not be saved"));
         close_modal(a);
     }
 }
@@ -2731,7 +2736,7 @@ static void press_edit(struct app *a, const struct ctl *c)
         char ids[FAV_MAX][FAV_ID_MAX];
         bool pinned = fav_find(ids, fav_load(ids, FAV_MAX), d->id) >= 0;
         if (!fav_set(d->id, !pinned))
-            set_msg(a, true, "Only eight devices fit on the desktop card");
+            set_msg(a, true, tr("Only eight devices fit on the desktop card"));
         return;
     }
     if (!strncmp(v, "ed:", 3) && n >= 0 && n < a->nrules) {
@@ -2825,16 +2830,16 @@ static void press_edit(struct app *a, const struct ctl *c)
     } else if (!strcmp(v, "save")) {
         const struct sact *act = &a->acts[LM_CLAMP(a->ed.action, 0, LM_MAX(a->nacts - 1, 0))];
         if (!a->nacts || !(a->ed.days & 0x7f)) {
-            set_msg(a, true, "Choose at least one day");
+            set_msg(a, true, tr("Choose at least one day"));
             return;
         }
         if (a->ed.kind == 3 && a->ed.from == a->ed.to) {
-            set_msg(a, true, "The hours need a start and an end that differ");
+            set_msg(a, true, tr("The hours need a start and an end that differ"));
             return;
         }
         bool change = a->ed.rule >= 0 && a->ed.rule < a->nrules;
         if (!change && a->nrules >= SCHED_MAX) {
-            set_msg(a, true, "The timetable is full");
+            set_msg(a, true, tr("The timetable is full"));
             return;
         }
         struct sched_rule *r = &a->rules[change ? a->ed.rule : a->nrules++];
@@ -2866,7 +2871,7 @@ static void press_edit(struct app *a, const struct ctl *c)
             copy(r->value, sizeof(r->value), act->value);
         a->ed.open = false;
         rules_changed(a);
-        set_msg(a, false, change ? "Changed. It runs while this computer is on." : "Saved. It runs while this computer is on.");
+        set_msg(a, false, change ? tr("Changed. It runs while this computer is on.") : tr("Saved. It runs while this computer is on."));
     }
 }
 
@@ -2968,7 +2973,7 @@ static void press_ctl(struct app *a, const struct ctl *c)
     struct tuya_dev *d = &a->dev[c->dev];
     struct tuya_dp *dp = &d->dp[c->dp];
     if (!d->online) {
-        set_msg(a, true, "%s is offline", d->name);
+        set_msg(a, true, tr("%s is offline"), d->name);
         return;
     }
     switch (c->kind) {
@@ -3114,7 +3119,7 @@ static void press_right(struct app *a)
         if (c->kind == C_SCENE && a->py >= HEAD_H - 4 && a->py < a->win.bh - FOOT_H) {
             copy(a->menu_scene, sizeof(a->menu_scene), c->value);
             a->menu_kind = 1;
-            if (!wlwin_menu(&a->win, "Run\nTimes and details...\nChange..."))
+            if (!wlwin_menu(&a->win, tr("Run\nTimes and details...\nChange...")))
                 open_scene(a, a->menu_scene);                   /* (no menu here: the view has it all) */
             return;
         }
@@ -3388,7 +3393,7 @@ static void apply_results(struct app *a)
                 a->view = V_QR;
                 set_msg(a, false, "");
             } else {
-                set_msg(a, true, "The login code is too long for a QR code");
+                set_msg(a, true, tr("The login code is too long for a QR code"));
             }
         }
         a->win.redraw = true;
@@ -3403,7 +3408,7 @@ static void apply_results(struct app *a)
         a->poll_busy = true;                                    /* (the worker goes on to ask for the devices) */
         a->poll_at = now + (uint64_t)a->poll_ms;
         copy(a->username, sizeof(a->username), r.username);
-        set_msg(a, false, "Logged in");
+        set_msg(a, false, tr("Logged in"));
     }
     if (r.have_devs) {
         if (!a->dragging && a->cdrag < 0 && a->view == V_DEVICES) {
@@ -3435,7 +3440,7 @@ static void apply_results(struct app *a)
         a->win.redraw = true;
     }
     if (r.relogin && a->view == V_DEVICES) {
-        set_msg(a, true, "The login is not accepted any more: log out and log in again");
+        set_msg(a, true, tr("The login is not accepted any more: log out and log in again"));
         a->poll_at = now + 60000;
     }
     if (r.logged_out) {
@@ -3446,7 +3451,7 @@ static void apply_results(struct app *a)
         a->loaded = false;
         a->username[0] = 0;
         a->scroll = 0;
-        set_msg(a, false, "Logged out");
+        set_msg(a, false, tr("Logged out"));
     }
 }
 
@@ -3503,10 +3508,10 @@ static void names_write(const struct app *a)
 /* The electricity price card on the desktop and away (deskcard.h). */
 static void price_card_toggle(struct app *a)
 {
-    int r = deskcard_toggle("price", "300x170", "The electricity exchange's price, on the desktop; written by mellagui-smart");
+    int r = deskcard_toggle("price", "300x170", tr("The electricity exchange's price, on the desktop; written by mellagui-smart"));
     a->price_card = r != 0;
-    set_msg(a, r == 2, r == 0 ? "The price card is off the desktop" : r == 1 ? "The electricity price is now a card on the desktop"
-                                                                             : "The card shows now, but could not be saved for the next time");
+    set_msg(a, r == 2, r == 0 ? tr("The price card is off the desktop") : r == 1 ? tr("The electricity price is now a card on the desktop")
+                                                                             : tr("The card shows now, but could not be saved for the next time"));
     a->win.redraw = true;
 }
 
@@ -3600,7 +3605,7 @@ static int cmd_list(void)
 {
     static struct tuya_session s;
     static struct tuya_dev dev[TUYA_MAX_DEV];
-    static const char *const types[] = { "truth value", "number", "choice", "text", "other" };
+    static const char *const types[] = { N_("truth value"), "number", "choice", "text", "other" };
     int n = 0;
     char err[200] = "";
     if (need_login(&s))
@@ -4038,7 +4043,7 @@ static int cmd_scan(int seconds)
         return 1;
     }
     for (int i = 0; i < f; i++) {
-        const char *name = "(not in the account)";
+        const char *name = tr("(not in the account)");
         for (int k = 0; k < n; k++)
             if (!strcmp(dev[k].id, found[i].id))
                 name = dev[k].name;
@@ -4277,7 +4282,7 @@ int main(int argc, char **argv)
     if (wlwin_connect(&a.win, "mellagui-smart", &ops, &a) < 0)
         return 1;
     wlwin_set_inset(&a.win, WLRAIL_W);                          /* (after the connect, which clears the window; before the open: it makes room) */
-    if (wlwin_open(&a.win, "Smart home", "mellagui.smart", 520, 620, 420, 420) < 0) {
+    if (wlwin_open(&a.win, N_("Smart home"), "mellagui.smart", 520, 620, 420, 420) < 0) {
         wlwin_destroy(&a.win);
         return 1;
     }

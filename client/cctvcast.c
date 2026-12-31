@@ -21,6 +21,7 @@
 
 #include "dvrip.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define SILENT_MS 15000                 /* no picture from the camera for this long: it is gone */
 #define AHEAD 2                         /* the TV is told the address when segment s2.ts is there, six seconds: with less it runs dry at the start */
@@ -133,7 +134,7 @@ static void on_frame(void *ud, const struct dv_frame *f)
         if (!j->enc)
             j->sound = j->held != NULL;
         else if (j->enc_sound >= 0 && !write_all(j->enc_sound, f->data, f->len) && !g_end)
-            snprintf(j->why, sizeof(j->why), "ffmpeg stopped");
+            snprintf(j->why, sizeof(j->why), tr("ffmpeg stopped"));
         return;
     }
     if (f->kind != DV_VIDEO_KEY && f->kind != DV_VIDEO)
@@ -156,15 +157,15 @@ static void on_frame(void *ud, const struct dv_frame *f)
         if (!j->sound && now - j->held_since < WAIT_SOUND_MS)
             return;
         if (!enc_start(j))
-            snprintf(j->why, sizeof(j->why), "ffmpeg could not be started");
+            snprintf(j->why, sizeof(j->why), tr("ffmpeg could not be started"));
         else if (!write_all(j->enc_in, j->held, j->held_len) && !g_end)
-            snprintf(j->why, sizeof(j->why), "ffmpeg stopped (is libx264 in it?)");
+            snprintf(j->why, sizeof(j->why), tr("ffmpeg stopped (is libx264 in it?)"));
         free(j->held);
         j->held = NULL;
         return;
     }
     if (!write_all(j->enc_in, f->data, f->len) && !g_end)
-        snprintf(j->why, sizeof(j->why), "ffmpeg stopped (is libx264 in it?)");
+        snprintf(j->why, sizeof(j->why), tr("ffmpeg stopped (is libx264 in it?)"));
 }
 
 struct feed {
@@ -176,7 +177,7 @@ static void on_packet(void *ud, int msg, const uint8_t *body, size_t len)
 {
     struct feed *fd = ud;
     if (msg == DV_MSG_STREAM && !dv_demux_feed(&fd->demux, body, len, on_frame, fd->j) && !fd->j->why[0])
-        snprintf(fd->j->why, sizeof(fd->j->why), "out of memory");
+        snprintf(fd->j->why, sizeof(fd->j->why), tr("out of memory"));
 }
 
 /* What the TV asked for and what it says it does: $XDG_RUNTIME_DIR/mellagui-cctv-cast.log, the last showing only. */
@@ -265,7 +266,7 @@ static bool serve(struct job *j, int fd)
     bool sent = write_all(fd, head, (size_t)hn);
     if (sent && f && !strcmp(method, "GET"))
         sent = write_all(fd, body, len);
-    say("%s %s %s %zu bytes%s", method, name, f ? "200" : "404", len, sent ? "" : " NOT SENT");
+    say("%s %s %s %zu bytes%s", method, name, f ? "200" : "404", len, sent ? "" : tr(" NOT SENT"));
     free(body);
     return true;
 }
@@ -281,7 +282,7 @@ static int listen_for(struct job *j, const struct tvcast_dev *tv, char *url, siz
     if (u >= 0)
         close(u);
     if (!ok) {
-        snprintf(j->why, sizeof(j->why), "This computer is not on the TV's network");
+        snprintf(j->why, sizeof(j->why), tr("This computer is not on the TV's network"));
         return -1;
     }
     const char *env = getenv("MELLAGUI_CCTV_CAST_PORT");
@@ -291,7 +292,7 @@ static int listen_for(struct job *j, const struct tvcast_dev *tv, char *url, siz
     if (fd >= 0)
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     if (fd < 0 || bind(fd, (struct sockaddr *)&me, sizeof(me)) < 0 || listen(fd, 8) < 0) {
-        snprintf(j->why, sizeof(j->why), "Port %d is taken (is a camera on a TV already?)", port);
+        snprintf(j->why, sizeof(j->why), tr("Port %d is taken (is a camera on a TV already?)"), port);
         if (fd >= 0)
             close(fd);
         return -1;
@@ -366,7 +367,7 @@ int cctv_cast_run(const struct cctv_target *camera, const struct tvcast_dev *tv,
         char err[200] = "";
         int r = dv_login(&s, camera->host, camera->port, camera->user, camera->password, -1, err, sizeof(err));
         if (r || dv_start(&s, true, -1, err, sizeof(err)) < 0)
-            snprintf(j.why, sizeof(j.why), "The camera: %s", err);
+            snprintf(j.why, sizeof(j.why), tr("The camera: %s"), err);
     }
     log_open();
     struct feed feed = { .j = &j };
@@ -405,27 +406,27 @@ int cctv_cast_run(const struct cctv_target *camera, const struct tvcast_dev *tv,
             ssize_t k = recv(s.data, buf, sizeof(buf), 0);
             if (k > 0) {
                 if (!dv_packets_feed(&packets, buf, (size_t)k, on_packet, &feed) && !j.why[0])
-                    snprintf(j.why, sizeof(j.why), "The camera sent something that is not understood");
+                    snprintf(j.why, sizeof(j.why), tr("The camera sent something that is not understood"));
             } else if (!(k < 0 && (errno == EAGAIN || errno == EINTR))) {
-                snprintf(j.why, sizeof(j.why), "The connection to the camera was lost");
+                snprintf(j.why, sizeof(j.why), tr("The connection to the camera was lost"));
             }
         }
         if (p[3].revents) {
             ssize_t k = recv(s.ctl, buf, sizeof(buf), 0);
             if (k == 0 || (k < 0 && errno != EAGAIN && errno != EINTR))
-                snprintf(j.why, sizeof(j.why), "The connection to the camera was lost");
+                snprintf(j.why, sizeof(j.why), tr("The connection to the camera was lost"));
         }
         if (j.why[0])
             break;
         if (now >= alive_at) {
             alive_at = now + LM_MAX(1, s.alive_s) * 500;
             if (dv_keepalive(&s) < 0) {
-                snprintf(j.why, sizeof(j.why), "The connection to the camera was lost");
+                snprintf(j.why, sizeof(j.why), tr("The connection to the camera was lost"));
                 break;
             }
         }
         if (now - j.last_picture > SILENT_MS) {
-            snprintf(j.why, sizeof(j.why), "No picture comes from the camera");
+            snprintf(j.why, sizeof(j.why), tr("No picture comes from the camera"));
             break;
         }
         if (!loaded && ready(&j)) {
@@ -443,7 +444,7 @@ int cctv_cast_run(const struct cctv_target *camera, const struct tvcast_dev *tv,
             if ((int)st != told)
                 say("TV state %d %s", told = (int)st, st == TVC_FAILED ? tvcast_error(cast) : "");
             if (!knocked && (st == TVC_FAILED || now - load_at > KNOCK_MS)) {
-                snprintf(j.why, sizeof(j.why), "The TV could not reach this computer. The firewall must let it in: sudo ufw allow from %s to any port %s proto tcp",
+                snprintf(j.why, sizeof(j.why), tr("The TV could not reach this computer. The firewall must let it in: sudo ufw allow from %s to any port %s proto tcp"),
                          tv->ip, strrchr(base, ':') + 1);
             } else if (st == TVC_FAILED) {
                 snprintf(j.why, sizeof(j.why), "%s", tvcast_error(cast));

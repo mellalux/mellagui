@@ -1,0 +1,17 @@
+# MellaGUI: eesti keel, tuya
+
+"The server did not answer in time" = "Server ei vastanud õigel ajal"
+"The program curl is needed (sudo apt install curl)" = "Vaja on programmi curl (sudo apt install curl)"
+"No connection to the internet (the server's name was not found)" = "Internetiühendus puudub (serveri nime ei leitud)"
+"The server cannot be reached" = "Serveriga ei saa ühendust"
+"curl failed" = "curl nurjus"
+"An answer that cannot be read" = "Vastust ei saa lugeda"
+"An empty answer" = "Tühi vastus"
+"curl could not be started: %s" = "curl'i ei saanud käivitada: %s"
+"the server refused the request" = "server keeldus päringust"
+"The server answered something else than expected (HTTP %d)" = "Server vastas oodatust erinevalt (HTTP %d)"
+"The server's answer could not be decrypted" = "Serveri vastust ei saanud dekrüptida"
+"The login could not be renewed" = "Sisselogimist ei saanud uuendada"
+"That does not look like a user code (letters and digits)" = "See ei näe välja nagu kasutajakood (tähed ja numbrid)"
+"The login answer has no tokens" = "Sisselogimise vastuses pole lube"
+"The value is too long" = "Väärtus on liiga pikk"

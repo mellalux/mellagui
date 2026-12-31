@@ -1,0 +1,11 @@
+# MellaGUI: eesti keel, smtp
+
+"There is no valid sender or receiver address" = "Saatjat või saajat pole korralikult antud"
+"\"%.100s\" is not an address I can send to" = "\"%.100s\" pole aadress, kuhu saab saata"
+"The server did not greet us: %d %s" = "Server ei tervitanud: %d %s"
+"The server refused EHLO: %d %s" = "Server keeldus EHLO-st: %d %s"
+"The server refused the login: %d %s" = "Server keeldus sisselogimisest: %d %s"
+"The server refused the sender: %d %s" = "Server keeldus saatjast: %d %s"
+"The server refused %.100s: %d %s" = "Server keeldus: %.100s: %d %s"
+"The server would not take the message: %d %s" = "Server ei võtnud kirja vastu: %d %s"
+"The server refused the message: %d %s" = "Server keeldus kirjast: %d %s"

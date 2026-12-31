@@ -1,6 +1,7 @@
 #include "cctvarch.h"
 #include "util.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -131,7 +132,7 @@ static bool run(struct cctv_arch *j, const char *const *argv)
 static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
 {
     if (mkdir(j->dir, 0700) < 0 && errno != EEXIST)
-        return "the folder cannot be made";
+        return tr("the folder cannot be made");
     char vpath[540], apath[540], part[540];
     snprintf(vpath, sizeof(vpath), "%s/.video-XXXXXX", j->dir);
     snprintf(apath, sizeof(apath), "%s/.sound-XXXXXX", j->dir);
@@ -141,7 +142,7 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
     int pfd = mkostemp(part, O_CLOEXEC);
     const char *bad = NULL;
     if (j->video < 0 || j->sound < 0 || pfd < 0) {
-        bad = "no file can be made in the folder";
+        bad = tr("no file can be made in the folder");
         goto out;
     }
     int r = dv_login(&j->s, j->host, j->port, j->user, j->pass, j->wake[0], why, cap);
@@ -163,18 +164,18 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
             if (k > 0) {
                 last = lm_mono_ms();
                 if (!dv_packets_feed(&j->packets, buf, (size_t)k, on_packet, j))
-                    bad = "the camera sent something that is not understood";
+                    bad = tr("the camera sent something that is not understood");
             } else if (!(k < 0 && (errno == EAGAIN || errno == EINTR))) {
-                bad = "the connection was lost";
+                bad = tr("the connection was lost");
             }
         }
         if (p[2].revents && recv(j->s.ctl, buf, sizeof(buf), MSG_DONTWAIT) == 0)
-            bad = "the connection was lost";
+            bad = tr("the connection was lost");
         if (j->broken)
-            bad = "the file cannot be written (is the disk full?)";
+            bad = tr("the file cannot be written (is the disk full?)");
         int64_t now = lm_mono_ms();
         if (now - last > SILENT_MS && !j->ended)
-            bad = "the camera stopped sending";
+            bad = tr("the camera stopped sending");
         if (now >= next_alive) {
             next_alive = now + j->s.alive_s * 500;
             dv_keepalive(&j->s);
@@ -190,7 +191,7 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
     if (!bad)
         dv_play_stop(&j->s, &j->file);
     if (!bad && !j->frames)
-        bad = "the file has no picture";
+        bad = tr("the file has no picture");
     if (!bad) {
         /* the pictures are spread over the length of the sound (they come without times); without sound, over what the camera's clock says */
         long secs = seconds(&j->file);
@@ -216,11 +217,11 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
         argv[n] = NULL;
 #undef ARG
         if (!run(j, argv))
-            bad = stopping(j) ? "stopped" : "ffmpeg could not make the file";
+            bad = stopping(j) ? "stopped" : tr("ffmpeg could not make the file");
     }
     if (!bad) {
         char path[sizeof(j->st.path)];
-        bad = "no name is free for the file";
+        bad = tr("no name is free for the file");
         for (int k = 1; k < 100; k++) {
             char more[8] = "";
             if (k > 1)
@@ -234,7 +235,7 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
                 break;
             }
             if (errno != EEXIST) {
-                bad = "the file cannot be given its name";
+                bad = tr("the file cannot be given its name");
                 break;
             }
         }
@@ -274,7 +275,7 @@ static void *job_thread(void *ud)
                 r = 0;
                 n = 0;
             } else if (r < 0) {
-                snprintf(why, sizeof(why), "the camera did not answer");
+                snprintf(why, sizeof(why), tr("the camera did not answer"));
             }
         }
         dv_close(&j->s);

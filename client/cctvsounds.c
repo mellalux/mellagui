@@ -18,8 +18,9 @@
 #include <unistd.h>
 
 #include "meow.h"
+#include "../src/lang.h"
 
-static const char *const BUILTIN[CCTV_SOUND_BUILTIN] = { "Meow", "Kiss-kiss", "Bell", "Whistle", "Siren" };
+static const char *const BUILTIN[CCTV_SOUND_BUILTIN] = { N_("Meow"), N_("Kiss-kiss"), N_("Bell"), N_("Whistle"), N_("Siren") };
 
 static bool is_sound_name(const char *name)
 {
@@ -184,7 +185,7 @@ static int16_t *decode(const char *path, const char *ffmpeg, int wake_fd, size_t
     snprintf(limit, sizeof(limit), "%d", CCTV_SOUND_MAX_S);
     int out[2];
     if (!buf || !ffmpeg || pipe2(out, O_CLOEXEC) < 0) {
-        snprintf(err, errsz, ffmpeg ? "The sound could not be read" : "A sound file needs ffmpeg");
+        snprintf(err, errsz, ffmpeg ? tr("The sound could not be read") : tr("A sound file needs ffmpeg"));
         free(buf);
         return NULL;
     }
@@ -218,7 +219,7 @@ static int16_t *decode(const char *path, const char *ffmpeg, int wake_fd, size_t
         waitpid(pid, NULL, 0);
     }
     if (gave_up || len < 2) {
-        snprintf(err, errsz, "That file holds no sound that can be read");
+        snprintf(err, errsz, tr("That file holds no sound that can be read"));
         free(buf);
         return NULL;
     }
@@ -243,6 +244,6 @@ int16_t *cctv_sound_load(const struct cctv_sound *s, const char *ffmpeg, int wak
         }
     }
     if (!p)
-        snprintf(err, errsz, "out of memory");
+        snprintf(err, errsz, tr("out of memory"));
     return p;
 }

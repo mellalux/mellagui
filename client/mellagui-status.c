@@ -1861,7 +1861,7 @@ static int run_password(const char *ssid)
     int rc = 1;
     if (wlwin_connect(&p.win, "mellagui-status", &ops, &p) < 0)
         return 1;
-    if (wlwin_open(&p.win, tr("Wi-Fi password"), "mellagui.wifi", 380, 120, 380, 120) < 0)
+    if (wlwin_open(&p.win, N_("Wi-Fi password"), "mellagui.wifi", 380, 120, 380, 120) < 0)
         goto out;
     while (wlwin_step(&p.win, -1))
         ;

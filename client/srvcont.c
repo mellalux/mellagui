@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "json.h"
+#include "../src/lang.h"
 
 bool srv_ctr_engine_ok(const char *engine)
 {

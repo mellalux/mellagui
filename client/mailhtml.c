@@ -19,6 +19,7 @@
 #include "util.h"
 #include "webp.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MH_PICS 120
 #define MH_AT_ONCE 4

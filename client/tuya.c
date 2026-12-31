@@ -21,6 +21,7 @@
 #include "md5.h"
 #include "sha256.h"
 #include "util.h"
+#include "../src/lang.h"
 
 /* The client id and schema of the device sharing API (the ones Tuya gave Home Assistant's integration; the QR login knows no others). */
 #define CLIENT_ID "HA_3y9q4ak7g4ephrvke"
@@ -312,18 +313,18 @@ static int run_curl(const char *config, char **out, char *err, size_t errsz)
         ;
     int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     if (timed_out) {
-        snprintf(err, errsz, "The server did not answer in time");
+        snprintf(err, errsz, tr("The server did not answer in time"));
     } else if (code == 127) {
-        snprintf(err, errsz, "The program curl is needed (sudo apt install curl)");
+        snprintf(err, errsz, tr("The program curl is needed (sudo apt install curl)"));
     } else if (code != 0) {
         char *line = etext.s ? etext.s : "";
         line[strcspn(line, "\r\n")] = 0;
         if (code == 6)
-            snprintf(err, errsz, "No connection to the internet (the server's name was not found)");
+            snprintf(err, errsz, tr("No connection to the internet (the server's name was not found)"));
         else if (code == 7 || code == 28)
-            snprintf(err, errsz, "The server cannot be reached");
+            snprintf(err, errsz, tr("The server cannot be reached"));
         else
-            snprintf(err, errsz, "%s", *line ? line : "curl failed");
+            snprintf(err, errsz, "%s", *line ? line : tr("curl failed"));
     } else if (body.s && body.len >= 4) {                       /* the body, a line break, the status (write-out) */
         char *nl = strrchr(body.s, '\n');
         int http = nl ? atoi(nl + 1) : 0;
@@ -333,15 +334,15 @@ static int run_curl(const char *config, char **out, char *err, size_t errsz)
             free(etext.s);
             return http;
         }
-        snprintf(err, errsz, "An answer that cannot be read");
+        snprintf(err, errsz, tr("An answer that cannot be read"));
     } else {
-        snprintf(err, errsz, "An empty answer");
+        snprintf(err, errsz, tr("An empty answer"));
     }
     free(body.s);
     free(etext.s);
     return -1;
 sys:
-    snprintf(err, errsz, "curl could not be started: %s", strerror(errno));
+    snprintf(err, errsz, tr("curl could not be started: %s"), strerror(errno));
     return -1;
 }
 
@@ -380,7 +381,7 @@ static void url_encode(struct sbuf *b, const char *s)
 /* The answer's error as a sentence. */
 static void api_error(const struct json *root, char *err, size_t errsz)
 {
-    const char *msg = json_str(root, "msg", "the server refused the request");
+    const char *msg = json_str(root, "msg", tr("the server refused the request"));
     const char *code = json_str(root, "code", "");
     snprintf(err, errsz, "%s%s%s%s", msg, *code ? " (" : "", code, *code ? ")" : "");
 }
@@ -434,7 +435,7 @@ static struct json *api_call(struct tuya_session *s, const char *method, const c
     char *text = NULL;
     int http = bad ? -1 : run_curl(cfg.s, &text, err, errsz);
     if (bad)
-        snprintf(err, errsz, "Out of memory");
+        snprintf(err, errsz, tr("Out of memory"));
     free(qenc.s);
     free(benc.s);
     free(url.s);
@@ -446,7 +447,7 @@ static struct json *api_call(struct tuya_session *s, const char *method, const c
     struct json *root = json_parse(text);
     free(text);
     if (!root) {
-        snprintf(err, errsz, "The server answered something else than expected (HTTP %d)", http);
+        snprintf(err, errsz, tr("The server answered something else than expected (HTTP %d)"), http);
         return NULL;
     }
     if (!json_bool(root, "success", false)) {
@@ -465,7 +466,7 @@ static struct json *api_call(struct tuya_session *s, const char *method, const c
         char *plain = decrypt_text(res->str, secret);
         if (!plain) {
             json_free(res);
-            snprintf(err, errsz, "The server's answer could not be decrypted");
+            snprintf(err, errsz, tr("The server's answer could not be decrypted"));
             return NULL;
         }
         struct json *dec = json_parse(plain);
@@ -481,7 +482,7 @@ static struct json *api_call(struct tuya_session *s, const char *method, const c
     if (!res)
         res = json_parse("null");
     if (!res)
-        snprintf(err, errsz, "Out of memory");
+        snprintf(err, errsz, tr("Out of memory"));
     return res;
 }
 
@@ -543,7 +544,7 @@ static bool refresh_if_needed(struct tuya_session *s, char *err, size_t errsz)
         s->expire_ms = t + (int64_t)json_num(r, "expireTime", 7200) * 1000;
         tuya_session_save(s);
     } else {
-        snprintf(err, errsz, "The login could not be renewed");
+        snprintf(err, errsz, tr("The login could not be renewed"));
         s->relogin = true;
     }
     json_free(r);
@@ -673,7 +674,7 @@ static struct json *login_call(const char *method, const char *url, char *err, s
     struct json *root = json_parse(text);
     free(text);
     if (!root)
-        snprintf(err, errsz, "The server answered something else than expected (HTTP %d)", http);
+        snprintf(err, errsz, tr("The server answered something else than expected (HTTP %d)"), http);
     return root;
 }
 
@@ -681,7 +682,7 @@ bool tuya_qr_start(const char *user_code, char *token, size_t n, char *err, size
 {
     char url[400];
     if (!user_code_ok(user_code)) {
-        snprintf(err, errsz, "That does not look like a user code (letters and digits)");
+        snprintf(err, errsz, tr("That does not look like a user code (letters and digits)"));
         return false;
     }
     snprintf(url, sizeof(url), "%s/v1.0/m/life/home-assistant/qrcode/tokens?clientid=%s&usercode=%s&schema=%s", login_server(), CLIENT_ID, user_code, SCHEMA);
@@ -731,7 +732,7 @@ int tuya_qr_poll(const char *user_code, const char *token, struct tuya_session *
             fprintf(stderr, "mellagui-smart: the login could not be saved (it lasts until the program ends)\n");
         ret = 1;
     } else {
-        snprintf(err, errsz, "The login answer has no tokens");
+        snprintf(err, errsz, tr("The login answer has no tokens"));
     }
     json_free(root);
     return ret;
@@ -991,7 +992,7 @@ bool tuya_command(struct tuya_session *s, const char *dev_id, const char *code, 
     snprintf(path, sizeof(path), "/v1.1/m/thing/%s/commands", dev_id);
     int n = snprintf(body, sizeof(body), "{\"commands\":[{\"code\":%s,\"value\":%s}]}", json_quote(code, quoted, sizeof(quoted)), value_json);
     if (n < 0 || (size_t)n >= sizeof(body)) {
-        snprintf(err, errsz, "The value is too long");
+        snprintf(err, errsz, tr("The value is too long"));
         return false;
     }
     struct json *r = api_call(s, "POST", path, NULL, body, NULL, true, err, errsz);

@@ -91,6 +91,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define SIDE_W 240
 #define LOG_TIME_W (15 * LM_FONT_W)      /* the columns of a journal line before its text: the time ... */
@@ -146,43 +147,43 @@ struct known {
 };
 
 static const struct known KNOWN[] = {
-    { "Remote Login (SSH)", "SSH", "ssh.socket ssh.service sshd.service", "/etc/ssh/sshd_config /etc/ssh/sshd_config.d",
-      "People log in to this machine over the network with ssh, and copy files with scp and sftp.", { 22 }, 0 },
-    { "Websites", "Web", "apache2.service nginx.service caddy.service lighttpd.service httpd.service",
+    { N_("Remote Login (SSH)"), "SSH", "ssh.socket ssh.service sshd.service", "/etc/ssh/sshd_config /etc/ssh/sshd_config.d",
+      N_("People log in to this machine over the network with ssh, and copy files with scp and sftp."), { 22 }, 0 },
+    { N_("Websites"), N_("Web"), "apache2.service nginx.service caddy.service lighttpd.service httpd.service",
       "/etc/apache2/apache2.conf /etc/apache2/ports.conf /etc/apache2/sites-enabled /etc/nginx/nginx.conf /etc/nginx/sites-enabled /etc/caddy/Caddyfile /etc/lighttpd/lighttpd.conf",
-      "Serves web pages and web applications.", { 80, 443 }, 1 },
-    { "PHP", "PHP", "php*-fpm.service", "/etc/php/*/fpm/php.ini /etc/php/*/fpm/pool.d /etc/php/*/apache2/php.ini /etc/php/*/cli/php.ini", "Runs the PHP programs of the websites (the FastCGI process manager).", { 0 }, 2 },
-    { "Databases", "DB", "mariadb.service mysql.service postgresql.service postgresql@*.service mongod.service redis-server.service",
-      "/etc/mysql/my.cnf /etc/mysql/mariadb.conf.d /etc/postgresql /etc/redis/redis.conf", "Keeps the data of the websites and programs (SQL servers, Redis).",
+      N_("Serves web pages and web applications."), { 80, 443 }, 1 },
+    { "PHP", "PHP", "php*-fpm.service", "/etc/php/*/fpm/php.ini /etc/php/*/fpm/pool.d /etc/php/*/apache2/php.ini /etc/php/*/cli/php.ini", N_("Runs the PHP programs of the websites (the FastCGI process manager)."), { 0 }, 2 },
+    { N_("Databases"), "DB", "mariadb.service mysql.service postgresql.service postgresql@*.service mongod.service redis-server.service",
+      "/etc/mysql/my.cnf /etc/mysql/mariadb.conf.d /etc/postgresql /etc/redis/redis.conf", N_("Keeps the data of the websites and programs (SQL servers, Redis)."),
       { 3306, 5432, 6379, 27017 }, 3 },
-    { "Mail", "Mail", "postfix.service exim4.service", "/etc/postfix/main.cf /etc/postfix/master.cf /etc/aliases", "Sends and receives e-mail (SMTP).",
+    { N_("Mail"), N_("Mail"), "postfix.service exim4.service", "/etc/postfix/main.cf /etc/postfix/master.cf /etc/aliases", N_("Sends and receives e-mail (SMTP)."),
       { 25, 587, 465 }, 4 },
-    { "Mailboxes", "IMAP", "dovecot.service", "/etc/dovecot/dovecot.conf /etc/dovecot/conf.d", "Lets mail programs read the mailboxes on this machine (IMAP, POP3).",
+    { N_("Mailboxes"), "IMAP", "dovecot.service", "/etc/dovecot/dovecot.conf /etc/dovecot/conf.d", N_("Lets mail programs read the mailboxes on this machine (IMAP, POP3)."),
       { 143, 993, 110, 995 }, 5 },
-    { "File Sharing", "SMB", "smbd.service nmbd.service nfs-server.service", "/etc/samba/smb.conf /etc/exports",
-      "Shares folders with Windows, macOS and Linux computers (SMB, NFS).", { 445, 139, 2049 }, 6 },
-    { "Firewall", "FW", "ufw.service firewalld.service nftables.service", "/etc/ufw/ufw.conf /etc/default/ufw /etc/ufw/user.rules /etc/nftables.conf",
-      "Decides which connections from the network may reach this machine.", { 0 }, 7 },
-    { "Intrusion Protection", "F2B", "fail2ban.service", "/etc/fail2ban/jail.local /etc/fail2ban/jail.conf /etc/fail2ban/jail.d",
-      "Bans the addresses that keep failing to log in (fail2ban).", { 0 }, 8 },
-    { "Containers", "Box", "docker.service containerd.service snap.lxd.daemon.service lxd.service podman.service", "/etc/docker/daemon.json",
-      "Runs programs in containers (Docker, LXD).", { 0 }, 9 },
+    { N_("File Sharing"), "SMB", "smbd.service nmbd.service nfs-server.service", "/etc/samba/smb.conf /etc/exports",
+      N_("Shares folders with Windows, macOS and Linux computers (SMB, NFS)."), { 445, 139, 2049 }, 6 },
+    { N_("Firewall"), "FW", "ufw.service firewalld.service nftables.service", "/etc/ufw/ufw.conf /etc/default/ufw /etc/ufw/user.rules /etc/nftables.conf",
+      N_("Decides which connections from the network may reach this machine."), { 0 }, 7 },
+    { N_("Intrusion Protection"), "F2B", "fail2ban.service", "/etc/fail2ban/jail.local /etc/fail2ban/jail.conf /etc/fail2ban/jail.d",
+      N_("Bans the addresses that keep failing to log in (fail2ban)."), { 0 }, 8 },
+    { N_("Containers"), N_("Box"), "docker.service containerd.service snap.lxd.daemon.service lxd.service podman.service", "/etc/docker/daemon.json",
+      N_("Runs programs in containers (Docker, LXD)."), { 0 }, 9 },
     { "DNS", "DNS", "systemd-resolved.service named.service bind9.service unbound.service dnsmasq.service",
       "/etc/systemd/resolved.conf /etc/bind/named.conf /etc/unbound/unbound.conf /etc/dnsmasq.conf",
-      "Turns names into addresses for this machine (and for others, with a DNS server).", { 53 }, 10 },
-    { "Network", "Net", "NetworkManager.service systemd-networkd.service", "/etc/netplan /etc/NetworkManager/NetworkManager.conf /etc/systemd/network",
-      "Brings up the network interfaces and gives them their addresses.", { 0 }, 11 },
+      N_("Turns names into addresses for this machine (and for others, with a DNS server)."), { 53 }, 10 },
+    { N_("Network"), N_("Net"), "NetworkManager.service systemd-networkd.service", "/etc/netplan /etc/NetworkManager/NetworkManager.conf /etc/systemd/network",
+      N_("Brings up the network interfaces and gives them their addresses."), { 0 }, 11 },
     { "VPN", "VPN", "wg-quick@*.service openvpn.service openvpn@*.service openvpn-server@*.service tailscaled.service", "/etc/wireguard /etc/openvpn",
-      "Joins this machine to a private network over the internet (WireGuard, OpenVPN, Tailscale).", { 1194 }, 0 },
-    { "Time", "Time", "systemd-timesyncd.service chrony.service chronyd.service ntpsec.service ntp.service", "/etc/systemd/timesyncd.conf /etc/chrony/chrony.conf",
-      "Keeps the clock right with time servers on the network.", { 0 }, 1 },
-    { "Scheduled Tasks", "Cron", "cron.service crond.service anacron.service", "/etc/crontab /etc/cron.d", "Runs commands at set times (cron).", { 0 }, 2 },
-    { "Software Updates", "Upd", "unattended-upgrades.service", "/etc/apt/apt.conf.d/50unattended-upgrades /etc/apt/apt.conf.d/20auto-upgrades",
-      "Installs the security updates by itself.", { 0 }, 3 },
-    { "Printing", "Prt", "cups.service snap.cups.cupsd.service", "/etc/cups/cupsd.conf", "Shares printers with the network (CUPS).", { 631 }, 4 },
-    { "Media Server", "Med", "jellyfin.service plexmediaserver.service minidlna.service", "/etc/jellyfin /etc/minidlna.conf",
-      "Plays films and music to the televisions and phones of the house.", { 8096, 32400, 8200 }, 5 },
-    { "Bluetooth", "BT", "bluetooth.service", "/etc/bluetooth/main.conf", "Talks to Bluetooth devices.", { 0 }, 6 },
+      N_("Joins this machine to a private network over the internet (WireGuard, OpenVPN, Tailscale)."), { 1194 }, 0 },
+    { N_("Time"), N_("Time"), "systemd-timesyncd.service chrony.service chronyd.service ntpsec.service ntp.service", "/etc/systemd/timesyncd.conf /etc/chrony/chrony.conf",
+      N_("Keeps the clock right with time servers on the network."), { 0 }, 1 },
+    { N_("Scheduled Tasks"), N_("Cron"), "cron.service crond.service anacron.service", "/etc/crontab /etc/cron.d", N_("Runs commands at set times (cron)."), { 0 }, 2 },
+    { N_("Software Updates"), N_("Upd"), "unattended-upgrades.service", "/etc/apt/apt.conf.d/50unattended-upgrades /etc/apt/apt.conf.d/20auto-upgrades",
+      N_("Installs the security updates by itself."), { 0 }, 3 },
+    { N_("Printing"), N_("Prt"), "cups.service snap.cups.cupsd.service", "/etc/cups/cupsd.conf", N_("Shares printers with the network (CUPS)."), { 631 }, 4 },
+    { N_("Media Server"), N_("Med"), "jellyfin.service plexmediaserver.service minidlna.service", "/etc/jellyfin /etc/minidlna.conf",
+      N_("Plays films and music to the televisions and phones of the house."), { 8096, 32400, 8200 }, 5 },
+    { N_("Bluetooth"), "BT", "bluetooth.service", "/etc/bluetooth/main.conf", N_("Talks to Bluetooth devices."), { 0 }, 6 },
 };
 #define N_KNOWN ((int)(sizeof(KNOWN) / sizeof(KNOWN[0])))
 
@@ -939,8 +940,8 @@ static void detect_entries(struct app *a)
                 break;
             }
         }
-        snprintf(e->title, sizeof(e->title), "%s", KNOWN[k].title);
-        snprintf(e->abbr, sizeof(e->abbr), "%s", KNOWN[k].abbr);
+        snprintf(e->title, sizeof(e->title), "%s", tr(KNOWN[k].title));
+        snprintf(e->abbr, sizeof(e->abbr), "%s", trc("icon", KNOWN[k].abbr));
         e->hue = hue_of(KNOWN[k].hue);
         a->nent++;
     }
@@ -991,29 +992,29 @@ static void side_add(struct app *a, enum side_kind kind, enum page page, int ent
 static void side_build(struct app *a)
 {
     a->nside = 0;
-    side_add(a, S_HEAD, P_HOST, 0, "SERVER");
-    side_add(a, S_PAGE, P_HOST, 0, a->host[0] ? a->host : "This server");
-    side_add(a, S_PAGE, P_ALERTS, 0, "Alerts");
+    side_add(a, S_HEAD, P_HOST, 0, tr("SERVER"));
+    side_add(a, S_PAGE, P_HOST, 0, a->host[0] ? a->host : tr("This server"));
+    side_add(a, S_PAGE, P_ALERTS, 0, tr("Alerts"));
     if (srv_drafts_changed(&a->drafts) || a->page == P_CHANGES)
-        side_add(a, S_PAGE, P_CHANGES, 0, "Changes");
+        side_add(a, S_PAGE, P_CHANGES, 0, tr("Changes"));
     if (a->nhist[0] || a->nhist[1] || a->page == P_HISTORY)
-        side_add(a, S_PAGE, P_HISTORY, 0, "History");
-    side_add(a, S_PAGE, P_LOGS, 0, "Logs");
-    side_add(a, S_PAGE, P_AI, 0, "Assistant");
-    side_add(a, S_PAGE, P_STATS, 0, "Stats");
-    side_add(a, S_PAGE, P_UPDATES, 0, "Updates");
-    side_add(a, S_PAGE, P_DISKS, 0, "Disks");
-    side_add(a, S_PAGE, P_TIMERS, 0, "Schedule");
-    side_add(a, S_HEAD, P_USERS, 0, "ACCOUNTS");
-    side_add(a, S_PAGE, P_USERS, 0, "Users");
-    side_add(a, S_PAGE, P_GROUPS, 0, "Groups");
-    side_add(a, S_HEAD, P_SERVICE, 0, "SERVICES");
+        side_add(a, S_PAGE, P_HISTORY, 0, tr("History"));
+    side_add(a, S_PAGE, P_LOGS, 0, tr("Logs"));
+    side_add(a, S_PAGE, P_AI, 0, tr("Assistant"));
+    side_add(a, S_PAGE, P_STATS, 0, tr("Stats"));
+    side_add(a, S_PAGE, P_UPDATES, 0, tr("Updates"));
+    side_add(a, S_PAGE, P_DISKS, 0, tr("Disks"));
+    side_add(a, S_PAGE, P_TIMERS, 0, tr("Schedule"));
+    side_add(a, S_HEAD, P_USERS, 0, tr("ACCOUNTS"));
+    side_add(a, S_PAGE, P_USERS, 0, tr("Users"));
+    side_add(a, S_PAGE, P_GROUPS, 0, tr("Groups"));
+    side_add(a, S_HEAD, P_SERVICE, 0, tr("SERVICES"));
     for (int i = 0; i < a->nent; i++)
         side_add(a, S_ENTRY, P_SERVICE, i, a->ent[i].title);
     if (!a->nent)
-        side_add(a, S_HEAD, P_SERVICE, 0, a->units_ready ? "  (none found)" : "  (looking ...)");
-    side_add(a, S_HEAD, P_SVCS, 0, "ADVANCED");
-    side_add(a, S_PAGE, P_SVCS, 0, "All Services");
+        side_add(a, S_HEAD, P_SERVICE, 0, a->units_ready ? tr("  (none found)") : tr("  (looking ...)"));
+    side_add(a, S_HEAD, P_SVCS, 0, tr("ADVANCED"));
+    side_add(a, S_PAGE, P_SVCS, 0, tr("All Services"));
 }
 
 static int side_item_h(const struct side_item *s)
@@ -1265,7 +1266,7 @@ static void got_units(struct app *a, int rc, const char *out)
     if (rc != 0) {
         char why[200];
         first_line(out, why, sizeof(why));
-        msg(a, "systemctl: %s", why[0] ? why : rc < 0 ? "no answer (is systemd running?)" : "failed");
+        msg(a, "systemctl: %s", why[0] ? why : rc < 0 ? tr("no answer (is systemd running?)") : "failed");
         return;
     }
     struct unit *nu = calloc(MAX_UNITS, sizeof(*nu));
@@ -1391,7 +1392,7 @@ static void got_log(struct app *a, int rc, const char *out)
     if (rc != 0 && !a->nlog) {
         char why[200];
         first_line(out, why, sizeof(why));
-        msg(a, "journalctl: %s", why[0] ? why : rc < 0 ? "no answer" : "failed");
+        msg(a, "journalctl: %s", why[0] ? why : rc < 0 ? tr("no answer") : "failed");
     }
     log_filter(a);
     if (a->page == P_LOGS)
@@ -1440,9 +1441,9 @@ static void ai_got(struct app *a, int rc, const char *out)
         return;
     }
     if (rc == -1)
-        snprintf(a->ai.err, sizeof(a->ai.err), "%s", "No answer came in time.");
+        snprintf(a->ai.err, sizeof(a->ai.err), "%s", tr("No answer came in time."));
     else if (rc != 0 && !a->ai.err[0])
-        snprintf(a->ai.err, sizeof(a->ai.err), "curl failed (%d).", rc);
+        snprintf(a->ai.err, sizeof(a->ai.err), tr("curl failed (%d)."), rc);
     a->ai.state = 4;
 }
 
@@ -1457,7 +1458,7 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
             a->blk_err[0] = 0;
         } else {
             a->blk_state = 3;
-            snprintf(a->blk_err, sizeof(a->blk_err), "lsblk: %.140s", out[0] ? out : "it did not answer");
+            snprintf(a->blk_err, sizeof(a->blk_err), "lsblk: %.140s", out[0] ? out : tr("it did not answer"));
         }
         a->win.redraw = true;
         break;
@@ -1474,7 +1475,7 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
             a->tm_err[0] = 0;
         } else {
             a->tm_state = 3;
-            snprintf(a->tm_err, sizeof(a->tm_err), "systemctl: %.150s", out[0] ? out : "it did not answer");
+            snprintf(a->tm_err, sizeof(a->tm_err), "systemctl: %.150s", out[0] ? out : tr("it did not answer"));
         }
         a->win.redraw = true;
         break;
@@ -1525,7 +1526,7 @@ static void read_host(struct app *a)
         snprintf(a->host, sizeof(a->host), "%s", "server");
     a->host[sizeof(a->host) - 1] = 0;
     if (slurp("/etc/os-release", buf, sizeof(buf)) < 0 || !lm_sysinfo_parse_os_name(buf, a->os, sizeof(a->os)))
-        snprintf(a->os, sizeof(a->os), "%s", "Linux");
+        snprintf(a->os, sizeof(a->os), "%s", tr("Linux"));
     struct utsname un;
     if (uname(&un) == 0)
         snprintf(a->kernel, sizeof(a->kernel), "%.40s %.16s", un.release, un.machine);
@@ -1838,23 +1839,23 @@ static void build_alerts(struct app *a)
             struct alert *al = &a->alerts[a->nalerts++];
             al->kind = A_FAILED;
             al->arg = i;
-            snprintf(al->title, sizeof(al->title), "%s has failed", a->u[i].name);
-            snprintf(al->detail, sizeof(al->detail), "%s", a->u[i].desc[0] ? a->u[i].desc : "A service that stopped with an error.");
+            snprintf(al->title, sizeof(al->title), tr("%s has failed"), a->u[i].name);
+            snprintf(al->detail, sizeof(al->detail), "%s", a->u[i].desc[0] ? a->u[i].desc : tr("A service that stopped with an error."));
         }
     if (a->reboot) {
         struct alert *al = &a->alerts[a->nalerts++];
         al->kind = A_REBOOT;
-        snprintf(al->title, sizeof(al->title), "%s", "A restart is needed");
-        snprintf(al->detail, sizeof(al->detail), "Updated: %.180s", a->reboot_pkgs[0] ? a->reboot_pkgs : "system packages");
+        snprintf(al->title, sizeof(al->title), "%s", tr("A restart is needed"));
+        snprintf(al->detail, sizeof(al->detail), tr("Updated: %.180s"), a->reboot_pkgs[0] ? a->reboot_pkgs : tr("system packages"));
     }
     if (a->updates > 0) {
         struct alert *al = &a->alerts[a->nalerts++];
         al->kind = A_UPDATES;
-        snprintf(al->title, sizeof(al->title), "%d software update%s can be installed", a->updates, a->updates == 1 ? "" : "s");
+        snprintf(al->title, sizeof(al->title), trn("%d software update can be installed", "%d software updates can be installed", a->updates), a->updates);
         if (a->security > 0)
-            snprintf(al->detail, sizeof(al->detail), "%d of them %s security updates.", a->security, a->security == 1 ? "is a" : "are");
+            snprintf(al->detail, sizeof(al->detail), trn("%d of them is a security update.", "%d of them are security updates.", a->security), a->security);
         else
-            snprintf(al->detail, sizeof(al->detail), "%s", "sudo apt upgrade installs them.");
+            snprintf(al->detail, sizeof(al->detail), "%s", tr("sudo apt upgrade installs them."));
     }
     for (int i = 0; i < a->nmnt && a->nalerts < 60; i++)
         if (a->mnt[i].total && a->mnt[i].avail * 10 < a->mnt[i].total) {
@@ -1863,15 +1864,17 @@ static void build_alerts(struct app *a)
             al->arg = i;
             char f[24];
             human_bytes((double)a->mnt[i].avail, f, sizeof(f));
-            snprintf(al->title, sizeof(al->title), "%s is nearly full", a->mnt[i].dir);
-            snprintf(al->detail, sizeof(al->detail), "Only %s free (%s, %s).", f, a->mnt[i].dev, a->mnt[i].type);
+            snprintf(al->title, sizeof(al->title), tr("%s is nearly full"), a->mnt[i].dir);
+            snprintf(al->detail, sizeof(al->detail), tr("Only %s free (%s, %s)."), f, a->mnt[i].dev, a->mnt[i].type);
         }
     if (a->errs > 0 && a->nalerts < 64) {
         struct alert *al = &a->alerts[a->nalerts++];
         al->kind = A_ERRORS;
-        snprintf(al->title, sizeof(al->title), "%s%d error%s in the journal since the start", a->errs >= 1000 ? "over " : "", a->errs >= 1000 ? 1000 : a->errs,
-                 a->errs == 1 ? "" : "s");
-        snprintf(al->detail, sizeof(al->detail), "%s", "Click to read them in Logs.");
+        if (a->errs >= 1000)
+            snprintf(al->title, sizeof(al->title), tr("over %d errors in the journal since the start"), 1000);
+        else
+            snprintf(al->title, sizeof(al->title), trn("%d error in the journal since the start", "%d errors in the journal since the start", a->errs), a->errs);
+        snprintf(al->detail, sizeof(al->detail), "%s", tr("Click to read them in Logs."));
     }
 }
 
@@ -2081,7 +2084,7 @@ static void open_unit(struct app *a, const char *name)
             }
     memset(&a->gen, 0, sizeof(a->gen));
     snprintf(a->gen.title, sizeof(a->gen.title), "%s", name);
-    snprintf(a->gen.abbr, sizeof(a->gen.abbr), "%s", strstr(name, ".socket") ? "Sock" : "Svc");
+    snprintf(a->gen.abbr, sizeof(a->gen.abbr), "%s", strstr(name, ".socket") ? tr("Sock") : tr("Svc"));
     snprintf(a->gen.units[0], sizeof(a->gen.units[0]), "%s", name);
     a->gen.nunits = 1;
     a->gen.hue = lm_theme.icon_generic;
@@ -2349,7 +2352,7 @@ static void ssh_forget(struct app *a)
 
 static void still_busy(struct app *a)
 {
-    msg(a, "%s", "The helper is still busy with the last request: try again in a moment");
+    msg(a, "%s", tr("The helper is still busy with the last request: try again in a moment"));
 }
 
 /* ---- software updates (apt) -------------------------------------------------------------------------------------------------- */
@@ -2420,9 +2423,9 @@ static void apt_read_log(struct app *a)
     if (st.started && !alive) {
         a->apt.expect = false;
         if (st.over)
-            snprintf(a->apt.result, sizeof(a->apt.result), st.status == 0 ? "%s: finished" : "%s: failed (exit %d)", st.verb, st.status);
+            snprintf(a->apt.result, sizeof(a->apt.result), st.status == 0 ? "%s: finished" : tr("%s: failed (exit %d)"), st.verb, st.status);
         else
-            snprintf(a->apt.result, sizeof(a->apt.result), "%s: stopped without an answer", st.verb);
+            snprintf(a->apt.result, sizeof(a->apt.result), tr("%s: stopped without an answer"), st.verb);
     }
     if (was && !alive) {                                                /* it is over: what is left to do is seen again */
         queue_apt(a);
@@ -2437,7 +2440,7 @@ static void apt_read_log(struct app *a)
 static void apt_send(struct app *a, int verb)
 {
     if (a->apt.running) {
-        msg(a, "%s", "An apt job is running already");
+        msg(a, "%s", tr("An apt job is running already"));
         return;
     }
     if (a->sess.state != SS_ON) {
@@ -2468,7 +2471,7 @@ static void apt_reply(struct app *a, bool ok, const char *why)
 static void reboot_ask(struct app *a)
 {
     if (a->apt.running || a->apt.expect) {
-        msg(a, "%s", "An apt job is running: restart when it is over");
+        msg(a, "%s", tr("An apt job is running: restart when it is over"));
         return;
     }
     if (a->sess.state != SS_ON) {
@@ -2510,31 +2513,31 @@ static int acct_nfields(enum acct_act act)
 
 static const char *acct_label(enum acct_act act, int i)
 {
-    static const char *const add[] = { "User name (small letters and digits)", "Full name", "Password (can be set later)" };
-    static const char *const pass[] = { "New password", "The same once more" };
-    static const char *const site[] = { "File name of the site (small letters)", "Domain name (www.example.org)", "Folder of its pages (/var/www/example)" };
-    static const char *const share[] = { "Name of the share (letters and digits)", "Folder to share (/srv/samba/photos)", "People allowed (names, blank = anybody who logs in)" };
-    static const char *const edit[] = { "Folder to share", "Comment shown beside the share", "People allowed (names, blank = anybody who logs in)" };
-    static const char *const smbadd[] = { "Person (a name of the Users page)", "Samba password", "The same once more" };
-    static const char *const nfsx[] = { "Folder to share (/srv/nfs/photos)", "Who may use it (192.168.1.0/24, a name or an address)", "" };
-    static const char *const bkl[] = { "Name of the backup (small letters, digits and -)", "Folder to save (/srv/photos)",
-                                       "Where the copies go (below /mnt, /media, /srv, /disks, /data or /var/backups)", "Time of day, every day (HH:MM or HH.MM; blank = 03:00)", "Days to keep a copy (blank = 14)" };
+    static const char *const add[] = { N_("User name (small letters and digits)"), N_("Full name"), N_("Password (can be set later)") };
+    static const char *const pass[] = { N_("New password"), N_("The same once more") };
+    static const char *const site[] = { N_("File name of the site (small letters)"), N_("Domain name (www.example.org)"), N_("Folder of its pages (/var/www/example)") };
+    static const char *const share[] = { N_("Name of the share (letters and digits)"), N_("Folder to share (/srv/samba/photos)"), N_("People allowed (names, blank = anybody who logs in)") };
+    static const char *const edit[] = { N_("Folder to share"), N_("Comment shown beside the share"), N_("People allowed (names, blank = anybody who logs in)") };
+    static const char *const smbadd[] = { N_("Person (a name of the Users page)"), N_("Samba password"), N_("The same once more") };
+    static const char *const nfsx[] = { N_("Folder to share (/srv/nfs/photos)"), N_("Who may use it (192.168.1.0/24, a name or an address)"), "" };
+    static const char *const bkl[] = { N_("Name of the backup (small letters, digits and -)"), N_("Folder to save (/srv/photos)"),
+                                       N_("Where the copies go (below /mnt, /media, /srv, /disks, /data or /var/backups)"), N_("Time of day, every day (HH:MM or HH.MM; blank = 03:00)"), N_("Days to keep a copy (blank = 14)") };
     if (act == ACT_NEWBACKUP)
-        return bkl[i];
+        return tr(bkl[i]);
     if (act == ACT_NEWTABLE || act == ACT_DELPART)
-        return act == ACT_NEWTABLE ? "To be sure, type the name of the disk (for example sdc)" : "To be sure, type the name of the partition (for example sdc1)";
+        return act == ACT_NEWTABLE ? tr("To be sure, type the name of the disk (for example sdc)") : tr("To be sure, type the name of the partition (for example sdc1)");
     if (act == ACT_NEWPART)
-        return "Size: 500M, 20G or 1T (blank = all that is free)";
+        return tr("Size: 500M, 20G or 1T (blank = all that is free)");
     if (act == ACT_NEWCRON) {
-        static const char *const cl[] = { "Person (a name of the Users page)", "When: daily 03:30, hourly, every 15 minutes, weekly mon 04:00, at start-up, or the five fields of cron", "Command (one line; write \\% for a percent sign)" };
-        return cl[i];
+        static const char *const cl[] = { N_("Person (a name of the Users page)"), N_("When: daily 03:30, hourly, every 15 minutes, weekly mon 04:00, at start-up, or the five fields of cron"), N_("Command (one line; write \\% for a percent sign)") };
+        return tr(cl[i]);
     }
-    static const char *const fmt[] = { "File system: ext4, xfs or vfat (blank = ext4)", "Label (optional: letters, digits, _ and -)", "To be sure, type the name of the partition (for example sdb1)" };
+    static const char *const fmt[] = { N_("File system: ext4, xfs or vfat (blank = ext4)"), N_("Label (optional: letters, digits, _ and -)"), N_("To be sure, type the name of the partition (for example sdb1)") };
     if (act == ACT_FORMAT)
-        return fmt[i];
+        return tr(fmt[i]);
     if (act == ACT_NEWEXPORT || act == ACT_EDITEXPORT)
-        return nfsx[i];
-    return act == ACT_SMBADD ? smbadd[i] : act == ACT_ADD ? add[i] : act == ACT_PASS || act == ACT_SMBPASS ? pass[i] : act == ACT_NEWSITE ? site[i] : act == ACT_NEWSHARE ? share[i] : act == ACT_EDITSHARE ? edit[i] : "Group name (small letters and digits)";
+        return tr(nfsx[i]);
+    return tr(act == ACT_SMBADD ? smbadd[i] : act == ACT_ADD ? add[i] : act == ACT_PASS || act == ACT_SMBPASS ? pass[i] : act == ACT_NEWSITE ? site[i] : act == ACT_NEWSHARE ? share[i] : act == ACT_EDITSHARE ? edit[i] : N_("Group name (small letters and digits)"));
 }
 
 static bool acct_secret(enum acct_act act, int i)
@@ -2661,9 +2664,9 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_ADMIN:
         snprintf(cmd, sizeof(cmd), "account admin %s %d", arg, on);
         snprintf(undo, sizeof(undo), "account admin %s %d", arg, !on);
-        snprintf(what, sizeof(what), on ? "Made %s an administrator" : "Took %s out of the administrators", arg);
-        snprintf(wu, sizeof(wu), on ? "%s is no administrator again." : "%s is an administrator again.", arg);
-        snprintf(wd, sizeof(wd), on ? "%s is an administrator." : "%s is no administrator.", arg);
+        snprintf(what, sizeof(what), on ? tr("Made %s an administrator") : tr("Took %s out of the administrators"), arg);
+        snprintf(wu, sizeof(wu), on ? tr("%s is no administrator again.") : tr("%s is an administrator again."), arg);
+        snprintf(wd, sizeof(wd), on ? tr("%s is an administrator.") : tr("%s is no administrator."), arg);
         acct_send(a, cmd, undo, what, wu, wd, NULL, 0);
         break;
     case ACT_MEMBER: {
@@ -2672,9 +2675,9 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
             break;
         snprintf(cmd, sizeof(cmd), "group member %s %s %d", g, u, on);
         snprintf(undo, sizeof(undo), "group member %s %s %d", g, u, !on);
-        snprintf(what, sizeof(what), on ? "Added %s to the group %s" : "Took %s out of the group %s", u, g);
-        snprintf(wu, sizeof(wu), on ? "%s is out of the group %s again." : "%s is in the group %s again.", u, g);
-        snprintf(wd, sizeof(wd), on ? "%s is in the group %s." : "%s is out of the group %s.", u, g);
+        snprintf(what, sizeof(what), on ? tr("Added %s to the group %s") : tr("Took %s out of the group %s"), u, g);
+        snprintf(wu, sizeof(wu), on ? tr("%s is out of the group %s again.") : tr("%s is in the group %s again."), u, g);
+        snprintf(wd, sizeof(wd), on ? tr("%s is in the group %s.") : tr("%s is out of the group %s."), u, g);
         acct_send(a, cmd, undo, what, wu, wd, NULL, 0);
         break;
     }
@@ -2685,11 +2688,11 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
 static const char *web_site_check(const char *name, const char *dom, const char *dir)
 {
     if (!name[0] || strlen(name) > 60 || !isalnum((unsigned char)name[0]) || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789._-") != strlen(name) || strstr(name, ".."))
-        return "The file name: small letters, digits, . _ -";
+        return tr("The file name: small letters, digits, . _ -");
     if (!dom[0] || strlen(dom) > 80 || strspn(dom, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != strlen(dom) || strstr(dom, ".."))
-        return "The domain name: letters, digits, . and -";
+        return tr("The domain name: letters, digits, . and -");
     if (dir[0] != '/' || strlen(dir) > 100 || strspn(dir, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-") != strlen(dir) || strstr(dir, ".."))
-        return "The folder: a full path like /var/www/example";
+        return tr("The folder: a full path like /var/www/example");
     return NULL;
 }
 
@@ -2709,50 +2712,50 @@ static bool acct_submit(struct app *a)
     case ACT_ADD: {
         const char *n = a->acct.f[0], *full = a->acct.f[1], *pw = a->acct.f[2];
         if (!srv_name_ok(n))
-            e = "A user name: small letters, digits, _ and -, starting with a letter";
+            e = tr("A user name: small letters, digits, _ and -, starting with a letter");
         else if (find_user(a, n) || find_group(a, n))
-            e = "There is a person or a group of that name already";
+            e = tr("There is a person or a group of that name already");
         else if (!srv_gecos_ok(full))
-            e = "The full name may not hold : , = and is at most 60 letters";
+            e = tr("The full name may not hold : , = and is at most 60 letters");
         else if (strlen(pw) > SRV_PW_MAX || strchr(pw, '\n'))
-            e = "That is not a password the helper takes";
+            e = tr("That is not a password the helper takes");
         if (e)
             break;
         snprintf(cmd, sizeof(cmd), "account add %s %zu %s", n, strlen(pw), full[0] ? full : n);
-        snprintf(what, sizeof(what), "Added %s", n);
+        snprintf(what, sizeof(what), tr("Added %s"), n);
         sent = acct_send(a, cmd, NULL, what, "", "", pw, strlen(pw));
         break;
     }
     case ACT_PASS:
         if (!a->acct.f[0][0])
-            e = "A password cannot be empty";
+            e = tr("A password cannot be empty");
         else if (strcmp(a->acct.f[0], a->acct.f[1]))
-            e = "The two are not the same";
+            e = tr("The two are not the same");
         else if (strlen(a->acct.f[0]) > SRV_PW_MAX)
-            e = "That is too long a password";
+            e = tr("That is too long a password");
         if (e)
             break;
         snprintf(cmd, sizeof(cmd), "account passwd %s %zu", name, strlen(a->acct.f[0]));
-        snprintf(what, sizeof(what), "New password for %s", name);
+        snprintf(what, sizeof(what), tr("New password for %s"), name);
         sent = acct_send(a, cmd, NULL, what, "", "", a->acct.f[0], strlen(a->acct.f[0]));
         break;
     case ACT_DEL:
         snprintf(cmd, sizeof(cmd), "account del %s %d", name, a->acct.home ? 1 : 0);
-        snprintf(what, sizeof(what), "Deleted %s%s", name, a->acct.home ? " and the home folder" : "");
+        snprintf(what, sizeof(what), tr("Deleted %s%s"), name, a->acct.home ? tr(" and the home folder") : "");
         sent = acct_send(a, cmd, NULL, what, "", "", NULL, 0);
         break;
     case ACT_GADD:
         if (!srv_name_ok(a->acct.f[0]))
-            e = "A group name: small letters, digits, _ and -, starting with a letter";
+            e = tr("A group name: small letters, digits, _ and -, starting with a letter");
         else if (find_user(a, a->acct.f[0]) || find_group(a, a->acct.f[0]))
-            e = "There is a person or a group of that name already";
+            e = tr("There is a person or a group of that name already");
         if (e)
             break;
         snprintf(cmd, sizeof(cmd), "group add %s", a->acct.f[0]);
         snprintf(undo, sizeof(undo), "group del %s", a->acct.f[0]);
-        snprintf(what, sizeof(what), "Added the group %s", a->acct.f[0]);
-        snprintf(wu, sizeof(wu), "The group %s is deleted again (it is empty).", a->acct.f[0]);
-        snprintf(wd, sizeof(wd), "The group %s is added again.", a->acct.f[0]);
+        snprintf(what, sizeof(what), tr("Added the group %s"), a->acct.f[0]);
+        snprintf(wu, sizeof(wu), tr("The group %s is deleted again (it is empty)."), a->acct.f[0]);
+        snprintf(wd, sizeof(wd), tr("The group %s is added again."), a->acct.f[0]);
         sent = acct_send(a, cmd, undo, what, wu, wd, NULL, 0);
         break;
     case ACT_NEWSITE: {
@@ -2761,7 +2764,7 @@ static bool acct_submit(struct app *a)
         snprintf(path, sizeof(path), "/etc/apache2/sites-available/%.80s.conf", n);
         e = web_site_check(n, dom, dir);
         if (!e && exists(path))
-            e = "There is a site of that file name already";
+            e = tr("There is a site of that file name already");
         if (e)
             break;
         char text[1200];
@@ -2772,14 +2775,14 @@ static bool acct_submit(struct app *a)
                          dom, dir, n, n, dir);
         struct srv_draft *d = srv_draft_open(&a->drafts, path, "", 0, false);
         if (!d || !srv_draft_set(d, text, (size_t)k)) {
-            e = "No copy could be made";
+            e = tr("No copy could be made");
             break;
         }
         changes_refresh(a);
         acct_wipe(a);
         a->confirm = C_NONE;
         go_page(a, P_CHANGES, 0);
-        msg(a, "%s", "The new site waits under Changes: apply it, then turn it on");
+        msg(a, "%s", tr("The new site waits under Changes: apply it, then turn it on"));
         return true;
     }
     case ACT_NEWEXPORT:
@@ -2805,23 +2808,23 @@ static bool acct_submit(struct app *a)
         bool fresh = a->acct.act == ACT_SMBADD;
         const char *who = fresh ? a->acct.f[0] : name, *pw = a->acct.f[fresh ? 1 : 0], *pw2 = a->acct.f[fresh ? 2 : 1];
         if (fresh && !find_user(a, who))
-            e = "There is nobody of that name on the Users page";
+            e = tr("There is nobody of that name on the Users page");
         else if (!pw[0])
-            e = "A password cannot be empty";
+            e = tr("A password cannot be empty");
         else if (strcmp(pw, pw2))
-            e = "The two are not the same";
+            e = tr("The two are not the same");
         else if (strlen(pw) > SRV_PW_MAX)
-            e = "That is too long a password";
+            e = tr("That is too long a password");
         if (e)
             break;
         snprintf(cmd, sizeof(cmd), "smbuser set %.40s %zu", who, strlen(pw));
-        snprintf(what, sizeof(what), "Samba password of %.40s set", who);
+        snprintf(what, sizeof(what), tr("Samba password of %.40s set"), who);
         sent = helper_step(a, T_SMBU, cmd, NULL, what, "", "", pw, strlen(pw));
         break;
     }
     case ACT_SMBDEL:
         snprintf(cmd, sizeof(cmd), "smbuser del %s", name);
-        snprintf(what, sizeof(what), "%s is out of Samba: the shared folders are closed to them", name);
+        snprintf(what, sizeof(what), tr("%s is out of Samba: the shared folders are closed to them"), name);
         sent = helper_step(a, T_SMBU, cmd, NULL, what, "", "", NULL, 0);
         break;
     case ACT_NEWBACKUP: {
@@ -2833,7 +2836,7 @@ static bool acct_submit(struct app *a)
         b.hour = 3;
         b.keep = 14;
         if (a->acct.f[3][0] && sscanf(a->acct.f[3], "%d%*[:.]%d", &b.hour, &b.minute) != 2)
-            e = "Time of day: hours and minutes, such as 03:30";
+            e = tr("Time of day: hours and minutes, such as 03:30");
         if (a->acct.f[4][0])
             b.keep = atoi(a->acct.f[4]);
         char path[200];
@@ -2841,15 +2844,15 @@ static bool acct_submit(struct app *a)
         if (e) {
             ;
         } else if (!srv_backup_name_ok(b.name)) {
-            e = "A name: small letters, digits and -";
+            e = tr("A name: small letters, digits and -");
         } else if (!srv_backup_path_ok(b.src)) {
-            e = "Folder to save: a full path, such as /srv/photos";
+            e = tr("Folder to save: a full path, such as /srv/photos");
         } else if (!exists(b.src)) {
-            e = "That folder is not there";
+            e = tr("That folder is not there");
         } else if (!srv_backup_valid(&b)) {
-            e = "The copies go below /mnt, /media, /srv, /disks, /data or /var/backups (not into the folder itself); a time of day; 1 to 365 days";
+            e = tr("The copies go below /mnt, /media, /srv, /disks, /data or /var/backups (not into the folder itself); a time of day; 1 to 365 days");
         } else if (exists(path)) {
-            e = "There is a backup of that name already";
+            e = tr("There is a backup of that name already");
         }
         if (e)
             break;
@@ -2859,14 +2862,14 @@ static bool acct_submit(struct app *a)
         bool made = d && srv_draft_set(d, text, len);
         free(text);
         if (!made) {
-            e = "No copy could be made";
+            e = tr("No copy could be made");
             break;
         }
         changes_refresh(a);
         acct_wipe(a);
         a->confirm = C_NONE;
         go_page(a, P_CHANGES, 0);
-        msg(a, "%s", "The backup waits under Changes: apply it, and cron makes a copy every day");
+        msg(a, "%s", tr("The backup waits under Changes: apply it, and cron makes a copy every day"));
         return true;
     }
     case ACT_FORMAT: {
@@ -2879,17 +2882,17 @@ static bool acct_submit(struct app *a)
         for (const char *c = label; *c; c++)
             label_ok = label_ok && (isalnum((unsigned char)*c) || *c == '_' || *c == '-');
         if (!b || !blk_formattable(b))
-            e = "That partition is not there any more, or it is in use";
+            e = tr("That partition is not there any more, or it is in use");
         else if (strcmp(fs, "ext4") && strcmp(fs, "xfs") && strcmp(fs, "vfat"))
-            e = "A file system: ext4, xfs or vfat";
+            e = tr("A file system: ext4, xfs or vfat");
         else if (!label_ok)
-            e = "A label: letters, digits, _ and -, 16 at most";
+            e = tr("A label: letters, digits, _ and -, 16 at most");
         else if (strcmp(a->acct.f[2], name))
-            e = "To be sure, type the name of the partition as it is written above";
+            e = tr("To be sure, type the name of the partition as it is written above");
         if (e)
             break;
         snprintf(cmd, sizeof(cmd), "disk format %s %s%s%s", name, fs, label[0] ? " " : "", label);
-        snprintf(what, sizeof(what), "Formatted %.40s as %.10s: it is empty now", name, fs);
+        snprintf(what, sizeof(what), tr("Formatted %.40s as %.10s: it is empty now"), name, fs);
         sent = helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
         break;
     }
@@ -2897,16 +2900,16 @@ static bool acct_submit(struct app *a)
         const char *who = a->acct.f[0], *cmdline = a->acct.f[2];
         char when[64] = "";
         if (!srv_cron_user_ok(who))
-            e = "A person: a name of the Users page";
+            e = tr("A person: a name of the Users page");
         else if (!srv_cron_when_make(a->acct.f[1], when, sizeof(when)))
-            e = "When: daily 03:30, hourly, every 15 minutes, weekly mon 04:00, at start-up, or five fields such as 30 3 * * *";
+            e = tr("When: daily 03:30, hourly, every 15 minutes, weekly mon 04:00, at start-up, or five fields such as 30 3 * * *");
         else if (!srv_cron_cmd_ok(cmdline))
-            e = "A command on one line (300 characters at most); a percent sign is written \\%";
+            e = tr("A command on one line (300 characters at most); a percent sign is written \\%");
         if (e)
             break;
         char big[700];
         snprintf(big, sizeof(big), "crontab add %.31s %.63s %.300s", who, when, cmdline);
-        snprintf(what, sizeof(what), "A job is in the crontab of %.31s", who);
+        snprintf(what, sizeof(what), tr("A job is in the crontab of %.31s"), who);
         sent = helper_step(a, T_ACCT, big, NULL, what, "", "", NULL, 0);
         break;
     }
@@ -2927,31 +2930,31 @@ static bool acct_submit(struct app *a)
         bool has_parts = false;
         unsigned long long free_b = 0;
         if (bi < 0 || (part ? !blk_deletable(a, bi) : !blk_table_free(a, bi, &has_parts, &free_b)))
-            e = "That disk is not there any more, or something on it is in use";
+            e = tr("That disk is not there any more, or something on it is in use");
         else if (a->acct.act == ACT_NEWTABLE && has_parts)
-            e = "That disk has partitions: take them out first";
+            e = tr("That disk has partitions: take them out first");
         else if (a->acct.act == ACT_NEWPART && !srv_part_size_ok(size))
-            e = "A size such as 500M, 20G or 1T, or blank for all that is free";
+            e = tr("A size such as 500M, 20G or 1T, or blank for all that is free");
         else if (a->acct.act != ACT_NEWPART && strcmp(a->acct.f[0], name))
-            e = "To be sure, type the name as it is written above";
+            e = tr("To be sure, type the name as it is written above");
         if (e)
             break;
         if (a->acct.act == ACT_NEWTABLE) {
             snprintf(cmd, sizeof(cmd), "disk newtable %s", name);
-            snprintf(what, sizeof(what), "A new, empty table is on %.40s: make partitions in it", name);
+            snprintf(what, sizeof(what), tr("A new, empty table is on %.40s: make partitions in it"), name);
         } else if (a->acct.act == ACT_NEWPART) {
             snprintf(cmd, sizeof(cmd), "disk newpart %s %s", name, size);
-            snprintf(what, sizeof(what), "A new partition is on %.40s: format it to use it", name);
+            snprintf(what, sizeof(what), tr("A new partition is on %.40s: format it to use it"), name);
         } else {
             snprintf(cmd, sizeof(cmd), "disk delpart %s", name);
-            snprintf(what, sizeof(what), "Took %.40s out of the table: what was on it is lost", name);
+            snprintf(what, sizeof(what), tr("Took %.40s out of the table: what was on it is lost"), name);
         }
         sent = helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
         break;
     }
     case ACT_GDEL:
         snprintf(cmd, sizeof(cmd), "group del %s", name);
-        snprintf(what, sizeof(what), "Deleted the group %s", name);
+        snprintf(what, sizeof(what), tr("Deleted the group %s"), name);
         sent = acct_send(a, cmd, NULL, what, "", "", NULL, 0);
         break;
     default:
@@ -3059,7 +3062,7 @@ static void net_loaded(struct app *a, const char *text, size_t n)
     a->net_text = malloc(n + 1);
     if (!a->net_text) {
         a->net_state = 3;
-        snprintf(a->net_err, sizeof(a->net_err), "No memory");
+        snprintf(a->net_err, sizeof(a->net_err), tr("No memory"));
         return;
     }
     memcpy(a->net_text, text, n);
@@ -3068,7 +3071,7 @@ static void net_loaded(struct app *a, const char *text, size_t n)
     a->net_there = true;
     if (!srv_net_parse(text, n, &f)) {
         a->net_state = 3;
-        snprintf(a->net_err, sizeof(a->net_err), "%s holds something this form did not write: change it as a file under Settings files", SRV_DROPIN_NET);
+        snprintf(a->net_err, sizeof(a->net_err), tr("%s holds something this form did not write: change it as a file under Settings files"), SRV_DROPIN_NET);
         return;
     }
     snprintf(a->n_if, sizeof(a->n_if), "%s", f.ifname);
@@ -3140,7 +3143,7 @@ static void net_save(struct app *a)
     free(t);
     changes_refresh(a);
     if (!ok) {
-        msg(a, "%s", "No copy could be made");
+        msg(a, "%s", tr("No copy could be made"));
         return;
     }
     go_page(a, P_CHANGES, 0);
@@ -3261,9 +3264,9 @@ static void fw_turn(struct app *a, int on)
         return;
     }
     char what[100], wu[100], wd[100];
-    snprintf(what, sizeof(what), "Turned the firewall %s", on ? "on" : "off");
-    snprintf(wu, sizeof(wu), "The firewall is %s again.", on ? "off" : "on");
-    snprintf(wd, sizeof(wd), "The firewall is %s.", on ? "on" : "off");
+    snprintf(what, sizeof(what), "%s", on ? tr("Turned the firewall on") : tr("Turned the firewall off"));
+    snprintf(wu, sizeof(wu), "%s", on ? tr("The firewall is off again.") : tr("The firewall is on again."));
+    snprintf(wd, sizeof(wd), "%s", on ? tr("The firewall is on.") : tr("The firewall is off."));
     helper_step(a, T_UFW, on ? "ufw enable" : "ufw disable", on ? "ufw disable" : "ufw enable", what, wu, wd, NULL, 0);
 }
 
@@ -3279,9 +3282,9 @@ static void fw_default(struct app *a, int dir, int pol)
     char cmd[100], undo[100], what[120], wu[120], wd[120];
     snprintf(cmd, sizeof(cmd), "ufw default %s %s", FW_POLICIES[pol], dn);
     snprintf(undo, sizeof(undo), "ufw default %s %s", now, dn);
-    snprintf(what, sizeof(what), "Default for %s connections: %s", dn, FW_POLICIES[pol]);
-    snprintf(wu, sizeof(wu), "The default for %s connections is %s again.", dn, now);
-    snprintf(wd, sizeof(wd), "The default for %s connections is %s.", dn, FW_POLICIES[pol]);
+    snprintf(what, sizeof(what), dir ? tr("Default for outgoing connections: %s") : tr("Default for incoming connections: %s"), FW_POLICIES[pol]);
+    snprintf(wu, sizeof(wu), dir ? tr("The default for outgoing connections is %s again.") : tr("The default for incoming connections is %s again."), now);
+    snprintf(wd, sizeof(wd), dir ? tr("The default for outgoing connections is %s.") : tr("The default for incoming connections is %s."), FW_POLICIES[pol]);
     helper_step(a, T_UFW, cmd, undo, what, wu, wd, NULL, 0);
 }
 
@@ -3293,20 +3296,22 @@ static void fw_add(struct app *a)
     char from[24];
     snprintf(from, sizeof(from), "%s", a->f_ffrom[0] ? a->f_ffrom : "any");
     if (!srv_ufw_port_ok(a->f_fport, proto)) {
-        msg(a, "%s", strchr(a->f_fport, ':') ? "A range (6000:6010) needs TCP or UDP" : "The port is a number from 1 to 65535");
+        msg(a, "%s", strchr(a->f_fport, ':') ? tr("A range (6000:6010) needs TCP or UDP") : tr("The port is a number from 1 to 65535"));
         return;
     }
     if (!srv_ufw_src_ok(from)) {
-        msg(a, "%s", "From: an address like 192.168.1.5 or a network like 192.168.1.0/24, or nothing for everybody");
+        msg(a, "%s", tr("From: an address like 192.168.1.5 or a network like 192.168.1.0/24, or nothing for everybody"));
         return;
     }
     char cmd[200], undo[200], what[200], wu[200], wd[200];
     snprintf(cmd, sizeof(cmd), "ufw add %s %s %s %s", verb, proto, a->f_fport, from);
     snprintf(undo, sizeof(undo), "ufw del %s %s %s %s", verb, proto, a->f_fport, from);
-    snprintf(what, sizeof(what), "Added the rule: %s %s port %s from %s", verb, !strcmp(proto, "any") ? "tcp and udp" : proto, a->f_fport,
-             !strcmp(from, "any") ? "anywhere" : from);
-    snprintf(wu, sizeof(wu), "The rule is gone again: %.150s", what + strlen("Added the rule: "));
-    snprintf(wd, sizeof(wd), "The rule is there again: %.150s", what + strlen("Added the rule: "));
+    const char *colon = strstr(tr("Added the rule: %s %s port %s from %s"), ": ");
+    size_t rule_at = colon ? (size_t)(colon + 2 - tr("Added the rule: %s %s port %s from %s")) : 0;
+    snprintf(what, sizeof(what), tr("Added the rule: %s %s port %s from %s"), verb, !strcmp(proto, "any") ? tr("tcp and udp") : proto, a->f_fport,
+             !strcmp(from, "any") ? tr("anywhere") : from);
+    snprintf(wu, sizeof(wu), tr("The rule is gone again: %.150s"), what + rule_at);
+    snprintf(wd, sizeof(wd), tr("The rule is there again: %.150s"), what + rule_at);
     if (helper_step(a, T_UFW, cmd, undo, what, wu, wd, NULL, 0))
         a->f_fport[0] = 0;
 }
@@ -3318,69 +3323,69 @@ static void fw_delete(struct app *a, int i)
     const struct srv_ufw_rule *r = &a->fw.r[i];
     char cmd[400], what[300];
     snprintf(cmd, sizeof(cmd), "ufw rm %d %s|%s|%s", r->num, r->to, r->action, r->from);
-    snprintf(what, sizeof(what), "Deleted the rule: %s %s %s", r->to, r->action, r->from);
+    snprintf(what, sizeof(what), tr("Deleted the rule: %s %s %s"), r->to, r->action, r->from);
     helper_step(a, T_UFW, cmd, NULL, what, "", "", NULL, 0);
 }
 
 /* ---- the forms of the services ---------------------------------------------------------------------------------------------- */
 
 static const struct srv_field PHP_FIELDS[] = {
-    { "memory_limit", "Memory of a script", FK_SIZE, NULL, NULL, "128M, 512M, -1 = no limit" },
-    { "upload_max_filesize", "Largest upload", FK_SIZE, NULL, NULL, "2M, 64M" },
-    { "post_max_size", "Largest request", FK_SIZE, NULL, NULL, "at least as big as an upload" },
-    { "max_execution_time", "Seconds a script runs", FK_NUM, NULL, NULL, "0 = no limit" },
-    { "max_input_vars", "Form fields a request has", FK_NUM, NULL, NULL, "" },
-    { "display_errors", "Errors on the page", FK_BOOL, "On|Off", NULL, "Off on a real site" },
-    { "date.timezone", "Time zone", FK_TEXT, NULL, NULL, "Europe/Tallinn" },
+    { "memory_limit", N_("Memory of a script"), FK_SIZE, NULL, NULL, N_("128M, 512M, -1 = no limit") },
+    { "upload_max_filesize", N_("Largest upload"), FK_SIZE, NULL, NULL, "2M, 64M" },
+    { "post_max_size", N_("Largest request"), FK_SIZE, NULL, NULL, N_("at least as big as an upload") },
+    { "max_execution_time", N_("Seconds a script runs"), FK_NUM, NULL, NULL, N_("0 = no limit") },
+    { "max_input_vars", N_("Form fields a request has"), FK_NUM, NULL, NULL, "" },
+    { "display_errors", N_("Errors on the page"), FK_BOOL, "On|Off", NULL, N_("Off on a real site") },
+    { "date.timezone", N_("Time zone"), FK_TEXT, NULL, NULL, "Europe/Tallinn" },
 };
 static const struct srv_field TIME_FIELDS[] = {
-    { "NTP", "Time servers", FK_TEXT, NULL, "Time", "blank separated names" },
-    { "FallbackNTP", "If those do not answer", FK_TEXT, NULL, "Time", "blank separated names" },
+    { "NTP", N_("Time servers"), FK_TEXT, NULL, N_("Time"), N_("blank separated names") },
+    { "FallbackNTP", N_("If those do not answer"), FK_TEXT, NULL, N_("Time"), N_("blank separated names") },
 };
 static const struct srv_field DNS_FIELDS[] = {
-    { "DNS", "DNS servers", FK_TEXT, NULL, "Resolve", "addresses, blank separated" },
-    { "FallbackDNS", "If those do not answer", FK_TEXT, NULL, "Resolve", "addresses" },
-    { "Domains", "Search domains", FK_TEXT, NULL, "Resolve", "" },
+    { "DNS", N_("DNS servers"), FK_TEXT, NULL, "Resolve", N_("addresses, blank separated") },
+    { "FallbackDNS", N_("If those do not answer"), FK_TEXT, NULL, "Resolve", "addresses" },
+    { "Domains", N_("Search domains"), FK_TEXT, NULL, "Resolve", "" },
     { "DNSSEC", "DNSSEC", FK_CHOICE, "no|allow-downgrade|yes", "Resolve", "" },
-    { "DNSOverTLS", "DNS over TLS", FK_CHOICE, "no|opportunistic|yes", "Resolve", "" },
-    { "Cache", "Cache answers", FK_CHOICE, "yes|no|no-negative", "Resolve", "" },
+    { "DNSOverTLS", N_("DNS over TLS"), FK_CHOICE, "no|opportunistic|yes", "Resolve", "" },
+    { N_("Cache"), N_("Cache answers"), FK_CHOICE, "yes|no|no-negative", "Resolve", "" },
 };
 static const struct srv_field DB_FIELDS[] = {
-    { "max_connections", "Connections at once", FK_NUM, NULL, "mysqld", "" },
-    { "innodb_buffer_pool_size", "Memory for tables", FK_SIZE, NULL, "mysqld", "512M, 2G" },
-    { "max_allowed_packet", "Largest query", FK_SIZE, NULL, "mysqld", "16M, 64M" },
-    { "wait_timeout", "Seconds an idle connection stays", FK_NUM, NULL, "mysqld", "" },
-    { "slow_query_log", "Log slow queries", FK_BOOL, "ON|OFF", "mysqld", "" },
+    { "max_connections", N_("Connections at once"), FK_NUM, NULL, "mysqld", "" },
+    { "innodb_buffer_pool_size", N_("Memory for tables"), FK_SIZE, NULL, "mysqld", "512M, 2G" },
+    { "max_allowed_packet", N_("Largest query"), FK_SIZE, NULL, "mysqld", "16M, 64M" },
+    { "wait_timeout", N_("Seconds an idle connection stays"), FK_NUM, NULL, "mysqld", "" },
+    { "slow_query_log", N_("Log slow queries"), FK_BOOL, "ON|OFF", "mysqld", "" },
 };
 static const struct srv_field F2B_FIELDS[] = {
-    { "bantime", "How long a ban lasts", FK_TEXT, NULL, "DEFAULT", "10m, 1h, 1d, -1 = for ever" },
-    { "findtime", "Looked at this long", FK_TEXT, NULL, "DEFAULT", "10m" },
-    { "maxretry", "Failures before a ban", FK_NUM, NULL, "DEFAULT", "" },
-    { "ignoreip", "Never ban these", FK_TEXT, NULL, "DEFAULT", "addresses and networks, blank separated" },
-    { "enabled", "Guard SSH logins", FK_BOOL, "true|false", "sshd", "the sshd jail" },
+    { "bantime", N_("How long a ban lasts"), FK_TEXT, NULL, "DEFAULT", N_("10m, 1h, 1d, -1 = for ever") },
+    { "findtime", N_("Looked at this long"), FK_TEXT, NULL, "DEFAULT", "10m" },
+    { "maxretry", N_("Failures before a ban"), FK_NUM, NULL, "DEFAULT", "" },
+    { "ignoreip", N_("Never ban these"), FK_TEXT, NULL, "DEFAULT", N_("addresses and networks, blank separated") },
+    { "enabled", N_("Guard SSH logins"), FK_BOOL, "true|false", "sshd", N_("the sshd jail") },
 };
 static const struct srv_field WEB_FIELDS[] = {
-    { "Timeout", "Seconds a request may take", FK_NUM, NULL, NULL, "" },
-    { "KeepAlive", "Keep connections open", FK_BOOL, "On|Off", NULL, "" },
-    { "KeepAliveTimeout", "Seconds an idle one stays", FK_NUM, NULL, NULL, "" },
-    { "MaxKeepAliveRequests", "Requests on one connection", FK_NUM, NULL, NULL, "" },
-    { "ServerTokens", "What the server tells about itself", FK_CHOICE, "Prod|Major|Minor|Min|OS|Full", NULL, "Prod says least" },
-    { "ServerSignature", "Signature on error pages", FK_CHOICE, "Off|On|EMail", NULL, "" },
-    { "HostnameLookups", "Look up names of visitors", FK_CHOICE, "Off|On|Double", NULL, "Off is faster" },
+    { "Timeout", N_("Seconds a request may take"), FK_NUM, NULL, NULL, "" },
+    { "KeepAlive", N_("Keep connections open"), FK_BOOL, "On|Off", NULL, "" },
+    { "KeepAliveTimeout", N_("Seconds an idle one stays"), FK_NUM, NULL, NULL, "" },
+    { "MaxKeepAliveRequests", N_("Requests on one connection"), FK_NUM, NULL, NULL, "" },
+    { "ServerTokens", N_("What the server tells about itself"), FK_CHOICE, "Prod|Major|Minor|Min|OS|Full", NULL, N_("Prod says least") },
+    { "ServerSignature", N_("Signature on error pages"), FK_CHOICE, "Off|On|EMail", NULL, "" },
+    { "HostnameLookups", N_("Look up names of visitors"), FK_CHOICE, "Off|On|Double", NULL, N_("Off is faster") },
 };
 #define FORM(t, p, b, sep, head, c, F) { t, p, b, sep, head, c, F, (int)(sizeof(F) / sizeof(F[0])) }
 static const struct srv_form FORMS[] = {
-    FORM("PHP settings (php-fpm)", "/etc/php/%V/fpm/conf.d/99-mellagui.ini", "/etc/php/%V/fpm/php.ini", " = ",
+    FORM(N_("PHP settings (php-fpm)"), "/etc/php/%V/fpm/conf.d/99-mellagui.ini", "/etc/php/%V/fpm/php.ini", " = ",
          "Written by mellagui-server. PHP reads the files of conf.d after php.ini, and this one last.", ';', PHP_FIELDS),
-    FORM("Time servers", "/etc/systemd/timesyncd.conf.d/99-mellagui.conf", "/etc/systemd/timesyncd.conf", "=",
+    FORM(N_("Time servers"), "/etc/systemd/timesyncd.conf.d/99-mellagui.conf", "/etc/systemd/timesyncd.conf", "=",
          "Written by mellagui-server. systemd reads the files of timesyncd.conf.d after timesyncd.conf.", '#', TIME_FIELDS),
-    FORM("DNS settings", "/etc/systemd/resolved.conf.d/99-mellagui.conf", "/etc/systemd/resolved.conf", "=",
+    FORM(N_("DNS settings"), "/etc/systemd/resolved.conf.d/99-mellagui.conf", "/etc/systemd/resolved.conf", "=",
          "Written by mellagui-server. systemd reads the files of resolved.conf.d after resolved.conf.", '#', DNS_FIELDS),
-    FORM("Database settings (MariaDB)", "/etc/mysql/mariadb.conf.d/99-mellagui.cnf", "/etc/mysql/mariadb.cnf /etc/mysql/mariadb.conf.d/50-server.cnf", " = ",
+    FORM(N_("Database settings (MariaDB)"), "/etc/mysql/mariadb.conf.d/99-mellagui.cnf", "/etc/mysql/mariadb.cnf /etc/mysql/mariadb.conf.d/50-server.cnf", " = ",
          "Written by mellagui-server. MariaDB reads the files of mariadb.conf.d in order, and this one last.", '#', DB_FIELDS),
-    FORM("Settings of fail2ban", "/etc/fail2ban/jail.d/99-mellagui.local", "/etc/fail2ban/jail.conf /etc/fail2ban/jail.local", " = ",
+    FORM(N_("Settings of fail2ban"), "/etc/fail2ban/jail.d/99-mellagui.local", "/etc/fail2ban/jail.conf /etc/fail2ban/jail.local", " = ",
          "Written by mellagui-server. fail2ban reads the .local files of jail.d last.", '#', F2B_FIELDS),
-    FORM("Common settings of Apache", "/etc/apache2/conf-enabled/zz-mellagui.conf", "/etc/apache2/apache2.conf /etc/apache2/conf-enabled/security.conf", " ",
+    FORM(N_("Common settings of Apache"), "/etc/apache2/conf-enabled/zz-mellagui.conf", "/etc/apache2/apache2.conf /etc/apache2/conf-enabled/security.conf", " ",
          "Written by mellagui-server. Apache reads conf-enabled in the order of the names, and this one (zz) last.", '#', WEB_FIELDS),
 };
 enum { FM_PHP, FM_TIME, FM_DNS, FM_DB, FM_F2B, FM_WEB };
@@ -3430,7 +3435,7 @@ static void form_expand(const char *text, const char *ver, char *out, size_t n)
 static int fm_options(const struct srv_field *f, char labels[4][24])
 {
     int n = 0;
-    snprintf(labels[n++], 24, "Not set");
+    snprintf(labels[n++], 24, tr("Not set"));
     for (const char *s = f->words; s && *s && n < 4;) {
         size_t l = strcspn(s, "|");
         snprintf(labels[n++], 24, "%.*s", (int)(l < 23 ? l : 23), s);
@@ -3479,7 +3484,7 @@ static void fm_load(struct app *a)
     char *t = file_text(a->fm_path, &n);
     if (!t) {
         a->fm_state = 3;
-        snprintf(a->fm_err, sizeof(a->fm_err), "%.150s cannot be read", a->fm_path);
+        snprintf(a->fm_err, sizeof(a->fm_err), tr("%.150s cannot be read"), a->fm_path);
         return;
     }
     a->fm_text = t;
@@ -3487,7 +3492,7 @@ static void fm_load(struct app *a)
     a->fm_there = true;
     if (!srv_form_parse(a->fm, t, n, a->fm_v)) {
         a->fm_state = 3;
-        snprintf(a->fm_err, sizeof(a->fm_err), "%.100s holds something this form did not write: change it as a file under Settings files", a->fm_path);
+        snprintf(a->fm_err, sizeof(a->fm_err), tr("%.100s holds something this form did not write: change it as a file under Settings files"), a->fm_path);
     }
 }
 
@@ -3512,7 +3517,7 @@ static void fm_save(struct app *a)
         return;
     for (int i = 0; i < a->fm->nf; i++)
         if (!srv_form_value_ok(&a->fm->f[i], a->fm_v[i])) {
-            msg(a, "%s: that is not something this setting takes", a->fm->f[i].label);
+            msg(a, tr("%s: that is not something this setting takes"), tr(a->fm->f[i].label));
             return;
         }
     size_t n = 0;
@@ -3522,7 +3527,7 @@ static void fm_save(struct app *a)
     free(t);
     changes_refresh(a);
     if (!ok) {
-        msg(a, "%s", "No copy could be made");
+        msg(a, "%s", tr("No copy could be made"));
         return;
     }
     go_page(a, P_CHANGES, 0);
@@ -3613,7 +3618,7 @@ static void op_end(struct app *a, bool ok, const char *why)
     if (side < 0) {
         if (ok) {
             if (why)
-                msg(a, s->once ? "%.280s" : "%.220s  -  Ctrl+Z undoes it", why);
+                msg(a, s->once ? "%.280s" : tr("%.220s  -  Ctrl+Z undoes it"), why);
             if (s->once) {
                 steps_clear(a, 1);
                 step_free(s);
@@ -3621,20 +3626,20 @@ static void op_end(struct app *a, bool ok, const char *why)
                 step_done_new(a, s);
             }
         } else {
-            msg(a, "%.290s", why ? why : "It did not happen");
+            msg(a, "%.290s", why ? why : tr("It did not happen"));
             step_free(s);
         }
     } else if (a->nhist[side] && a->hist[side][a->nhist[side] - 1] == s) {
         if (ok) {
             a->nhist[side]--;
             step_push(a, !side, s);
-            msg(a, "%s: %.270s", side ? "Done again" : "Undone", s->what);
+            msg(a, "%s: %.270s", side ? tr("Done again") : tr("Undone"), s->what);
         } else if (why && strstr(why, "changed by someone else")) {     /* it will never fit again */
             a->nhist[side]--;
             step_free(s);
-            msg(a, "%.250s  (that step is forgotten)", why);
+            msg(a, tr("%.250s  (that step is forgotten)"), why);
         } else {
-            msg(a, "%.290s", why ? why : "It did not happen");
+            msg(a, "%.290s", why ? why : tr("It did not happen"));
         }
     }
     changes_refresh(a);
@@ -3664,7 +3669,7 @@ static void op_write(struct app *a)
         return;
     }
     a->action_busy = true;
-    msg(a, "%s %s ...", a->op.side == 0 ? "Putting back" : "Applying", s->path);
+    msg(a, "%s %s ...", a->op.side == 0 ? tr("Putting back") : tr("Applying"), s->path);
 }
 
 /* A change that was thrown away comes back into Changes, or goes again: nothing on the machine is touched. */
@@ -3675,7 +3680,7 @@ static void step_discard(struct app *a, int side)
     bool ok = false;
     if (side == 0) {
         if (d && d->changed) {
-            msg(a, "Another change of %s waits already: apply or discard it first", s->path);
+            msg(a, tr("Another change of %s waits already: apply or discard it first"), s->path);
             return;
         }
         d = srv_draft_open(&a->drafts, s->path, s->text[0] ? s->text[0] : "", s->len[0], s->text[0] != NULL);
@@ -3684,12 +3689,12 @@ static void step_discard(struct app *a, int side)
         srv_draft_discard(d);
         ok = true;
     } else {
-        msg(a, "The change of %s is not the same any more", s->path);
+        msg(a, tr("The change of %s is not the same any more"), s->path);
     }
     if (ok) {
         a->nhist[side]--;
         step_push(a, !side, s);
-        msg(a, "%s: %.270s", side ? "Done again" : "Undone", s->what);
+        msg(a, "%s: %.270s", side ? tr("Done again") : tr("Undone"), s->what);
     }
     changes_refresh(a);
 }
@@ -3700,7 +3705,7 @@ static void ask_history(struct app *a, int side)
     if (a->action_busy)
         return;
     if (!a->nhist[side]) {
-        msg(a, "%s", side ? "There is nothing to do again" : "There is nothing to undo");
+        msg(a, "%s", side ? tr("There is nothing to do again") : tr("There is nothing to undo"));
         return;
     }
     if (a->hist[side][a->nhist[side] - 1]->kind == ST_DISCARD) {
@@ -3738,7 +3743,7 @@ static void run_history(struct app *a)
         }
         snprintf(a->acct_what, sizeof(a->acct_what), "%.199s", s->what);
         a->action_busy = true;
-        msg(a, "%s: %.270s ...", side ? "Doing again" : "Undoing", s->what);
+        msg(a, "%s: %.270s ...", side ? tr("Doing again") : tr("Undoing"), s->what);
         return;
     }
     char list[300] = "";
@@ -3750,7 +3755,7 @@ static void run_history(struct app *a)
         return;
     }
     a->action_busy = true;
-    msg(a, "%s: %.270s ...", side ? "Doing again" : "Undoing", s->what);
+    msg(a, "%s: %.270s ...", side ? tr("Doing again") : tr("Undoing"), s->what);
 }
 
 /* "Previous version": the newest backup and what is there now are fetched, then it is a change like any other. */
@@ -3758,7 +3763,7 @@ static void restore_write(struct app *a)
 {
     struct step *s = a->op.s;
     if (s->text[0] && s->len[0] == s->len[1] && !memcmp(s->text[0], s->text[1], s->len[1])) {
-        op_end(a, false, "The file is the same as its previous version already");
+        op_end(a, false, tr("The file is the same as its previous version already"));
         return;
     }
     op_write(a);
@@ -3768,7 +3773,7 @@ static void restore_previous(struct app *a, const char *text, size_t n)
 {
     struct step *s = a->op.s;
     if (!step_text(s, 1, text, n)) {
-        op_end(a, false, "No memory");
+        op_end(a, false, tr("No memory"));
         return;
     }
     if (!exists(s->path)) {
@@ -3783,9 +3788,9 @@ static void restore_previous(struct app *a, const char *text, size_t n)
         if (ok)
             restore_write(a);
         else
-            op_end(a, false, "No memory");
+            op_end(a, false, tr("No memory"));
     } else if (!srvsess_send(&a->sess, T_CUR, NULL, 0, "read %s", s->path)) {
-        op_end(a, false, "The helper is still busy with the last request");
+        op_end(a, false, tr("The helper is still busy with the last request"));
     }
 }
 
@@ -3809,7 +3814,7 @@ static void switch_unit(struct app *a, int j, bool on)
         still_busy(a);
         return;
     }
-    snprintf(s->what, sizeof(s->what), "Turned %s %s", on ? "on" : "off", units);
+    snprintf(s->what, sizeof(s->what), on ? tr("Turned on %s") : tr("Turned off %s"), units);
     for (int i = 0; i < 2; i++) {                                       /* how they are now, for Ctrl+Z */
         int m = i ? k : j;
         if (m < 0)
@@ -3826,7 +3831,7 @@ static void switch_unit(struct app *a, int j, bool on)
     a->op.side = -1;
     a->op.draft = -1;
     a->action_busy = true;
-    msg(a, "Turning %s %s ...", on ? "on" : "off", units);
+    msg(a, on ? tr("Turning on %s ...") : tr("Turning off %s ..."), units);
 }
 
 /* A press on a switch: it needs the administrator; then on at once, off only after the question. */
@@ -3851,20 +3856,20 @@ static void press_switch(struct app *a, int j)
 static void edit_draft(struct app *a, const struct srv_draft *d)
 {
     open_program(a, "mellagui-edit", d->copy);
-    msg(a, "Editing a copy of %s: save it, then look under Changes", d->path);
+    msg(a, tr("Editing a copy of %s: save it, then look under Changes"), d->path);
 }
 
 /* The draft of a settings file holding `text`, opened in the editor. */
 static void edit_text(struct app *a, const char *path, const char *text, size_t n)
 {
     if (memchr(text, 0, n)) {
-        msg(a, "%s is not a text file", path);
+        msg(a, tr("%s is not a text file"), path);
         return;
     }
     struct srv_draft *d = srv_draft_open(&a->drafts, path, text, n, true);
     changes_refresh(a);
     if (!d) {
-        msg(a, "%s", "No copy could be made (too many changes wait, or the temporary folder cannot be written)");
+        msg(a, "%s", tr("No copy could be made (too many changes wait, or the temporary folder cannot be written)"));
         return;
     }
     edit_draft(a, d);
@@ -3928,12 +3933,12 @@ static void press_file(struct app *a, int i)
     sys_path(c->path, real, sizeof(real));
     if (c->dir) {
         open_program(a, "mellagui-files", real);
-        msg(a, "Opened %s", c->path);
+        msg(a, tr("Opened %s"), c->path);
     } else if (srv_path_ok(c->path)) {
         edit_file(a, c->path);
     } else {
         open_program(a, "mellagui-edit", real);
-        msg(a, "Opened %s", c->path);
+        msg(a, tr("Opened %s"), c->path);
     }
 }
 
@@ -3950,10 +3955,10 @@ static void apply_draft(struct app *a, int i)
     bool there = strcmp(d->base, "-") != 0;
     if (!s || d->nnow > SRV_MAX_FILE || (there && !step_text(s, 0, d->orig, d->norig)) || !step_text(s, 1, d->now, d->nnow)) {
         step_free(s);
-        msg(a, "%s", "No memory");
+        msg(a, "%s", tr("No memory"));
         return;
     }
-    snprintf(s->what, sizeof(s->what), "Changed %s", d->path);
+    snprintf(s->what, sizeof(s->what), tr("Changed %s"), d->path);
     a->op.s = s;
     a->op.side = -1;
     a->op.draft = i;
@@ -4007,14 +4012,14 @@ static void ssh_save(struct app *a)
         return;
     int ports[SRV_SSH_PORTS], nports = srv_ports_parse(a->f_port, ports, SRV_SSH_PORTS);
     if (nports < 1) {
-        msg(a, "%s", "Ports are numbers from 1 to 65535, like 22 or 22, 2222");
+        msg(a, "%s", tr("Ports are numbers from 1 to 65535, like 22 or 22, 2222"));
         return;
     }
     bool there = exists(SRV_DROPIN_SSH);
     size_t n = 0;
     char *old = there ? file_text(SRV_DROPIN_SSH, &n) : NULL;
     if (there && !old) {
-        msg(a, "%s cannot be read", SRV_DROPIN_SSH);
+        msg(a, tr("%s cannot be read"), SRV_DROPIN_SSH);
         return;
     }
     /* What the drop-in carries are the ports that no other file gives: the ones sshd has now, less the drop-in's own, are fixed (a Port line of sshd_config
@@ -4043,7 +4048,7 @@ static void ssh_save(struct app *a)
     }
     changes_refresh(a);
     if (!d) {
-        msg(a, "%s", "No copy could be made");
+        msg(a, "%s", tr("No copy could be made"));
         return;
     }
     go_page(a, P_CHANGES, 0);
@@ -4104,7 +4109,7 @@ static bool blk_mountable(const struct srv_blk *b)
 /* A partition that may be given a new file system here: not mounted, and not something that holds a volume (LVM, RAID, encryption, swap, ZFS) */
 static bool blk_formattable(const struct srv_blk *b)
 {
-    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", "BitLocker", NULL };
+    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", N_("BitLocker"), NULL };
     if (strcmp(b->type, "part") || b->nmount || !srv_disk_name_ok(b->name))
         return false;
     for (int i = 0; KEEP[i]; i++)
@@ -4171,7 +4176,7 @@ static bool fstab_put(struct app *a, char *text, size_t n)
 static void disk_boot(struct app *a, const struct srv_blk *b)
 {
     if (!blk_mountable(b) || blk_system(b)) {
-        msg(a, "%s", "This one holds the system or cannot be mounted here: it is left alone");
+        msg(a, "%s", tr("This one holds the system or cannot be mounted here: it is left alone"));
         return;
     }
     size_t n, len = 0;
@@ -4180,7 +4185,7 @@ static void disk_boot(struct app *a, const struct srv_blk *b)
     char *o = NULL;
     if (li >= 0) {
         if (srv_mount_protected(a->fl[li].dir)) {
-            msg(a, "%s", "That line mounts something of the system: edit /etc/fstab by hand");
+            msg(a, "%s", tr("That line mounts something of the system: edit /etc/fstab by hand"));
             return;
         }
         o = srv_fstab_remove(t, n, a->fl[li].lineno, &len);
@@ -4189,13 +4194,13 @@ static void disk_boot(struct app *a, const struct srv_blk *b)
         srv_mount_dir_for(b, dir, sizeof(dir));
         o = srv_fstab_add(t, n, b, dir, &len);
         if (!o) {
-            msg(a, "%s", "This disk has no UUID or a file system this program does not put into fstab");
+            msg(a, "%s", tr("This disk has no UUID or a file system this program does not put into fstab"));
             return;
         }
     }
     if (fstab_put(a, o, len)) {
         go_page(a, P_CHANGES, 0);
-        msg(a, li >= 0 ? "%s will not be mounted at start-up: look at the change, then apply it" : "%s will be mounted at start-up: look at the change, then apply it", b->name);
+        msg(a, li >= 0 ? tr("%s will not be mounted at start-up: look at the change, then apply it") : tr("%s will be mounted at start-up: look at the change, then apply it"), b->name);
     }
 }
 
@@ -4215,19 +4220,19 @@ static void disk_mount(struct app *a, const struct srv_blk *b, bool on)
             srv_mount_dir_for(b, dir, sizeof(dir));
         snprintf(cmd, sizeof(cmd), "disk mount %s %.100s", b->name, dir);
         snprintf(undo, sizeof(undo), "disk umount %s", b->name);
-        snprintf(what, sizeof(what), "Mounted %s at %.100s", b->name, dir);
-        snprintf(wu, sizeof(wu), "%s is let go again.", b->name);
-        snprintf(wd, sizeof(wd), "%s is mounted at %.100s again.", b->name, dir);
+        snprintf(what, sizeof(what), tr("Mounted %s at %.100s"), b->name, dir);
+        snprintf(wu, sizeof(wu), tr("%s is let go again."), b->name);
+        snprintf(wd, sizeof(wd), tr("%s is mounted at %.100s again."), b->name, dir);
     } else {
         if (blk_system(b) || !b->nmount) {
-            msg(a, "%s", "This one holds the system or is not mounted: it is left alone");
+            msg(a, "%s", tr("This one holds the system or is not mounted: it is left alone"));
             return;
         }
         snprintf(cmd, sizeof(cmd), "disk umount %s", b->name);
         snprintf(undo, sizeof(undo), "disk mount %s %.150s", b->name, b->mount);
-        snprintf(what, sizeof(what), "Let go of %s (it was at %.100s)", b->name, b->mount);
-        snprintf(wu, sizeof(wu), "%s is mounted at %.100s again.", b->name, b->mount);
-        snprintf(wd, sizeof(wd), "%s is let go again.", b->name);
+        snprintf(what, sizeof(what), tr("Let go of %s (it was at %.100s)"), b->name, b->mount);
+        snprintf(wu, sizeof(wu), tr("%s is mounted at %.100s again."), b->name, b->mount);
+        snprintf(wd, sizeof(wd), tr("%s is let go again."), b->name);
     }
     helper_step(a, T_ACCT, cmd, undo, what, wu, wd, NULL, 0);
 }
@@ -4260,7 +4265,7 @@ static void disk_health(struct app *a, const char *name)
         snprintf(a->smart_for, sizeof(a->smart_for), "%s", name);
         a->win.redraw = true;
     } else {
-        msg(a, "%s", "The helper is busy: try again in a moment");
+        msg(a, "%s", tr("The helper is busy: try again in a moment"));
     }
 }
 
@@ -4354,11 +4359,11 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             break;
         if (ok) {
             char done[320];
-            snprintf(done, sizeof(done), "%.300s: done", a->op.s->what);
+            snprintf(done, sizeof(done), tr("%.300s: done"), a->op.s->what);
             op_end(a, true, done);
         } else {
             char no[600];
-            snprintf(no, sizeof(no), "%.300s: %s", a->op.s->what, why[0] ? why : "refused");
+            snprintf(no, sizeof(no), "%.300s: %s", a->op.s->what, why[0] ? why : tr("refused"));
             op_end(a, false, no);
         }
         break;
@@ -4375,11 +4380,11 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         apt_reply(a, ok, why);
         break;
     case T_POWER:
-        msg(a, "%.250s", ok ? "The machine is restarting ..." : why);
+        msg(a, "%.250s", ok ? tr("The machine is restarting ...") : why);
         break;
     case T_UFW:
         if (guard) {
-            open_guard(a, "the firewall", text);
+            open_guard(a, tr("the firewall"), text);
         } else if (a->op.s) {
             op_end(a, ok, ok ? a->acct_what : why);
         } else {
@@ -4407,9 +4412,9 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         snprintf(a->smart[k].dev, sizeof(a->smart[k].dev), "%s", a->smart_for);
         a->smart[k].err[0] = 0;
         if (!ok)
-            snprintf(a->smart[k].err, sizeof(a->smart[k].err), "%.190s", why[0] ? why : "No answer");
+            snprintf(a->smart[k].err, sizeof(a->smart[k].err), "%.190s", why[0] ? why : tr("No answer"));
         else if (!srv_smart_parse(text, &a->smart[k].s))
-            snprintf(a->smart[k].err, sizeof(a->smart[k].err), "%s", "The disk does not report its health (a virtual disk, or a USB box that hides it)");
+            snprintf(a->smart[k].err, sizeof(a->smart[k].err), "%s", tr("The disk does not report its health (a virtual disk, or a USB box that hides it)"));
         a->smart_for[0] = 0;
         a->win.redraw = true;
         break;
@@ -4422,7 +4427,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             a->mq_err[0] = 0;
         } else {
             a->mq_state = 3;
-            snprintf(a->mq_err, sizeof(a->mq_err), "%.250s", why[0] ? why : "Nothing answered");
+            snprintf(a->mq_err, sizeof(a->mq_err), "%.250s", why[0] ? why : tr("Nothing answered"));
         }
         a->win.redraw = true;
         break;
@@ -4434,7 +4439,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         if (ok)
             a->ctr_log = strndup(text, len < 12000 ? len : 12000);
         else
-            snprintf(a->ctr_log_err, sizeof(a->ctr_log_err), "%.190s", why[0] ? why : "It did not answer");
+            snprintf(a->ctr_log_err, sizeof(a->ctr_log_err), "%.190s", why[0] ? why : tr("It did not answer"));
         a->win.redraw = true;
         break;
     case T_CTR:
@@ -4446,7 +4451,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             a->ctr_state = 2;
         } else {
             a->ctr_state = 3;
-            snprintf(a->ctr_err, sizeof(a->ctr_err), "%.250s", why[0] ? why : "Nothing answered");
+            snprintf(a->ctr_err, sizeof(a->ctr_err), "%.250s", why[0] ? why : tr("Nothing answered"));
         }
         a->win.redraw = true;
         break;
@@ -4458,7 +4463,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             a->uc_state = 2;
         } else {
             a->uc_state = 3;
-            snprintf(a->uc_err, sizeof(a->uc_err), "%.190s", why[0] ? why : "Nothing answered");
+            snprintf(a->uc_err, sizeof(a->uc_err), "%.190s", why[0] ? why : tr("Nothing answered"));
         }
         a->win.redraw = true;
         break;
@@ -4476,11 +4481,11 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
                 a->smbu_err[0] = 0;
             } else {
                 a->smbu_state = 3;
-                snprintf(a->smbu_err, sizeof(a->smbu_err), "%.190s", why[0] ? why : "pdbedit did not answer");
+                snprintf(a->smbu_err, sizeof(a->smbu_err), "%.190s", why[0] ? why : tr("pdbedit did not answer"));
             }
         } else {                                                        /* a change: said, and the list is read again */
             a->action_busy = false;
-            msg(a, "%.290s", ok ? a->acct_what : why[0] ? why : "It did not happen");
+            msg(a, "%.290s", ok ? a->acct_what : why[0] ? why : tr("It did not happen"));
             a->smbu_state = 0;
         }
         a->win.redraw = true;
@@ -4500,7 +4505,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             if (ok)
                 msg(a, "%s", a->acct_what);
             else
-                msg(a, "%.290s", why[0] ? why : "It did not happen");
+                msg(a, "%.290s", why[0] ? why : tr("It did not happen"));
             read_accounts(a);
         }
         break;
@@ -4544,7 +4549,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             a->ssh_valid = true;
             ssh_load(a);
         } else {
-            snprintf(a->ssh_err, sizeof(a->ssh_err), "sshd -T: %.180s", ok ? "an answer that cannot be read" : why);
+            snprintf(a->ssh_err, sizeof(a->ssh_err), "sshd -T: %.180s", ok ? tr("an answer that cannot be read") : why);
         }
         break;
     case T_CONFIRM:
@@ -4555,13 +4560,13 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             msg(a, "%s", why);
         } else if (tag == T_CONFIRM) {
             char kept[320];
-            snprintf(kept, sizeof(kept), "%s is kept", a->guard_path);
+            snprintf(kept, sizeof(kept), tr("%s is kept"), a->guard_path);
             op_end(a, true, kept);
             if (!strcmp(a->guard_path, "the firewall"))
                 ssh_forget(a);
         } else {
             char back[320];
-            snprintf(back, sizeof(back), "%s is as it was before", a->guard_path);
+            snprintf(back, sizeof(back), tr("%s is as it was before"), a->guard_path);
             op_end(a, false, back);
             msg(a, "%s", back);
         }
@@ -4577,7 +4582,7 @@ static void sess_event(void *user, enum srv_event ev, int tag, const char *word,
         if (a->confirm == C_LOGIN)
             a->confirm = C_NONE;
         ssh_forget(a);
-        msg(a, "%s", "Logged in as administrator");
+        msg(a, "%s", tr("Logged in as administrator"));
         run_pending(a);
         break;
     case SE_LOGIN_FAILED:
@@ -4603,7 +4608,7 @@ static void sess_event(void *user, enum srv_event ev, int tag, const char *word,
             a->confirm = C_NONE;
         op_end(a, false, NULL);
         ssh_forget(a);
-        msg(a, "The administrator session ended%s", guard ? ": the old file comes back" : "");
+        msg(a, tr("The administrator session ended%s"), guard ? tr(": the old file comes back") : "");
         break;
     }
     }
@@ -4616,7 +4621,7 @@ static void press_login(struct app *a)
         srvsess_logout(&a->sess);
         op_end(a, false, NULL);
         ssh_forget(a);
-        msg(a, "%s", "Logged out");
+        msg(a, "%s", tr("Logged out"));
     } else {
         open_login(a, PEND_NONE, 0, NULL);
     }
@@ -4689,7 +4694,7 @@ static int segmented_arg(struct app *a, int x, int y, const char *const *labels,
     struct wlwin *w = &a->win;
     int tw[8], total = 0;
     for (int i = 0; i < n && i < 8; i++) {
-        tw[i] = text_w(labels[i]) + 26;
+        tw[i] = text_w(tr(labels[i])) + 26;
         total += tw[i];
     }
     wlwin_round_fill(w, x, y, total + 4, 28, 14, lm_theme.field);
@@ -4698,7 +4703,7 @@ static int segmented_arg(struct app *a, int x, int y, const char *const *labels,
         bool on = i == sel, h = hot(a, kind, base + i);
         if (on || h)
             wlwin_round_fill(w, cx, y + 2, tw[i], 24, 12, on ? lm_theme.accent : lm_mix_rgb(lm_theme.field, COL_SEL, 0.6));
-        wlwin_text(w, cx + 13, y + 6, labels[i], 1, on ? lm_theme.on_colour : COL_TEXT, 0);
+        wlwin_text(w, cx + 13, y + 6, tr(labels[i]), 1, on ? lm_theme.on_colour : COL_TEXT, 0);
         add_hit(a, cx, y + 2, tw[i], 24, kind, base + i, content);
         cx += tw[i];
     }
@@ -4823,9 +4828,9 @@ static void paint_side(struct app *a)
                 wlwin_text(w, right - 18 - nw + (nw - text_w(t)) / 2, y + 6, t, 1, lm_theme.on_colour, 0);
             }
         } else if (s->page == P_HISTORY) {
-            icon_tile(w, ix, iy, 20, lm_theme.icon_timer, "Und");
+            icon_tile(w, ix, iy, 20, lm_theme.icon_timer, tr("Und"));
         } else if (s->page == P_LOGS) {
-            icon_tile(w, ix, iy, 20, lm_theme.icon_note, "Log");
+            icon_tile(w, ix, iy, 20, lm_theme.icon_note, tr("Log"));
         } else if (s->page == P_STATS) {
             icon_tile(w, ix, iy, 20, lm_theme.icon_monitor, "%");
         } else if (s->page == P_USERS) {
@@ -4833,7 +4838,7 @@ static void paint_side(struct app *a)
         } else if (s->page == P_GROUPS) {
             icon_tile(w, ix, iy, 20, lm_theme.icon_overview, "G");
         } else {
-            icon_tile(w, ix, iy, 20, lm_theme.icon_generic, "All");
+            icon_tile(w, ix, iy, 20, lm_theme.icon_generic, tr("All"));
         }
         wlwin_text(w, 44, y + 6, s->label, 1, here ? COL_BRIGHT : COL_TEXT, right - 44 - 34);
         int top = LM_MAX(y, 0), bot = LM_MIN(y + h, bh);
@@ -4877,18 +4882,18 @@ static void server_rail(const struct app *a, struct wlrail *r)
     r->n = N_RAIL;
     bool on = a->sess.state == SS_ON, auth = a->sess.state == SS_AUTH;
     if (on)
-        snprintf(tip[R_LOGIN], sizeof(tip[0]), "Log out %s", a->user);
+        snprintf(tip[R_LOGIN], sizeof(tip[0]), tr("Log out %s"), a->user);
     else
-        snprintf(tip[R_LOGIN], sizeof(tip[0]), "%s", auth ? "Checking ..." : "Log in");
+        snprintf(tip[R_LOGIN], sizeof(tip[0]), "%s", auth ? tr("Checking ...") : tr("Log in"));
     r->it[R_LOGIN] = (struct wlrail_item){ .tip = tip[R_LOGIN], .icon = on ? ic_unlocked : ic_locked, .show = true,
         .base = on ? lm_theme.btn_green : auth ? lm_theme.btn_grey : lm_theme.btn_blue,
         .lite = on ? lm_theme.btn_green_lit : auth ? lm_theme.btn_grey_lit : lm_theme.btn_blue_lit };
     for (int s = 0; s < 2; s++) {
         int i = R_UNDO + s;
         if (a->nhist[s])
-            snprintf(tip[i], sizeof(tip[0]), "%s: %.300s  %s", s ? "Redo" : "Undo", a->hist[s][a->nhist[s] - 1]->what, s ? "Ctrl+Y" : "Ctrl+Z");
+            snprintf(tip[i], sizeof(tip[0]), "%s: %.300s  %s", s ? tr("Redo") : tr("Undo"), a->hist[s][a->nhist[s] - 1]->what, s ? tr("Ctrl+Y") : tr("Ctrl+Z"));
         else
-            snprintf(tip[i], sizeof(tip[0]), "%s", s ? "Nothing to do again" : "Nothing to undo");
+            snprintf(tip[i], sizeof(tip[0]), "%s", s ? tr("Nothing to do again") : tr("Nothing to undo"));
         r->it[i] = (struct wlrail_item){ .tip = tip[i], .icon = s ? wlrail_ic_redo : wlrail_ic_undo, .show = true, .idle = !a->nhist[s],
             .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .gap = !s };
     }
@@ -4987,7 +4992,7 @@ static int paint_host(struct app *a, int y)
         const char *vals[4];
         char t0[32], t1[32], t2[32], t3[48];
         lm_sysinfo_format_uptime(a->uptime_s, t0, sizeof(t0));
-        snprintf(t1, sizeof(t1), "%d running", on);
+        snprintf(t1, sizeof(t1), tr("%d running"), on);
         snprintf(t2, sizeof(t2), "%d", failed);
         if (a->updates >= 0)
             snprintf(t3, sizeof(t3), "%d", a->updates);
@@ -4997,29 +5002,29 @@ static int paint_host(struct app *a, int y)
         vals[1] = t1;
         vals[2] = t2;
         vals[3] = t3;
-        const char *labs[4] = { "Up for", "Services", "Failed services", a->reboot ? "Updates (restart needed)" : "Updates" };
+        const char *labs[4] = { N_("Up for"), N_("Services"), N_("Failed services"), a->reboot ? N_("Updates (restart needed)") : N_("Updates") };
         uint32_t cols[4] = { COL_BRIGHT, lm_theme.ok, failed ? lm_theme.error : COL_BRIGHT, a->updates > 0 || a->reboot ? lm_theme.warn : COL_BRIGHT };
         for (int i = 0; i < 4; i++) {
             int col = i % n, row = i / n;
-            tile(a, x + col * (tw + gap), y + row * (70 + gap), tw, vals[i], labs[i], cols[i]);
+            tile(a, x + col * (tw + gap), y + row * (70 + gap), tw, vals[i], tr(labs[i]), cols[i]);
         }
         y += (4 / n) * (70 + gap) + 14;
-        heading(a, x, y, cw, "This machine");
+        heading(a, x, y, cw, tr("This machine"));
         y += 32;
-        kv(a, x, y, cw, "Name", a->host, COL_TEXT), y += ROW_H;
-        kv(a, x, y, cw, "System", a->os, COL_TEXT), y += ROW_H;
-        kv(a, x, y, cw, "Kernel", a->kernel, COL_TEXT), y += ROW_H;
+        kv(a, x, y, cw, tr("Name"), a->host, COL_TEXT), y += ROW_H;
+        kv(a, x, y, cw, tr("System"), a->os, COL_TEXT), y += ROW_H;
+        kv(a, x, y, cw, tr("Kernel"), a->kernel, COL_TEXT), y += ROW_H;
         if (a->model[0])
-            kv(a, x, y, cw, "Computer", a->model, COL_TEXT), y += ROW_H;
-        snprintf(v, sizeof(v), "%s%s%d core%s", a->cpu_model, a->cpu_model[0] ? ", " : "", a->ncores, a->ncores == 1 ? "" : "s");
-        kv(a, x, y, cw, "Processor", v, COL_TEXT), y += ROW_H;
-        snprintf(v, sizeof(v), "%.2f  %.2f  %.2f  (1, 5 and 15 minutes)", a->load[0], a->load[1], a->load[2]);
-        kv(a, x, y, cw, "Load", v, a->load[0] > a->ncores ? lm_theme.warn : COL_TEXT), y += ROW_H;
+            kv(a, x, y, cw, tr("Computer"), a->model, COL_TEXT), y += ROW_H;
+        snprintf(v, sizeof(v), trn("%s%s%d core", "%s%s%d cores", a->ncores), a->cpu_model, a->cpu_model[0] ? ", " : "", a->ncores);
+        kv(a, x, y, cw, tr("Processor"), v, COL_TEXT), y += ROW_H;
+        snprintf(v, sizeof(v), tr("%.2f  %.2f  %.2f  (1, 5 and 15 minutes)"), a->load[0], a->load[1], a->load[2]);
+        kv(a, x, y, cw, tr("Load"), v, a->load[0] > a->ncores ? lm_theme.warn : COL_TEXT), y += ROW_H;
         human_bytes((double)(a->mem_total_kb - a->mem_avail_kb) * 1024, v2, sizeof(v2));
         char tot[32];
         human_bytes((double)a->mem_total_kb * 1024, tot, sizeof(tot));
-        snprintf(v, sizeof(v), "%.40s of %.30s in use", v2, tot);
-        kv(a, x, y, cw, "Memory", v, COL_TEXT);
+        snprintf(v, sizeof(v), tr("%.40s of %.30s in use"), v2, tot);
+        kv(a, x, y, cw, tr("Memory"), v, COL_TEXT);
         if (a->mem_total_kb > 0) {
             double f = 1.0 - (double)a->mem_avail_kb / (double)a->mem_total_kb;
             bar(w, x + 180 + text_w(v) + 16, y + 5, 120, 8, f, load_colour(f));
@@ -5028,27 +5033,27 @@ static int paint_host(struct app *a, int y)
         if (a->swap_total_kb > 0) {
             human_bytes((double)(a->swap_total_kb - a->swap_free_kb) * 1024, v2, sizeof(v2));
             human_bytes((double)a->swap_total_kb * 1024, tot, sizeof(tot));
-            snprintf(v, sizeof(v), "%.40s of %.30s in use", v2, tot);
-            kv(a, x, y, cw, "Swap", v, COL_TEXT), y += ROW_H;
+            snprintf(v, sizeof(v), tr("%.40s of %.30s in use"), v2, tot);
+            kv(a, x, y, cw, tr("Swap"), v, COL_TEXT), y += ROW_H;
         }
         read_netifs(a);
         for (int i = 0; i < a->nnif; i++)
             if (a->nif[i].addr4[0]) {
                 snprintf(v, sizeof(v), "%s  (%s)", a->nif[i].addr4, a->nif[i].name);
-                kv(a, x, y, cw, "Address", v, COL_TEXT), y += ROW_H;
+                kv(a, x, y, cw, tr("Address"), v, COL_TEXT), y += ROW_H;
             }
         y += 12;
-        heading(a, x, y, cw, "Administration");
+        heading(a, x, y, cw, tr("Administration"));
         y += 32;
-        wlwin_text(w, x, y, "Switching services and changing their settings files needs the administrator: the padlock at the left", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Switching services and changing their settings files needs the administrator: the padlock at the left"), 1, COL_DIM, cw);
         y += ROW_H - 4;
-        wlwin_text(w, x, y, "asks your sudo password. Looking needs none.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("asks your sudo password. Looking needs none."), 1, COL_DIM, cw);
         y += ROW_H;
     } else if (a->host_tab == 1) {
-        heading(a, x, y, cw, "Mounted");
+        heading(a, x, y, cw, tr("Mounted"));
         y += 34;
         if (!a->nmnt) {
-            wlwin_text(w, x, y, "No disks found.", 1, COL_DIM, cw);
+            wlwin_text(w, x, y, tr("No disks found."), 1, COL_DIM, cw);
             y += ROW_H;
         }
         for (int i = 0; i < a->nmnt; i++) {
@@ -5060,7 +5065,7 @@ static int paint_host(struct app *a, int y)
             char fr[24], to[24];
             human_bytes((double)m->avail, fr, sizeof(fr));
             human_bytes((double)m->total, to, sizeof(to));
-            snprintf(v, sizeof(v), "%s free of %s", fr, to);
+            snprintf(v, sizeof(v), tr("%s free of %s"), fr, to);
             double f = m->total ? 1.0 - (double)m->avail / (double)m->total : 0;
             int bx = x + cw / 2, bw = cw / 2 - 14;
             wlwin_text(w, bx, y + 10, v, 1, COL_TEXT, bw);
@@ -5068,10 +5073,10 @@ static int paint_host(struct app *a, int y)
             y += 74;
         }
     } else {
-        heading(a, x, y, cw, "Network interfaces");
+        heading(a, x, y, cw, tr("Network interfaces"));
         y += 34;
         if (!a->nnif) {
-            wlwin_text(w, x, y, "No network interfaces found.", 1, COL_DIM, cw);
+            wlwin_text(w, x, y, tr("No network interfaces found."), 1, COL_DIM, cw);
             y += ROW_H;
         }
         for (int i = 0; i < a->nnif; i++) {
@@ -5082,16 +5087,16 @@ static int paint_host(struct app *a, int y)
             wlwin_text_bold(w, x + 32, y + 10, n->name, 1, COL_BRIGHT, cw / 2);
             snprintf(v, sizeof(v), "%s", n->state[0] ? n->state : n->up ? "up" : "down");
             if (n->speed > 0)
-                snprintf(v + strlen(v), sizeof(v) - strlen(v), ", %d Mbit/s", n->speed);
+                snprintf(v + strlen(v), sizeof(v) - strlen(v), tr(", %d Mbit/s"), n->speed);
             wlwin_text(w, x + 32 + lm_font_text_width_bold(n->name) + 12, y + 10, v, 1, COL_DIM, cw / 2);
             int ky = y + 34;
             kv(a, x + 32, ky, cw - 46, "IPv4", n->addr4[0] ? n->addr4 : "-", COL_TEXT), ky += ROW_H;
             kv(a, x + 32, ky, cw - 46, "IPv6", n->addr6[0] ? n->addr6 : "-", COL_TEXT), ky += ROW_H;
-            kv(a, x + 32, ky, cw - 46, "Hardware address", n->mac[0] ? n->mac : "-", COL_TEXT);
+            kv(a, x + 32, ky, cw - 46, tr("Hardware address"), n->mac[0] ? n->mac : "-", COL_TEXT);
             y += ch + 10;
         }
         y += 6;
-        wlwin_text(w, x, y, "The network's settings files are on the Network service's page; a change there comes back unless you keep it.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("The network's settings files are on the Network service's page; a change there comes back unless you keep it."), 1, COL_DIM, cw);
         y += ROW_H;
     }
     return y;
@@ -5104,18 +5109,18 @@ static int wrap_paint(struct app *a, int x, int y, int w, const char *text, uint
 static void apt_ago(long long stamp, char *out, size_t n)
 {
     if (!stamp) {
-        snprintf(out, n, "%s", "not known");
+        snprintf(out, n, "%s", tr("not known"));
         return;
     }
     long long d = (long long)time(NULL) - stamp;
     if (d < 90)
-        snprintf(out, n, "%s", "just now");
+        snprintf(out, n, "%s", tr("just now"));
     else if (d < 5400)
-        snprintf(out, n, "%lld minutes ago", d / 60);
+        snprintf(out, n, tr("%lld minutes ago"), d / 60);
     else if (d < 2 * 86400)
-        snprintf(out, n, "%lld hours ago", d / 3600);
+        snprintf(out, n, tr("%lld hours ago"), d / 3600);
     else
-        snprintf(out, n, "%lld days ago", d / 86400);
+        snprintf(out, n, tr("%lld days ago"), d / 86400);
 }
 
 /* The Disks page: the drives with what lies on them, their health, mounting and what mounts at start-up. */
@@ -5232,7 +5237,7 @@ static void ucron_del(struct app *a, const char *key)
     if (sscanf(key, "%31s %d %x", user, &lineno, &hash) != 3 || !srv_cron_user_ok(user) || lineno < 1)
         return;
     snprintf(cmd, sizeof(cmd), "crontab del %s %d %x", user, lineno, hash);
-    snprintf(what, sizeof(what), "A job of %s is taken out of their crontab", user);
+    snprintf(what, sizeof(what), tr("A job of %s is taken out of their crontab"), user);
     helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
@@ -5246,7 +5251,7 @@ static void backup_run(struct app *a, int i)
     }
     char cmd[80], what[160];
     snprintf(cmd, sizeof(cmd), "backup run %s", a->bk[i].name);
-    snprintf(what, sizeof(what), "The backup %s is running: Look again in a while to read how it went", a->bk[i].name);
+    snprintf(what, sizeof(what), tr("The backup %s is running: Look again in a while to read how it went"), a->bk[i].name);
     helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
@@ -5275,7 +5280,7 @@ static void backup_del(struct app *a, const char *name)
         return;
     }
     snprintf(cmd, sizeof(cmd), "backup del %s", name);
-    snprintf(what, sizeof(what), "The backup %s is taken away: the copies it made stay", name);
+    snprintf(what, sizeof(what), tr("The backup %s is taken away: the copies it made stay"), name);
     helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
@@ -5284,19 +5289,19 @@ static int paint_timers(struct app *a, int y)
 {
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
-    heading(a, x, y, cw, "Timers");
+    heading(a, x, y, cw, tr("Timers"));
     y += 34;
     if (a->tm_state == 3) {
         wlwin_text(w, x, y, a->tm_err, 1, lm_theme.error, cw);
         return y + ROW_H + 10;
     }
     if (a->tm_state != 2) {
-        wlwin_text(w, x, y, "Looking ...", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Looking ..."), 1, COL_DIM, cw);
         return y + ROW_H + 10;
     }
     long long now_s = (long long)time(NULL);
     if (!a->ntm)
-        wlwin_text(w, x, y, "No timers.", 1, COL_DIM, cw), y += ROW_H + 10;
+        wlwin_text(w, x, y, tr("No timers."), 1, COL_DIM, cw), y += ROW_H + 10;
     for (int i = 0; i < a->ntm; i++) {
         const struct srv_timer *t = &a->tm[i];
         bool busy = a->action_busy;
@@ -5307,65 +5312,65 @@ static int paint_timers(struct app *a, int y)
         int n = 0;
         if (t->next_us > 0) {
             srv_timer_span(t->next_us / 1000000 - now_s, sp, sizeof(sp));
-            n = snprintf(l1, sizeof(l1), t->next_us / 1000000 >= now_s ? "next in %s" : "was due %s ago", sp);
+            n = snprintf(l1, sizeof(l1), t->next_us / 1000000 >= now_s ? tr("next in %s") : tr("was due %s ago"), sp);
         } else {
-            n = snprintf(l1, sizeof(l1), "%s", t->enabled == 1 ? "nothing planned" : "off");
+            n = snprintf(l1, sizeof(l1), "%s", t->enabled == 1 ? tr("nothing planned") : "off");
         }
         if (t->last_us > 0) {
             srv_timer_span(now_s - t->last_us / 1000000, sp, sizeof(sp));
-            snprintf(l1 + n, sizeof(l1) - (size_t)n, "   last ran %s ago", sp);
+            snprintf(l1 + n, sizeof(l1) - (size_t)n, tr("   last ran %s ago"), sp);
         } else {
-            snprintf(l1 + n, sizeof(l1) - (size_t)n, "   has not run");
+            snprintf(l1 + n, sizeof(l1) - (size_t)n, tr("   has not run"));
         }
         wlwin_text(w, x + 34, y + 26, l1, 1, t->enabled == 1 ? COL_TEXT : COL_DIM, cw - 330);
         int rx = x + cw - 14;
         if (t->enabled >= 0) {
-            const char *sw = t->enabled == 1 ? "Turn off" : "Turn on";
+            const char *sw = t->enabled == 1 ? tr("Turn off") : tr("Turn on");
             rx -= text_w(sw) + 28;
             pill_colour(a, rx, y + 11, sw, t->enabled == 1 ? lm_theme.btn_grey : lm_theme.btn_blue, t->enabled == 1 ? lm_theme.btn_grey_lit : lm_theme.btn_blue_lit, H_TMTOGGLE, i, !busy);
             rx -= 8;
         }
-        rx -= text_w("Run now") + 28;
-        pill_colour(a, rx, y + 11, "Run now", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_TMRUN, i, !busy && srv_unit_ok(t->activates));
+        rx -= text_w(tr("Run now")) + 28;
+        pill_colour(a, rx, y + 11, tr("Run now"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_TMRUN, i, !busy && srv_unit_ok(t->activates));
         y += 56;
     }
     y += 10;
-    heading(a, x, y, cw - 140, "Backups");
-    pill(a, x + cw - 120, y - 6, "New backup", H_BKNEW, 0, true);
+    heading(a, x, y, cw - 140, tr("Backups"));
+    pill(a, x + cw - 120, y - 6, tr("New backup"), H_BKNEW, 0, true);
     y += 34;
     if (!a->nbk) {
-        wlwin_text(w, x, y, "None yet: a backup is a copy of a folder every day, kept for some days.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("None yet: a backup is a copy of a folder every day, kept for some days."), 1, COL_DIM, cw);
         y += ROW_H + 10;
     }
     for (int i = 0; i < a->nbk; i++) {
         const struct srv_backup *b = &a->bk[i];
         wlwin_round_fill(w, x, y, cw, 70, 12, COL_CARD);
         char l1[400], l2[300], sz[24];
-        snprintf(l1, sizeof(l1), "%s   %s  to  %s", b->name, b->src, b->dest);
+        snprintf(l1, sizeof(l1), tr("%s   %s  to  %s"), b->name, b->src, b->dest);
         wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 260);
-        snprintf(l2, sizeof(l2), "every day at %02d:%02d   keeps %d day%s", b->hour, b->minute, b->keep, b->keep == 1 ? "" : "s");
+        snprintf(l2, sizeof(l2), trn("every day at %02d:%02d   keeps %d day", "every day at %02d:%02d   keeps %d days", b->keep), b->hour, b->minute, b->keep);
         wlwin_text(w, x + 14, y + 26, l2, 1, COL_DIM, cw - 260);
         bool failed = strstr(a->bk_last[i], "FAILED") != NULL;
-        snprintf(l1, sizeof(l1), "%s", a->bk_last[i][0] ? a->bk_last[i] : "Has not run yet");
+        snprintf(l1, sizeof(l1), "%s", a->bk_last[i][0] ? a->bk_last[i] : tr("Has not run yet"));
         wlwin_text(w, x + 14, y + 46, l1, 1, failed ? lm_theme.error : COL_TEXT, cw / 2 - 20);
         if (a->bk_copies[i]) {
             human_bytes((double)a->bk_size[i], sz, sizeof(sz));
-            snprintf(l2, sizeof(l2), "%d cop%s, the newest %s (%s)", a->bk_copies[i], a->bk_copies[i] == 1 ? "y" : "ies", a->bk_newest[i], a->bk_size[i] >= 0 ? sz : "?");
+            snprintf(l2, sizeof(l2), trn("%d copy, the newest %s (%s)", "%d copies, the newest %s (%s)", a->bk_copies[i]), a->bk_copies[i], a->bk_newest[i], a->bk_size[i] >= 0 ? sz : "?");
         } else {
-            snprintf(l2, sizeof(l2), "%s", "No copies there yet");
+            snprintf(l2, sizeof(l2), "%s", tr("No copies there yet"));
         }
         wlwin_text(w, x + cw / 2, y + 46, l2, 1, COL_DIM, cw / 2 - 20);
-        int rx = x + cw - 14 - text_w("Take away") - 28;
-        pill_colour(a, rx, y + 8, "Take away", lm_theme.btn_red, lm_theme.btn_red_lit, H_BKDEL, i, !a->action_busy);
-        rx -= 8 + text_w("Run now") + 28;
-        pill_colour(a, rx, y + 8, "Run now", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_BKRUN, i, !a->action_busy);
+        int rx = x + cw - 14 - text_w(tr("Take away")) - 28;
+        pill_colour(a, rx, y + 8, tr("Take away"), lm_theme.btn_red, lm_theme.btn_red_lit, H_BKDEL, i, !a->action_busy);
+        rx -= 8 + text_w(tr("Run now")) + 28;
+        pill_colour(a, rx, y + 8, tr("Run now"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_BKRUN, i, !a->action_busy);
         y += 78;
     }
     y += 10;
-    heading(a, x, y, cw, "Cron jobs");
+    heading(a, x, y, cw, tr("Cron jobs"));
     y += 34;
     if (!a->ncron) {
-        wlwin_text(w, x, y, "None in /etc/crontab or /etc/cron.d.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("None in /etc/crontab or /etc/cron.d."), 1, COL_DIM, cw);
         y += ROW_H + 10;
     }
     for (int i = 0; i < a->ncron; i++) {
@@ -5376,17 +5381,17 @@ static int paint_timers(struct app *a, int y)
         snprintf(l1, sizeof(l1), "%s   as %s", when, c->user);
         wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 200);
         wlwin_text(w, x + 14, y + 26, c->cmd, 1, COL_DIM, cw - 200);
-        pill(a, x + cw - 14 - text_w("Edit file") - 28, y + 11, "Edit file", H_CRONFILE, i, true);
+        pill(a, x + cw - 14 - text_w(tr("Edit file")) - 28, y + 11, tr("Edit file"), H_CRONFILE, i, true);
         y += 56;
     }
     y += 10;
-    heading(a, x, y, cw - 140, "Crontabs of people");
+    heading(a, x, y, cw - 140, tr("Crontabs of people"));
     if (a->sess.state == SS_ON && a->uc_state == 2)
-        pill(a, x + cw - 120, y - 6, "New job", H_UCRONNEW, 0, !a->action_busy);
+        pill(a, x + cw - 120, y - 6, tr("New job"), H_UCRONNEW, 0, !a->action_busy);
     y += 34;
     if (a->sess.state != SS_ON) {
-        wlwin_text(w, x, y + 4, "What a person keeps in their own crontab: for the administrator.", 1, COL_DIM, cw - 110);
-        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        wlwin_text(w, x, y + 4, tr("What a person keeps in their own crontab: for the administrator."), 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, tr("Log in"), H_LOGIN, 0, true);
         return y + 40;
     }
     if (a->uc_state == 3) {
@@ -5394,11 +5399,11 @@ static int paint_timers(struct app *a, int y)
         return y + ROW_H + 10;
     }
     if (a->uc_state != 2) {
-        wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Reading ..."), 1, COL_DIM, cw);
         return y + ROW_H + 10;
     }
     if (!a->nucron) {
-        wlwin_text(w, x, y, "Nobody has a crontab.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Nobody has a crontab."), 1, COL_DIM, cw);
         y += ROW_H + 10;
     }
     for (int i = 0; i < a->nucron; i++) {
@@ -5409,7 +5414,7 @@ static int paint_timers(struct app *a, int y)
         snprintf(l1, sizeof(l1), "%s   as %s", when, c->user);
         wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 200);
         wlwin_text(w, x + 14, y + 26, c->cmd, 1, COL_DIM, cw - 200);
-        pill_colour(a, x + cw - 14 - text_w("Take away") - 28, y + 11, "Take away", lm_theme.btn_red, lm_theme.btn_red_lit, H_UCRONDEL, i, !a->action_busy);
+        pill_colour(a, x + cw - 14 - text_w(tr("Take away")) - 28, y + 11, tr("Take away"), lm_theme.btn_red, lm_theme.btn_red_lit, H_UCRONDEL, i, !a->action_busy);
         y += 56;
     }
     return y + 6;
@@ -5423,30 +5428,31 @@ static int paint_updates(struct app *a, int y)
     char t[300], ago[48];
     bool busy_now = a->apt.running || a->apt.expect;
     apt_ago(a->apt.stamp, ago, sizeof(ago));
-    heading(a, x, y, cw, "Software updates");
+    heading(a, x, y, cw, tr("Software updates"));
     y += 34;
     if (!a->apt.loaded) {
-        wlwin_text(w, x, y, "Looking at what apt has waiting ...", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Looking at what apt has waiting ..."), 1, COL_DIM, cw);
     } else if (!l->n) {
-        snprintf(t, sizeof(t), "Everything is up to date. The lists were updated: %s.", ago);
+        snprintf(t, sizeof(t), tr("Everything is up to date. The lists were updated: %s."), ago);
         wlwin_text(w, x, y, t, 1, COL_TEXT, cw);
     } else {
-        snprintf(t, sizeof(t), "%d update%s can be installed%s%d security. The lists were updated: %s.", l->n, l->n == 1 ? "" : "s", l->security ? ", " : " (", l->security, ago);
-        if (!l->security)
-            snprintf(t, sizeof(t), "%d update%s can be installed. The lists were updated: %s.", l->n, l->n == 1 ? "" : "s", ago);
+        if (l->security)
+            snprintf(t, sizeof(t), trn("%d update can be installed, %d security. The lists were updated: %s.", "%d updates can be installed, %d security. The lists were updated: %s.", l->n), l->n, l->security, ago);
+        else
+            snprintf(t, sizeof(t), trn("%d update can be installed. The lists were updated: %s.", "%d updates can be installed. The lists were updated: %s.", l->n), l->n, ago);
         wlwin_text(w, x, y, t, 1, l->security ? lm_theme.warn : COL_TEXT, cw);
     }
     y += ROW_H + 8;
     if (a->reboot) {
-        wlwin_text(w, x, y, "A restart is needed to finish an earlier update.", 1, lm_theme.warn, cw - 200);
-        pill_colour(a, x + cw - text_w("Restart now") - 28, y - 4, "Restart now", lm_theme.btn_red, lm_theme.btn_red, H_REBOOT, 1, !busy_now);
+        wlwin_text(w, x, y, tr("A restart is needed to finish an earlier update."), 1, lm_theme.warn, cw - 200);
+        pill_colour(a, x + cw - text_w(tr("Restart now")) - 28, y - 4, tr("Restart now"), lm_theme.btn_red, lm_theme.btn_red, H_REBOOT, 1, !busy_now);
         y += ROW_H + 10;
     }
     int px = x;
     bool busy = a->apt.running || a->apt.expect;
-    const char *b0 = "Check for updates";
-    snprintf(t, sizeof(t), l->n == 1 ? "Install the update" : "Install %d updates", l->n);
-    const char *b1 = l->n ? t : "Nothing to install";
+    const char *b0 = tr("Check for updates");
+    snprintf(t, sizeof(t), l->n == 1 ? tr("Install the update") : tr("Install %d updates"), l->n);
+    const char *b1 = l->n ? t : tr("Nothing to install");
     pill(a, px, y, b0, H_APTCHECK, 0, !busy);
     px += text_w(b0) + 28 + 10;
     if (l->n && !busy) {
@@ -5456,17 +5462,17 @@ static int paint_updates(struct app *a, int y)
     }
     px += text_w(b1) + 28 + 10;
     if (l->nkept && !busy) {
-        const char *b2 = "Install with removals";
+        const char *b2 = tr("Install with removals");
         pill_colour(a, px, y, b2, lm_theme.btn_grey, lm_theme.btn_grey_lit, H_APTFULL, 0, true);
         px += text_w(b2) + 28 + 10;
     }
     y += 40;
     if (a->sess.state != SS_ON) {
-        wlwin_text(w, x, y, "This needs the administrator: the buttons ask for the password.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("This needs the administrator: the buttons ask for the password."), 1, COL_DIM, cw);
         y += ROW_H + 6;
     }
     if (busy || a->apt.result[0]) {
-        snprintf(t, sizeof(t), busy ? "Running: apt-get %s" : "%s", busy ? a->apt.run_verb : a->apt.result);
+        snprintf(t, sizeof(t), busy ? tr("Running: apt-get %s") : "%s", busy ? a->apt.run_verb : a->apt.result);
         heading(a, x, y, cw, t);
         y += 34;
         int lines = 0;
@@ -5484,11 +5490,11 @@ static int paint_updates(struct app *a, int y)
             s += n + (s[n] ? 1 : 0);
         }
         if (!lines)
-            wlwin_text(w, x + 10, ly, busy ? "Starting ..." : "", 1, COL_DIM, cw - 20);
+            wlwin_text(w, x + 10, ly, busy ? tr("Starting ...") : "", 1, COL_DIM, cw - 20);
         y += bh + 14;
     }
     if (a->apt.loaded && l->n) {
-        heading(a, x, y, cw, "Waiting");
+        heading(a, x, y, cw, tr("Waiting"));
         y += 34;
         int shown = 0;
         for (int pass = 0; pass < 2; pass++)                            /* the security ones first */
@@ -5502,22 +5508,22 @@ static int paint_updates(struct app *a, int y)
                 if (p->security) {
                     int bw = text_w("security") + 14;
                     wlwin_round_fill(w, x + cw - bw - 4, y - 1, bw, 20, 10, lm_theme.warn);
-                    wlwin_text(w, x + cw - bw + 3, y + 1, "security", 1, lm_theme.on_colour, 0);
+                    wlwin_text(w, x + cw - bw + 3, y + 1, tr("security"), 1, lm_theme.on_colour, 0);
                 }
                 y += ROW_H - 2;
                 shown++;
             }
         if (shown < l->n) {
-            snprintf(t, sizeof(t), "... and %d more", l->n - shown);
+            snprintf(t, sizeof(t), tr("... and %d more"), l->n - shown);
             wlwin_text(w, x + 6, y, t, 1, COL_DIM, cw);
             y += ROW_H;
         }
         y += 8;
     }
     if (l->nkept) {
-        heading(a, x, y, cw, "Kept back");
+        heading(a, x, y, cw, tr("Kept back"));
         y += 34;
-        wlwin_text(w, x, y, "apt will not install these by itself: they need packages added or removed.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("apt will not install these by itself: they need packages added or removed."), 1, COL_DIM, cw);
         y += ROW_H;
         char names[600];
         names[0] = 0;
@@ -5526,8 +5532,8 @@ static int paint_updates(struct app *a, int y)
         y = wrap_paint(a, x, y, cw, names, COL_TEXT) + 6;
     }
     if (a->apt.loaded) {
-        pill_colour(a, x, y + 6, "Remove packages nobody needs", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_APTREMOVE, 0, !busy);
-        pill_colour(a, x + text_w("Remove packages nobody needs") + 28 + 10, y + 6, "Restart the machine", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_REBOOT, 0, !busy);
+        pill_colour(a, x, y + 6, tr("Remove packages nobody needs"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_APTREMOVE, 0, !busy);
+        pill_colour(a, x + text_w(tr("Remove packages nobody needs")) + 28 + 10, y + 6, tr("Restart the machine"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_REBOOT, 0, !busy);
         y += 44;
     }
     return y;
@@ -5540,8 +5546,8 @@ static int paint_alerts(struct app *a, int y)
     if (!a->nalerts) {
         wlwin_round_fill(w, x, y, cw, 64, 12, COL_CARD);
         status_dot(w, x + 22, y + 32, 1);
-        wlwin_text_bold(w, x + 40, y + 14, "No alerts", 1, COL_BRIGHT, cw - 60);
-        wlwin_text(w, x + 40, y + 36, a->units_ready ? "Every service runs as it should, and nothing waits for you." : "Looking ...", 1, COL_DIM, cw - 60);
+        wlwin_text_bold(w, x + 40, y + 14, tr("No alerts"), 1, COL_BRIGHT, cw - 60);
+        wlwin_text(w, x + 40, y + 36, a->units_ready ? tr("Every service runs as it should, and nothing waits for you.") : tr("Looking ..."), 1, COL_DIM, cw - 60);
         return y + 74;
     }
     for (int i = 0; i < a->nalerts; i++) {
@@ -5552,12 +5558,12 @@ static int paint_alerts(struct app *a, int y)
         uint32_t c = al->kind == A_FAILED || al->kind == A_DISK ? lm_theme.error : lm_theme.warn;
         wlwin_round_fill(w, x + 14, y + 20, 20, 20, 10, c);
         wlwin_text_bold(w, x + 21, y + 22, "!", 1, lm_theme.on_colour, 0);
-        int pw = text_w("Explain") + 28, room = cw - 60 - pw - 10;
+        int pw = text_w(tr("Explain")) + 28, room = cw - 60 - pw - 10;
         wlwin_text_bold(w, x + 46, y + 12, al->title, 1, COL_BRIGHT, room);
         wlwin_text(w, x + 46, y + 34, al->detail, 1, COL_DIM, room);
         if (clickable)
             add_hit(a, x, y, cw, 60, H_ALERT, i, true);
-        pill(a, x + cw - pw - 14, y + 17, "Explain", H_AIALERT, i, true);
+        pill(a, x + cw - pw - 14, y + 17, tr("Explain"), H_AIALERT, i, true);
         y += 70;
     }
     return y;
@@ -5598,7 +5604,7 @@ static void ai_prepare(struct app *a, const char *title, const char *facts, cons
     bool have_facts = facts && *facts;
     int nl = with_log ? a->nlshown : 0;
     if (!nl && !have_facts) {
-        msg(a, "%s", "There are no lines to explain: choose what to look at first.");
+        msg(a, "%s", tr("There are no lines to explain: choose what to look at first."));
         return;
     }
     enum { MAX_LINES = 80, ONE = 400 };
@@ -5631,9 +5637,9 @@ static void ai_prepare(struct app *a, const char *title, const char *facts, cons
     if (title && *title) {
         snprintf(a->ai.what, sizeof(a->ai.what), "%s", title);
     } else {
-        static const char *const pri[] = { "all lines", "warnings and worse", "errors and worse" };
-        static const char *const tim[] = { "this boot", "the last hour", "today" };
-        int k = snprintf(a->ai.what, sizeof(a->ai.what), "Logs: %s, %s", pri[a->log_pri], tim[a->log_time]);
+        static const char *const pri[] = { N_("all lines"), N_("warnings and worse"), N_("errors and worse") };
+        static const char *const tim[] = { N_("this boot"), N_("the last hour"), "today" };
+        int k = snprintf(a->ai.what, sizeof(a->ai.what), tr("Logs: %s, %s"), pri[a->log_pri], tim[a->log_time]);
         if (a->log_unit[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
             k += snprintf(a->ai.what + k, sizeof(a->ai.what) - (size_t)k, ", %.99s", a->log_unit);
         if (a->search[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
@@ -5673,8 +5679,8 @@ static void ai_explain_updates(struct app *a)
     }
     facts[k < 6000 ? k : 5999] = 0;
     char title[200];
-    snprintf(title, sizeof(title), "Updates: %d waiting", a->apt.loaded ? l->n : a->updates > 0 ? a->updates : 0);
-    ai_prepare(a, title, facts, "Which of these matter most, is it safe to install them now, and what could go wrong (a kernel, openssl, a service that restarts)?", false);
+    snprintf(title, sizeof(title), tr("Updates: %d waiting"), a->apt.loaded ? l->n : a->updates > 0 ? a->updates : 0);
+    ai_prepare(a, title, facts, tr("Which of these matter most, is it safe to install them now, and what could go wrong (a kernel, openssl, a service that restarts)?"), false);
     free(facts);
 }
 
@@ -5695,15 +5701,15 @@ static void ai_explain_alert(struct app *a, int i)
         a->ai_alert.time = a->log_time;
         snprintf(a->ai_alert.unit, sizeof(a->ai_alert.unit), "%s", a->log_unit);
         snprintf(a->ai_alert.search, sizeof(a->ai_alert.search), "%s", a->search);
-        snprintf(a->ai_alert.title, sizeof(a->ai_alert.title), "Alert: %s", al->title);
+        snprintf(a->ai_alert.title, sizeof(a->ai_alert.title), tr("Alert: %s"), al->title);
         if (al->kind == A_FAILED) {
             snprintf(a->ai_alert.facts, sizeof(a->ai_alert.facts), "%s (%s)", al->title, al->detail);
-            snprintf(a->ai_alert.question, sizeof(a->ai_alert.question), "Why did %s fail, and what should I check first?", a->u[al->arg].name);
+            snprintf(a->ai_alert.question, sizeof(a->ai_alert.question), tr("Why did %s fail, and what should I check first?"), a->u[al->arg].name);
             a->log_pri = 0;
             snprintf(a->log_unit, sizeof(a->log_unit), "%s", a->u[al->arg].name);
         } else {
             snprintf(a->ai_alert.facts, sizeof(a->ai_alert.facts), "%s", al->title);
-            snprintf(a->ai_alert.question, sizeof(a->ai_alert.question), "%s", "What do these errors mean, and which of them matter?");
+            snprintf(a->ai_alert.question, sizeof(a->ai_alert.question), "%s", tr("What do these errors mean, and which of them matter?"));
             a->log_pri = 2;
             a->log_unit[0] = 0;
         }
@@ -5711,7 +5717,7 @@ static void ai_explain_alert(struct app *a, int i)
         a->search[0] = 0;
         queue_log(a);
         snprintf(a->ai_alert.tag, sizeof(a->ai_alert.tag), "%d %d %s", a->log_pri, a->log_time, a->log_unit);
-        msg(a, "%s", "Reading the journal ...");
+        msg(a, "%s", tr("Reading the journal ..."));
         return;
     }
     case A_UPDATES:
@@ -5719,10 +5725,10 @@ static void ai_explain_alert(struct app *a, int i)
             ai_explain_updates(a);
             return;
         }
-        snprintf(q, sizeof(q), "%s", "Should I install these now, is a restart needed afterwards, and what can go wrong?");
+        snprintf(q, sizeof(q), "%s", tr("Should I install these now, is a restart needed afterwards, and what can go wrong?"));
         break;
     case A_REBOOT:
-        snprintf(q, sizeof(q), "%s", "Why is a restart needed, and can it wait?");
+        snprintf(q, sizeof(q), "%s", tr("Why is a restart needed, and can it wait?"));
         break;
     case A_DISK: {
         const struct mount *m = al->arg >= 0 && al->arg < a->nmnt ? &a->mnt[al->arg] : NULL;
@@ -5730,16 +5736,16 @@ static void ai_explain_alert(struct app *a, int i)
             char tot[24], av[24];
             human_bytes((double)m->total, tot, sizeof(tot));
             human_bytes((double)m->avail, av, sizeof(av));
-            snprintf(facts, sizeof(facts), "%s is nearly full: %s free of %s (device %s, %s).", m->dir, av, tot, m->dev, m->type);
+            snprintf(facts, sizeof(facts), tr("%s is nearly full: %s free of %s (device %s, %s)."), m->dir, av, tot, m->dev, m->type);
         }
-        snprintf(q, sizeof(q), "%s", "What usually fills a disk like this, and what can I safely check or clean?");
+        snprintf(q, sizeof(q), "%s", tr("What usually fills a disk like this, and what can I safely check or clean?"));
         break;
     }
     default:
         return;
     }
     char title[200];
-    snprintf(title, sizeof(title), "Alert: %s", al->title);
+    snprintf(title, sizeof(title), tr("Alert: %s"), al->title);
     ai_prepare(a, title, facts, q, false);
 }
 
@@ -5775,7 +5781,7 @@ static void ai_send(struct app *a)
         return;
     a->ai.err[0] = 0;
     if (!run || !*run) {
-        snprintf(a->ai.err, sizeof(a->ai.err), "%s", "There is no folder for the request (XDG_RUNTIME_DIR).");
+        snprintf(a->ai.err, sizeof(a->ai.err), "%s", tr("There is no folder for the request (XDG_RUNTIME_DIR)."));
         a->ai.state = 4;
         explicit_bzero(key, sizeof(key));
         return;
@@ -5797,7 +5803,7 @@ static void ai_send(struct app *a)
     free(body);
     if (!ok) {
         ai_cleanup(a);
-        snprintf(a->ai.err, sizeof(a->ai.err), "%s", "The request could not be made ready.");
+        snprintf(a->ai.err, sizeof(a->ai.err), "%s", tr("The request could not be made ready."));
         a->ai.state = 4;
         return;
     }
@@ -5950,7 +5956,7 @@ static void ai_copy(struct app *a, int idx)
         return;
     wlclip_copy(&a->clip, text);
     snprintf(a->ai.copied, sizeof(a->ai.copied), "%s", text);
-    msg(a, "%s", idx < 0 ? "The answer is copied." : "The command is copied.");
+    msg(a, "%s", idx < 0 ? tr("The answer is copied.") : tr("The command is copied."));
 }
 
 static void ai_field(struct app *a, int x, int y, int fw, int which, const char *buf, const char *hint)
@@ -5969,57 +5975,59 @@ static int paint_ai(struct app *a, int y)
 {
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
-    wlwin_text_bold(w, x, y, "Claude explains what the journal says", 1, COL_BRIGHT, cw);
-    y = wrap_paint(a, x, y + 30, cw, "It reads only the lines you choose. It cannot run anything or change anything on this machine.", COL_TEXT);
-    y = wrap_paint(a, x, y, cw, "The lines go to api.anthropic.com when you press Send; addresses and names are blotted out first.", COL_DIM) + 14;
+    wlwin_text_bold(w, x, y, tr("Claude explains what the journal says"), 1, COL_BRIGHT, cw);
+    y = wrap_paint(a, x, y + 30, cw, tr("It reads only the lines you choose. It cannot run anything or change anything on this machine."), COL_TEXT);
+    y = wrap_paint(a, x, y, cw, tr("The lines go to api.anthropic.com when you press Send; addresses and names are blotted out first."), COL_DIM) + 14;
     if (a->ai.state == 3) {
-        heading(a, x, y, cw, "Claude's answer");
-        pill(a, x + cw - text_w("Copy all") - 28, y - 6, "Copy all", H_AICOPY, -1, true);
+        heading(a, x, y, cw, tr("Claude's answer"));
+        pill(a, x + cw - text_w(tr("Copy all")) - 28, y - 6, tr("Copy all"), H_AICOPY, -1, true);
         y = ai_answer_paint(a, x, y + 34, cw) + 14;
     } else if (a->ai.state == 4) {
-        heading(a, x, y, cw, "It did not work");
+        heading(a, x, y, cw, tr("It did not work"));
         y = wrap_paint(a, x, y + 34, cw, a->ai.err, lm_theme.error) + 14;
     }
     bool ready = a->ai.enabled && a->ai.key_known;
-    heading(a, x, y, cw, ready ? "On" : "Not ready");
+    heading(a, x, y, cw, ready ? tr("On") : tr("Not ready"));
     y += 34;
-    const char *why = !a->ai.enabled ? "The assistant is off. Turn it on, and give it an API key, in Settings > Assistant."
-                      : !a->ai.key_known ? "The assistant is on, but it has no API key yet. Give it one in Settings > Assistant."
-                                         : "The assistant is on and has its key (Settings > Assistant). Programs may ask it; this one only when you press Send.";
+    const char *why = !a->ai.enabled ? tr("The assistant is off. Turn it on, and give it an API key, in Settings > Assistant.")
+                      : !a->ai.key_known ? tr("The assistant is on, but it has no API key yet. Give it one in Settings > Assistant.")
+                                         : tr("The assistant is on and has its key (Settings > Assistant). Programs may ask it; this one only when you press Send.");
     if (ready) {
         y = wrap_paint(a, x, y, cw - 150, why, COL_DIM);
-        pill(a, x + cw - text_w("Settings") - 28, y - ROW_H - 2, "Settings", H_AISET, 0, true);
+        pill(a, x + cw - text_w(tr("Settings")) - 28, y - ROW_H - 2, tr("Settings"), H_AISET, 0, true);
     } else {
         y = wrap_paint(a, x, y, cw, why, COL_TEXT);
-        pill(a, x, y + 2, "Open Settings", H_AISET, 0, true);
+        pill(a, x, y + 2, tr("Open Settings"), H_AISET, 0, true);
         y += 36;
     }
     y += 10;
     if (a->ai.state == 0) {
         y += 8;
-        return wrap_paint(a, x, y, cw, "Nothing is chosen yet. Open Logs, choose what to look at (errors, one service, a time) and press Explain.", COL_DIM);
+        return wrap_paint(a, x, y, cw, tr("Nothing is chosen yet. Open Logs, choose what to look at (errors, one service, a time) and press Explain."), COL_DIM);
     }
     y += 6;
-    heading(a, x, y, cw, "The question");
+    heading(a, x, y, cw, tr("The question"));
     y += 34;
     char t[320];
-    snprintf(t, sizeof(t), "%s: %d line%s, %d address%s or name%s blotted out", a->ai.what, a->ai.lines, a->ai.lines == 1 ? "" : "s", a->ai.marks,
-             a->ai.marks == 1 ? "" : "es", a->ai.marks == 1 ? "" : "s");
+    char nl[80], nm[80];
+    snprintf(nl, sizeof(nl), trn("%d line", "%d lines", a->ai.lines), a->ai.lines);
+    snprintf(nm, sizeof(nm), trn("%d address or name", "%d addresses or names", a->ai.marks), a->ai.marks);
+    snprintf(t, sizeof(t), tr("%s: %s, %s blotted out"), a->ai.what, nl, nm);
     wlwin_text(w, x, y, t, 1, COL_TEXT, cw);
     y += ROW_H + 6;
-    ai_field(a, x, y, cw, 2, a->ai.question, "Your own question (optional); the lines are explained without one");
+    ai_field(a, x, y, cw, 2, a->ai.question, tr("Your own question (optional); the lines are explained without one"));
     y += 40;
     if (a->ai.state == 2) {
-        wlwin_text(w, x, y + 4, "Asking Claude ...", 1, COL_DIM, cw - 120);
-        pill_colour(a, x + cw - text_w("Stop") - 28, y, "Stop", lm_theme.btn_grey, lm_theme.btn_grey, H_AICANCEL, 0, true);
+        wlwin_text(w, x, y + 4, tr("Asking Claude ..."), 1, COL_DIM, cw - 120);
+        pill_colour(a, x + cw - text_w(tr("Stop")) - 28, y, tr("Stop"), lm_theme.btn_grey, lm_theme.btn_grey, H_AICANCEL, 0, true);
     } else {
         if (ready)
-            x += pill(a, x, y, a->ai.state == 1 ? "Send to Claude" : "Ask again", H_AISEND, 0, true) + 10;
-        pill_colour(a, x, y, "Clear", lm_theme.btn_grey, lm_theme.btn_grey, H_AICANCEL, 0, true);
+            x += pill(a, x, y, a->ai.state == 1 ? tr("Send to Claude") : tr("Ask again"), H_AISEND, 0, true) + 10;
+        pill_colour(a, x, y, tr("Clear"), lm_theme.btn_grey, lm_theme.btn_grey, H_AICANCEL, 0, true);
         x = SIDE_W + PAD;
     }
     y += 44;
-    heading(a, x, y, cw, "This is all that is sent");
+    heading(a, x, y, cw, tr("This is all that is sent"));
     y += 34;
     for (const char *p = a->ai.ctx; *p;) {
         size_t n = strcspn(p, "\n");
@@ -6039,8 +6047,8 @@ static void paint_log_tools(struct app *a)
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, y = HEAD_H + 6;
     wlwin_fill(w, SIDE_W, HEAD_H, w->bw - SIDE_W, TOOLS_H, COL_BG);
-    static const char *const pri[] = { "All", "Warnings", "Errors" };
-    static const char *const tim[] = { "This boot", "Last hour", "Today" };
+    static const char *const pri[] = { N_("All"), N_("Warnings"), N_("Errors") };
+    static const char *const tim[] = { N_("This boot"), N_("Last hour"), N_("Today") };
     x += segmented(a, x, y, pri, 3, a->log_pri, H_LOGPRI, false) + 10;
     x += segmented(a, x, y, tim, 3, a->log_time, H_LOGTIME, false) + 10;
     if (a->log_unit[0]) {
@@ -6053,11 +6061,11 @@ static void paint_log_tools(struct app *a)
         add_hit(a, x, y, cw2, 28, H_UNIT_CLEAR, 0, false);
         x += cw2 + 10;
     }
-    x += pill(a, x, y + 1, "Explain", H_AIASK, 0, false) + 10;
+    x += pill(a, x, y + 1, tr("Explain"), H_AIASK, 0, false) + 10;
     int sw = LM_MAX(w->bw - PAD - x, 120);
     wlwin_round_fill(w, x, y, sw, 28, 8, a->sfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
     if (!a->search[0] && !a->sfocus)
-        wlwin_text(w, x + 10, y + 6, "Search (Ctrl+F)", 1, COL_DIM, sw - 20);
+        wlwin_text(w, x + 10, y + 6, tr("Search (Ctrl+F)"), 1, COL_DIM, sw - 20);
     else
         wltext_paint(w, x + 10, y + 6, sw - 20, a->search, a->sfocus, COL_TEXT, COL_SEL, COL_TEXT);
     add_hit(a, x, y, sw, 28, H_SEARCH, 0, false);
@@ -6068,7 +6076,7 @@ static int paint_logs(struct app *a, int y)
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
     if (!a->nlshown) {
-        wlwin_text(w, x, y, a->log_loading ? "Reading the journal ..." : a->nlog ? "No line has that text." : "The journal has no lines for this choice.", 1,
+        wlwin_text(w, x, y, a->log_loading ? tr("Reading the journal ...") : a->nlog ? tr("No line has that text.") : tr("The journal has no lines for this choice."), 1,
                    COL_DIM, cw);
         return y + ROW_H;
     }
@@ -6126,12 +6134,12 @@ static int paint_stats(struct app *a, int y)
         m[i] = a->st_mem[i];
     }
     char v[160];
-    snprintf(v, sizeof(v), "Processor   %d%% now", a->nst ? a->st_cpu[a->nst - 1] : 0);
+    snprintf(v, sizeof(v), tr("Processor   %d%% now"), a->nst ? a->st_cpu[a->nst - 1] : 0);
     heading(a, x, y, cw, v);
     y += 30;
     graph(a, x, y, cw, gh, c, NULL, a->nst, 100, lm_theme.accent, 0);
     y += gh + 18;
-    snprintf(v, sizeof(v), "Memory   %d%% in use", a->nst ? a->st_mem[a->nst - 1] : 0);
+    snprintf(v, sizeof(v), tr("Memory   %d%% in use"), a->nst ? a->st_mem[a->nst - 1] : 0);
     heading(a, x, y, cw, v);
     y += 30;
     graph(a, x, y, cw, gh, m, NULL, a->nst, 100, lm_theme.ok, 0);
@@ -6143,12 +6151,12 @@ static int paint_stats(struct app *a, int y)
     human_bytes(a->nst ? a->st_rx[a->nst - 1] : 0, rx, sizeof(rx));
     human_bytes(a->nst ? a->st_tx[a->nst - 1] : 0, tx, sizeof(tx));
     human_bytes(mx, top, sizeof(top));
-    snprintf(v, sizeof(v), "Network   in %s/s, out %s/s   (the top of the graph: %s/s)", rx, tx, top);
+    snprintf(v, sizeof(v), tr("Network   in %s/s, out %s/s   (the top of the graph: %s/s)"), rx, tx, top);
     heading(a, x, y, cw, v);
     y += 30;
     graph(a, x, y, cw, gh, a->st_rx, a->st_tx, a->nst, mx, lm_theme.icon_files, lm_theme.warn);
     y += gh + 10;
-    wlwin_text(w, x, y, "The last five minutes, one sample a second, while this window is open. In: the filled part; out: the line.", 1, COL_DIM, cw);
+    wlwin_text(w, x, y, tr("The last five minutes, one sample a second, while this window is open. In: the filled part; out: the line."), 1, COL_DIM, cw);
     return y + ROW_H;
 }
 
@@ -6160,7 +6168,7 @@ static int system_toggle(struct app *a, int x, int y, const char *what)
     if (a->show_system)
         wlwin_text_bold(w, x + 4, y + 1, "v", 1, lm_theme.on_colour, 0);
     char t[80];
-    snprintf(t, sizeof(t), "Show the system's own %s", what);
+    snprintf(t, sizeof(t), tr("Show the system's own %s"), what);
     wlwin_text(w, x + 24, y + 1, t, 1, COL_TEXT, 0);
     add_hit(a, x, y, 24 + text_w(t), 20, H_SYSTEM, 0, true);
     return y + 30;
@@ -6171,15 +6179,15 @@ static int paint_users(struct app *a, int y)
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
     y = system_toggle(a, x, y, "accounts");
-    int pw = pill(a, x, y, "Add person", H_UADD, 0, true);
-    wlwin_text(w, x + pw + 14, y + 5, a->sess.state == SS_ON ? "Adds an account with a home folder" : "Adding and changing people is for the administrator", 1,
+    int pw = pill(a, x, y, tr("Add person"), H_UADD, 0, true);
+    wlwin_text(w, x + pw + 14, y + 5, a->sess.state == SS_ON ? tr("Adds an account with a home folder") : tr("Adding and changing people is for the administrator"), 1,
                COL_DIM, cw - pw - 14);
     y += 40;
     int c1 = x, c2 = x + 160, c3 = x + 360, c4 = x + 430;
-    wlwin_text(w, c1, y, "Name", 1, COL_DIM, 0);
-    wlwin_text(w, c2, y, "Full name", 1, COL_DIM, 0);
-    wlwin_text(w, c3, y, "UID", 1, COL_DIM, 0);
-    wlwin_text(w, c4, y, "Home and shell", 1, COL_DIM, 0);
+    wlwin_text(w, c1, y, tr("Name"), 1, COL_DIM, 0);
+    wlwin_text(w, c2, y, tr("Full name"), 1, COL_DIM, 0);
+    wlwin_text(w, c3, y, tr("UID"), 1, COL_DIM, 0);
+    wlwin_text(w, c4, y, tr("Home and shell"), 1, COL_DIM, 0);
     y += ROW_H;
     wlwin_fill(w, x, y - 4, cw, 1, COL_LINE);
     for (int i = 0; i < a->nusers; i++) {
@@ -6196,18 +6204,18 @@ static int paint_users(struct app *a, int y)
         y += ROW_H + 2;
         int gx = c1;
         if (u->admin) {
-            int bw = text_w("Administrator") + 14;
+            int bw = text_w(tr("Administrator")) + 14;
             wlwin_round_fill(w, gx, y + 1, bw, 20, 10, lm_theme.accent);
-            wlwin_text(w, gx + 7, y + 3, "Administrator", 1, lm_theme.on_colour, 0);
+            wlwin_text(w, gx + 7, y + 3, tr("Administrator"), 1, lm_theme.on_colour, 0);
             gx += bw + 10;
         }
         bool self = !strcmp(u->name, a->user), regular = u->uid >= SRV_UID_MIN && u->uid <= SRV_UID_MAX;
         int bx = x + cw;                                                /* the buttons, from the right */
         if (regular) {
-            const char *adm = u->admin ? "Remove admin" : "Make admin";
+            const char *adm = u->admin ? tr("Remove admin") : tr("Make admin");
             if (!self) {
-                bx -= text_w("Delete") + 28;
-                pill_colour(a, bx, y - 2, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_UDEL, i, true);
+                bx -= text_w(tr("Delete")) + 28;
+                pill_colour(a, bx, y - 2, tr("Delete"), lm_theme.btn_red, lm_theme.btn_red_lit, H_UDEL, i, true);
                 bx -= 8;
             }
             if (!(self && u->admin)) {
@@ -6215,17 +6223,17 @@ static int paint_users(struct app *a, int y)
                 pill(a, bx, y - 2, adm, H_UADMIN, i, true);
                 bx -= 8;
             }
-            bx -= text_w("Password") + 28;
-            pill(a, bx, y - 2, "Password", H_UPASS, i, true);
+            bx -= text_w(tr("Password")) + 28;
+            pill(a, bx, y - 2, tr("Password"), H_UPASS, i, true);
             bx -= 12;
         }
-        snprintf(t, sizeof(t), "Groups: %s%s", u->groups[0] ? u->groups : "-", self ? "   (you)" : "");
+        snprintf(t, sizeof(t), tr("Groups: %s%s"), u->groups[0] ? u->groups : "-", self ? tr("   (you)") : "");
         wlwin_text(w, gx, y + 3, t, 1, COL_DIM, bx - gx);
         y += ROW_H + 12;
         wlwin_fill(w, x, y - 3, cw, 1, lm_mix_rgb(COL_BG, COL_LINE, 0.7));
     }
     y += 10;
-    wlwin_text(w, x, y, "Only people with their own number (1000 and up) can be changed here; you cannot delete yourself.", 1, COL_DIM, cw);
+    wlwin_text(w, x, y, tr("Only people with their own number (1000 and up) can be changed here; you cannot delete yourself."), 1, COL_DIM, cw);
     return y + ROW_H;
 }
 
@@ -6250,14 +6258,14 @@ static int paint_groups(struct app *a, int y)
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
     y = system_toggle(a, x, y, "groups");
-    int pw = pill(a, x, y, "Add group", H_GADD, 0, true);
-    wlwin_text(w, x + pw + 14, y + 5, a->sess.state == SS_ON ? "Members are chosen under Members" : "Adding and changing groups is for the administrator", 1,
+    int pw = pill(a, x, y, tr("Add group"), H_GADD, 0, true);
+    wlwin_text(w, x + pw + 14, y + 5, a->sess.state == SS_ON ? tr("Members are chosen under Members") : tr("Adding and changing groups is for the administrator"), 1,
                COL_DIM, cw - pw - 14);
     y += 40;
     int c1 = x, c2 = x + 180, c3 = x + 260;
-    wlwin_text(w, c1, y, "Group", 1, COL_DIM, 0);
-    wlwin_text(w, c2, y, "GID", 1, COL_DIM, 0);
-    wlwin_text(w, c3, y, "Members", 1, COL_DIM, 0);
+    wlwin_text(w, c1, y, tr("Group"), 1, COL_DIM, 0);
+    wlwin_text(w, c2, y, tr("GID"), 1, COL_DIM, 0);
+    wlwin_text(w, c3, y, tr("Members"), 1, COL_DIM, 0);
     y += ROW_H;
     wlwin_fill(w, x, y - 4, cw, 1, COL_LINE);
     for (int i = 0; i < a->ngroups; i++) {
@@ -6269,13 +6277,13 @@ static int paint_groups(struct app *a, int y)
         bool listable = group_listable(g), own = g->gid >= SRV_UID_MIN && g->gid <= SRV_UID_MAX, open = listable && !strcmp(a->grp_open, g->name);
         int bx = x + cw;                                                /* the buttons, from the right */
         if (own) {
-            bx -= text_w("Delete") + 28;
-            pill_colour(a, bx, y, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_GDEL, i, true);
+            bx -= text_w(tr("Delete")) + 28;
+            pill_colour(a, bx, y, tr("Delete"), lm_theme.btn_red, lm_theme.btn_red_lit, H_GDEL, i, true);
             bx -= 8;
         }
         if (listable) {
-            bx -= text_w("Members") + 28;
-            pill_colour(a, bx, y, "Members", open ? lm_theme.btn_green : lm_theme.btn_blue, open ? lm_theme.btn_green_lit : lm_theme.btn_blue_lit, H_GMEM, i, true);
+            bx -= text_w(tr("Members")) + 28;
+            pill_colour(a, bx, y, tr("Members"), open ? lm_theme.btn_green : lm_theme.btn_blue, open ? lm_theme.btn_green_lit : lm_theme.btn_blue_lit, H_GMEM, i, true);
             bx -= 8;
         }
         wlwin_text_bold(w, c1, y + 4, g->name, 1, COL_BRIGHT, c2 - c1 - 8);
@@ -6286,7 +6294,7 @@ static int paint_groups(struct app *a, int y)
         y += ROW_H + 8;
         if (open) {                                                     /* everyone who can be one, a press puts them in or takes them out */
             int cx = c1 + 16, rowh = 30;
-            wlwin_text(w, cx, y + 4, "Press a name to put the person in the group or take them out:", 1, COL_DIM, cw - 16);
+            wlwin_text(w, cx, y + 4, tr("Press a name to put the person in the group or take them out:"), 1, COL_DIM, cw - 16);
             y += ROW_H + 2;
             for (int k = 0; k < a->nusers; k++) {
                 const struct user *u = &a->users[k];
@@ -6317,37 +6325,37 @@ static int paint_groups(struct app *a, int y)
 static const char *state_word(const struct unit *u)
 {
     if (!u)
-        return "not found";
+        return tr("not found");
     if (unit_failed(u))
-        return "failed";
+        return tr("failed");
     if (!strcmp(u->active, "active"))
-        return !strcmp(u->sub, "listening") ? "listening" : !strcmp(u->sub, "exited") ? "done" : "running";
+        return !strcmp(u->sub, "listening") ? tr("listening") : !strcmp(u->sub, "exited") ? tr("done") : tr("running");
     if (!strcmp(u->active, "activating"))
-        return "starting";
+        return tr("starting");
     if (!strcmp(u->active, "deactivating"))
-        return "stopping";
-    return "stopped";
+        return tr("stopping");
+    return tr("stopped");
 }
 
 static int paint_net(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw, "Address of this machine (IPv4)");
+    heading(a, x, y, cw, tr("Address of this machine (IPv4)"));
     y += 32;
     if (a->sess.state != SS_ON) {
-        wlwin_text(w, x, y + 4, "The address, the gateway and the DNS servers: for the administrator.", 1, COL_DIM, cw - 110);
-        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        wlwin_text(w, x, y + 4, tr("The address, the gateway and the DNS servers: for the administrator."), 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, tr("Log in"), H_LOGIN, 0, true);
         return y + 34;
     }
     char nm[6][24];
     int ni = net_ifs(a, nm, 6);
     if (a->net_state != 2) {
         bool bad = a->net_state == 3;
-        wlwin_text(w, x, y, bad ? a->net_err : "Reading the settings ...", 1, bad ? lm_theme.error : COL_DIM, cw);
+        wlwin_text(w, x, y, bad ? a->net_err : tr("Reading the settings ..."), 1, bad ? lm_theme.error : COL_DIM, cw);
         return y + ROW_H + 6;
     }
     if (!ni) {
-        wlwin_text(w, x, y, "No wired interface (en*, eth*) here. Wi-Fi is set up in NetworkManager.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("No wired interface (en*, eth*) here. Wi-Fi is set up in NetworkManager."), 1, COL_DIM, cw);
         return y + ROW_H + 6;
     }
     const char *names[6];
@@ -6357,14 +6365,14 @@ static int paint_net(struct app *a, int x, int y, int cw)
         if (!strcmp(names[i], a->n_if))
             sel = i;
     }
-    wlwin_text(w, x, y + 6, "Interface", 1, COL_DIM, 170);
+    wlwin_text(w, x, y + 6, tr("Interface"), 1, COL_DIM, 170);
     segmented(a, x + 180, y, names, ni, sel, H_NIF, true);
     y += 36;
-    static const char *const modes[] = { "Automatic (DHCP)", "Fixed address" };
-    wlwin_text(w, x, y + 6, "Address from", 1, COL_DIM, 170);
+    static const char *const modes[] = { N_("Automatic (DHCP)"), N_("Fixed address") };
+    wlwin_text(w, x, y + 6, tr("Address from"), 1, COL_DIM, 170);
     segmented(a, x + 180, y, modes, 2, a->n_dhcp ? 0 : 1, H_NMODE, true);
     y += 36;
-    static const char *const labels[] = { "Address / prefix", "Gateway", "DNS servers" };
+    static const char *const labels[] = { N_("Address / prefix"), N_("Gateway"), N_("DNS servers") };
     static const char *const hints[] = { "192.168.1.20/24", "192.168.1.1", "1.1.1.1, 9.9.9.9" };
     for (int i = 1; i <= 3; i++) {
         if (a->n_dhcp && i < 3)
@@ -6373,60 +6381,60 @@ static int paint_net(struct app *a, int x, int y, int cw)
         size_t max;
         net_field(a, i, &buf, &max);
         bool f = a->nfocus == i;
-        wlwin_text(w, x, y + 6, a->n_dhcp ? "Own DNS servers" : labels[i - 1], 1, COL_DIM, 170);
+        wlwin_text(w, x, y + 6, a->n_dhcp ? tr("Own DNS servers") : labels[i - 1], 1, COL_DIM, 170);
         wlwin_round_fill(w, x + 180, y, 260, 28, 8, f ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
         if (!buf[0] && !f)
-            wlwin_text(w, x + 190, y + 6, a->n_dhcp ? "(the ones DHCP gives)" : hints[i - 1], 1, COL_DIM, 240);
+            wlwin_text(w, x + 190, y + 6, a->n_dhcp ? tr("(the ones DHCP gives)") : hints[i - 1], 1, COL_DIM, 240);
         else
             wltext_paint(w, x + 190, y + 6, 240, buf, f, COL_TEXT, COL_SEL, COL_TEXT);
         add_hit(a, x + 180, y, 260, 28, H_NFIELD, i, true);
         y += 36;
     }
     y += 2;
-    wlwin_text(w, x, y, "It takes effect at once. If you lose the connection, the old settings come back after 60 seconds unless you keep them.", 1, lm_theme.warn,
+    wlwin_text(w, x, y, tr("It takes effect at once. If you lose the connection, the old settings come back after 60 seconds unless you keep them."), 1, lm_theme.warn,
                cw);
     y += ROW_H + 4;
     if (net_differs(a))
-        pill(a, x + 180, y, "Review the change", H_NSAVE, 0, true);
+        pill(a, x + 180, y, tr("Review the change"), H_NSAVE, 0, true);
     else
-        wlwin_text(w, x + 180, y + 4, "Change something to review it.", 1, COL_DIM, cw - 180);
+        wlwin_text(w, x + 180, y + 4, tr("Change something to review it."), 1, COL_DIM, cw - 180);
     return y + 34;
 }
 
 static int paint_fw(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw, "Firewall (ufw)");
+    heading(a, x, y, cw, tr("Firewall (ufw)"));
     y += 32;
     if (!a->fw_files) {
-        wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Reading ..."), 1, COL_DIM, cw);
         return y + ROW_H + 6;
     }
-    static const char *const onoff[] = { "Off", "On" };
-    static const char *const pol[] = { "Deny", "Allow", "Reject" };
+    static const char *const onoff[] = { N_("Off"), N_("On") };
+    static const char *const pol[] = { N_("Deny"), N_("Allow"), N_("Reject") };
     int sin = !strcmp(a->fw_in, "allow") ? 1 : !strcmp(a->fw_in, "reject") ? 2 : 0, sout = !strcmp(a->fw_out, "allow") ? 1 : !strcmp(a->fw_out, "reject") ? 2 : 0;
-    wlwin_text(w, x, y + 6, "Firewall", 1, COL_DIM, 170);
+    wlwin_text(w, x, y + 6, tr("Firewall"), 1, COL_DIM, 170);
     segmented(a, x + 180, y, onoff, 2, a->fw_on ? 1 : 0, H_FWON, true);
     if (!a->fw_on && a->fw_state == 2 && !fw_lets_ssh_in(a))
-        wlwin_text(w, x + 180 + 130, y + 6, "No rule lets SSH in: turning it on may cut you off", 1, lm_theme.warn, cw - 330);
+        wlwin_text(w, x + 180 + 130, y + 6, tr("No rule lets SSH in: turning it on may cut you off"), 1, lm_theme.warn, cw - 330);
     y += 36;
-    wlwin_text(w, x, y + 6, "Incoming connections", 1, COL_DIM, 170);
+    wlwin_text(w, x, y + 6, tr("Incoming connections"), 1, COL_DIM, 170);
     segmented(a, x + 180, y, pol, 3, sin, H_FWIN, true);
     y += 36;
-    wlwin_text(w, x, y + 6, "Outgoing connections", 1, COL_DIM, 170);
+    wlwin_text(w, x, y + 6, tr("Outgoing connections"), 1, COL_DIM, 170);
     segmented(a, x + 180, y, pol, 3, sout, H_FWOUT, true);
     y += 42;
     if (a->sess.state != SS_ON) {
-        wlwin_text(w, x, y + 4, "The rules, and changing anything: for the administrator.", 1, COL_DIM, cw - 110);
-        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        wlwin_text(w, x, y + 4, tr("The rules, and changing anything: for the administrator."), 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, tr("Log in"), H_LOGIN, 0, true);
         return y + 34;
     }
     if (a->fw_state != 2) {
         bool bad = a->fw_state == 3;
-        wlwin_text(w, x, y, bad ? a->fw_err : "Asking ufw ...", 1, bad ? lm_theme.error : COL_DIM, cw);
+        wlwin_text(w, x, y, bad ? a->fw_err : tr("Asking ufw ..."), 1, bad ? lm_theme.error : COL_DIM, cw);
         return y + ROW_H + 6;
     }
-    heading(a, x, y, cw, "Rules");
+    heading(a, x, y, cw, tr("Rules"));
     y += 32;
     int shown = 0;
     for (int i = 0; i < a->fw.n; i++) {
@@ -6437,20 +6445,20 @@ static int paint_fw(struct app *a, int x, int y, int cw)
         wlwin_round_fill(w, x, y, cw, 32, 8, COL_CARD);
         wlwin_text_bold(w, x + 14, y + 8, r->to, 1, COL_BRIGHT, 230);
         wlwin_text_bold(w, x + 260, y + 8, r->action, 1, allow ? lm_theme.ok : limit ? lm_theme.warn : lm_theme.error, 110);
-        wlwin_text(w, x + 380, y + 8, strcmp(r->from, "Anywhere") ? r->from : "from anywhere", 1, COL_TEXT, cw - 380 - 100);
-        pill_colour(a, x + cw - 88, y + 3, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_FWDEL, i, true);
+        wlwin_text(w, x + 380, y + 8, strcmp(r->from, "Anywhere") ? r->from : tr("from anywhere"), 1, COL_TEXT, cw - 380 - 100);
+        pill_colour(a, x + cw - 88, y + 3, tr("Delete"), lm_theme.btn_red, lm_theme.btn_red_lit, H_FWDEL, i, true);
         y += 38;
         shown++;
     }
     if (!shown) {
-        wlwin_text(w, x, y, "No rule. Everything follows the defaults above.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("No rule. Everything follows the defaults above."), 1, COL_DIM, cw);
         y += ROW_H + 4;
     }
     y += 10;
-    heading(a, x, y, cw, "New rule");
+    heading(a, x, y, cw, tr("New rule"));
     y += 34;
-    static const char *const acts[] = { "Allow", "Deny", "Limit" };
-    static const char *const protos[] = { "TCP", "UDP", "Both" };
+    static const char *const acts[] = { N_("Allow"), N_("Deny"), N_("Limit") };
+    static const char *const protos[] = { "TCP", "UDP", N_("Both") };
     int ax = x + segmented(a, x, y, acts, 3, a->f_act, H_FWACT, true) + 10;
     segmented(a, ax, y, protos, 3, a->f_proto, H_FWPROTO, true);
     y += 38;
@@ -6462,14 +6470,14 @@ static int paint_fw(struct app *a, int x, int y, int cw)
         int fx = i == 1 ? x : x + 170, fwid = i == 1 ? 150 : 200;
         wlwin_round_fill(w, fx, y, fwid, 28, 8, f ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
         if (!buf[0] && !f)
-            wlwin_text(w, fx + 10, y + 6, i == 1 ? "Port (22 or 6000:6010)" : "From (everybody)", 1, COL_DIM, fwid - 14);
+            wlwin_text(w, fx + 10, y + 6, i == 1 ? tr("Port (22 or 6000:6010)") : tr("From (everybody)"), 1, COL_DIM, fwid - 14);
         else
             wltext_paint(w, fx + 10, y + 6, fwid - 20, buf, f, COL_TEXT, COL_SEL, COL_TEXT);
         add_hit(a, fx, y, fwid, 28, H_FWFIELD, i, true);
     }
-    pill(a, x + 390, y + 1, "Add rule", H_FWADD, 0, true);
+    pill(a, x + 390, y + 1, tr("Add rule"), H_FWADD, 0, true);
     y += 38;
-    wlwin_text(w, x, y, "A rule that blocks, and every deletion, comes back after 60 seconds unless you keep it.", 1, COL_DIM, cw);
+    wlwin_text(w, x, y, tr("A rule that blocks, and every deletion, comes back after 60 seconds unless you keep it."), 1, COL_DIM, cw);
     return y + ROW_H + 6;
 }
 
@@ -6483,7 +6491,7 @@ static int paint_form(struct app *a, int x, int y, int cw)
     heading(a, x, y, cw, spec->title);
     y += 32;
     if (a->fm != spec || a->fm_state == 0) {
-        wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Reading ..."), 1, COL_DIM, cw);
         return y + ROW_H + 6;
     }
     if (a->fm_state == 3) {
@@ -6492,7 +6500,7 @@ static int paint_form(struct app *a, int x, int y, int cw)
     }
     for (int i = 0; i < spec->nf; i++) {
         const struct srv_field *f = &spec->f[i];
-        wlwin_text(w, x, y + 6, f->label, 1, COL_DIM, 200);
+        wlwin_text(w, x, y + 6, tr(f->label), 1, COL_DIM, 200);
         int cx = x + 210;
         if (f->kind == FK_BOOL || f->kind == FK_CHOICE) {
             char lab[4][24];
@@ -6506,7 +6514,7 @@ static int paint_form(struct app *a, int x, int y, int cw)
             int tw = segmented_arg(a, cx, y, ptr, n, sel, H_FMOPT, i * 8, true);
             if (!a->fm_v[i][0] && a->fm_now[i][0]) {
                 char t[120];
-                snprintf(t, sizeof(t), "now: %s", a->fm_now[i]);
+                snprintf(t, sizeof(t), tr("now: %s"), a->fm_now[i]);
                 wlwin_text(w, cx + tw + 8, y + 6, t, 1, COL_DIM, cw - 210 - tw - 8);
             }
         } else {
@@ -6514,7 +6522,7 @@ static int paint_form(struct app *a, int x, int y, int cw)
             wlwin_round_fill(w, cx, y, 220, 28, 8, foc ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
             if (!a->fm_v[i][0] && !foc) {
                 char t[120];
-                snprintf(t, sizeof(t), a->fm_now[i][0] ? "now: %s" : "not set", a->fm_now[i]);
+                snprintf(t, sizeof(t), a->fm_now[i][0] ? tr("now: %s") : tr("not set"), a->fm_now[i]);
                 wlwin_text(w, cx + 10, y + 6, t, 1, COL_DIM, 200);
             } else {
                 wltext_paint(w, cx + 10, y + 6, 200, a->fm_v[i], foc, COL_TEXT, COL_SEL, COL_TEXT);
@@ -6527,9 +6535,9 @@ static int paint_form(struct app *a, int x, int y, int cw)
     }
     y += 4;
     if (fm_differs(a))
-        pill(a, x + 210, y, "Review the change", H_FMSAVE, 0, true);
+        pill(a, x + 210, y, tr("Review the change"), H_FMSAVE, 0, true);
     else
-        wlwin_text(w, x + 210, y + 4, "A field left empty is not touched: the system's own value stays.", 1, COL_DIM, cw - 210);
+        wlwin_text(w, x + 210, y + 4, tr("A field left empty is not touched: the system's own value stays."), 1, COL_DIM, cw - 210);
     return y + 34;
 }
 
@@ -6619,9 +6627,9 @@ static void web_send(struct app *a, bool mod, const char *name, bool on)
     const char *kind = mod ? "module" : "site";
     snprintf(cmd, sizeof(cmd), "apache %s %s %s", mod ? "mod" : "site", on ? "enable" : "disable", name);
     snprintf(undo, sizeof(undo), "apache %s %s %s", mod ? "mod" : "site", on ? "disable" : "enable", name);
-    snprintf(what, sizeof(what), "Turned %s the %s %s", on ? "on" : "off", kind, name);
-    snprintf(wu, sizeof(wu), "The %s %s is %s again.", kind, name, on ? "off" : "on");
-    snprintf(wd, sizeof(wd), "The %s %s is %s.", kind, name, on ? "on" : "off");
+    snprintf(what, sizeof(what), on ? tr("Turned on the %s %s") : tr("Turned off the %s %s"), tr(kind), name);
+    snprintf(wu, sizeof(wu), on ? tr("The %s %s is off again.") : tr("The %s %s is on again."), tr(kind), name);
+    snprintf(wd, sizeof(wd), on ? tr("The %s %s is on.") : tr("The %s %s is off."), tr(kind), name);
     helper_step(a, T_ACCT, cmd, undo, what, wu, wd, NULL, 0);
 }
 
@@ -6652,16 +6660,16 @@ static int paint_web(struct app *a, int x, int y, int cw)
     struct wlwin *w = &a->win;
     if (!a->web_scanned)
         return y;
-    heading(a, x, y, cw, "Sites");
+    heading(a, x, y, cw, tr("Sites"));
     y += 32;
     int fw = cw - 130;
     wlwin_round_fill(w, x, y, fw, 28, 8, a->wfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
     if (!a->web_filter[0] && !a->wfocus)
-        wlwin_text(w, x + 10, y + 6, "Search sites and modules", 1, COL_DIM, fw - 20);
+        wlwin_text(w, x + 10, y + 6, tr("Search sites and modules"), 1, COL_DIM, fw - 20);
     else
         wltext_paint(w, x + 10, y + 6, fw - 20, a->web_filter, a->wfocus, COL_TEXT, COL_SEL, COL_TEXT);
     add_hit(a, x, y, fw, 28, H_WEBFILTER, 0, true);
-    pill(a, x + cw - 118, y + 1, "New site", H_WEBNEW, 0, true);
+    pill(a, x + cw - 118, y + 1, tr("New site"), H_WEBNEW, 0, true);
     y += 40;
     int shown = 0;
     for (int i = 0; i < a->nsite; i++) {
@@ -6673,36 +6681,36 @@ static int paint_web(struct app *a, int x, int y, int cw)
         wlwin_round_fill(w, x, y, cw, 44, 10, COL_CARD);
         wlwin_text_bold(w, x + 14, y + 5, it->name, 1, COL_BRIGHT, cw - 330);
         if (it->ssl)
-            wlwin_text(w, x + 20 + text_w(it->name), y + 5, "TLS", 1, lm_theme.ok, 0);
+            wlwin_text(w, x + 20 + text_w(it->name), y + 5, tr("TLS"), 1, lm_theme.ok, 0);
         char t[240];
-        snprintf(t, sizeof(t), "%s%s%s", it->server[0] ? it->server : "(no ServerName)", it->root[0] ? "   " : "", it->root);
+        snprintf(t, sizeof(t), "%s%s%s", it->server[0] ? it->server : tr("(no ServerName)"), it->root[0] ? "   " : "", it->root);
         wlwin_text(w, x + 14, y + 24, t, 1, COL_DIM, cw - 330);
         int bx = x + cw - 54;
         draw_switch(a, bx, y + 12, 40, 20, it->on, hot(a, H_SITE, i));
         add_hit(a, bx, y + 12, 40, 20, H_SITE, i, true);
         bx -= 8;
-        bx -= text_w("Files") + 28;
+        bx -= text_w(tr("Files")) + 28;
         if (it->root[0])
-            pill_colour(a, bx, y + 9, "Files", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBFILES, i, true);
+            pill_colour(a, bx, y + 9, tr("Files"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBFILES, i, true);
         bx -= 8;
-        bx -= text_w("Edit") + 28;
-        pill_colour(a, bx, y + 9, "Edit", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBEDIT, i, true);
+        bx -= text_w(tr("Edit")) + 28;
+        pill_colour(a, bx, y + 9, tr("Edit"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBEDIT, i, true);
         (void)login;
         y += 50;
     }
     if (!shown) {
-        wlwin_text(w, x, y, a->nsite ? "No site has that text." : "No site is set up yet: New site makes the first one.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, a->nsite ? tr("No site has that text.") : tr("No site is set up yet: New site makes the first one."), 1, COL_DIM, cw);
         y += ROW_H + 4;
     }
     y += 6;
     bool open = a->web_mods_open || a->web_filter[0];
     if (!open) {
         char t[60];
-        snprintf(t, sizeof(t), "Show the %d modules", a->nmod);
+        snprintf(t, sizeof(t), tr("Show the %d modules"), a->nmod);
         pill_colour(a, x, y, t, lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBMODS, 0, true);
         return y + 40;
     }
-    heading(a, x, y, cw, "Modules");
+    heading(a, x, y, cw, tr("Modules"));
     y += 34;
     int ms = 0;
     for (int i = 0; i < a->nmod; i++) {
@@ -6716,11 +6724,11 @@ static int paint_web(struct app *a, int x, int y, int cw)
         y += 26;
     }
     if (!ms) {
-        wlwin_text(w, x, y, "No module has that text.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("No module has that text."), 1, COL_DIM, cw);
         y += ROW_H;
     }
     if (!a->web_filter[0])
-        pill_colour(a, x, y + 6, "Hide the modules", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBMODS, 0, true);
+        pill_colour(a, x, y + 6, tr("Hide the modules"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBMODS, 0, true);
     return y + 44;
 }
 
@@ -6787,7 +6795,7 @@ static void mail_flush(struct app *a)
         open_login(a, PEND_MAIL, 0, "");
         return;
     }
-    helper_step(a, T_ACCT, "mail flush", NULL, "Postfix is trying the queue again: look again in a moment", "", "", NULL, 0);
+    helper_step(a, T_ACCT, "mail flush", NULL, tr("Postfix is trying the queue again: look again in a moment"), "", "", NULL, 0);
 }
 
 static void mail_del_ask(struct app *a, const struct srv_mail *m)
@@ -6806,7 +6814,7 @@ static void mail_del(struct app *a, const char *id)
     if (!srv_mail_id_ok(id))
         return;
     snprintf(cmd, sizeof(cmd), "mail del %s", id);
-    snprintf(what, sizeof(what), "Took the letter %s out of the queue", id);
+    snprintf(what, sizeof(what), tr("Took the letter %s out of the queue"), id);
     helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
@@ -6824,14 +6832,14 @@ static void ctr_log_open(struct app *a, const struct srv_ctr *c)
     if (srvsess_send(&a->sess, T_CTRL, NULL, 0, "ctr logs %s %s", c->engine, c->name))
         a->ctr_log_wait = true;
     else
-        msg(a, "%s", "The helper is busy: try again in a moment");
+        msg(a, "%s", tr("The helper is busy: try again in a moment"));
 }
 
 /* Take one that is not running away: asked first (a card), and nothing takes it back. */
 static void ctr_remove_ask(struct app *a, const struct srv_ctr *c)
 {
     if (c->running) {
-        msg(a, "%s", "Stop it first: a running one is not removed");
+        msg(a, "%s", tr("Stop it first: a running one is not removed"));
         return;
     }
     webop_none(a);
@@ -6866,14 +6874,14 @@ static void ctr_remove(struct app *a, const char *key)
         if (image ? !srv_ctr_id_ok(nm) : !srv_ctr_volume_ok(nm))
             return;
         snprintf(cmd, sizeof(cmd), "ctr %s %s", image ? "rmi" : "rmv", nm);
-        snprintf(what, sizeof(what), "Removed the %s %s", image ? "image" : "volume", nm);
+        snprintf(what, sizeof(what), image ? tr("Removed the image %s") : tr("Removed the volume %s"), nm);
         helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
         return;
     }
     if (!srv_ctr_engine_ok(eng) || !srv_ctr_name_ok(nm))
         return;
     snprintf(cmd, sizeof(cmd), "ctr rm %s %s", eng, nm);
-    snprintf(what, sizeof(what), "Removed %s", nm);
+    snprintf(what, sizeof(what), tr("Removed %s"), nm);
     helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
@@ -6886,15 +6894,15 @@ static void ctr_act(struct app *a, const char *engine, const char *name, int ver
         open_login(a, PEND_CTR, verb, who);
         return;
     }
-    static const char *const V[] = { "start", "stop", "restart" }, *const P[] = { "Started", "Stopped", "Restarted" };
+    static const char *const V[] = { "start", "stop", "restart" }, *const P[] = { N_("Started"), N_("Stopped"), N_("Restarted") };
     char cmd[200], undo[200], what[200], wu[160], wd[160];
     if (!srv_ctr_engine_ok(engine) || !srv_ctr_name_ok(name) || verb < 0 || verb > 2)
         return;
     snprintf(cmd, sizeof(cmd), "ctr %s %s %s", V[verb], engine, name);
-    snprintf(what, sizeof(what), "%s %s", P[verb], name);
+    snprintf(what, sizeof(what), "%s %s", tr(P[verb]), name);
     snprintf(undo, sizeof(undo), "ctr %s %s %s", verb == 0 ? "stop" : "start", engine, name);
-    snprintf(wu, sizeof(wu), "%s is %s again.", name, verb == 0 ? "stopped" : "started");
-    snprintf(wd, sizeof(wd), "%s is %s again.", name, verb == 0 ? "started" : "stopped");
+    snprintf(wu, sizeof(wu), verb == 0 ? tr("%s is stopped again.") : tr("%s is started again."), name);
+    snprintf(wd, sizeof(wd), verb == 0 ? tr("%s is started again.") : tr("%s is stopped again."), name);
     helper_step(a, T_ACCT, cmd, verb == 2 ? NULL : undo, what, verb == 2 ? "" : wu, verb == 2 ? "" : wd, NULL, 0);
 }
 
@@ -6914,24 +6922,24 @@ static void timer_act(struct app *a, const char *unit, int verb)
     char cmd[240], undo[240], what[240], wu[160], wd[160];
     if (verb == 1) {
         if (!srv_unit_ok(t->activates)) {
-            msg(a, "%s", "This timer does not start a service this program may run");
+            msg(a, "%s", tr("This timer does not start a service this program may run"));
             return;
         }
         snprintf(cmd, sizeof(cmd), "unit restart %s", t->activates);
-        snprintf(what, sizeof(what), "Started %s", t->activates);
+        snprintf(what, sizeof(what), tr("Started %s"), t->activates);
         helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
         return;
     }
     if (t->enabled < 0) {
-        msg(a, "%s", "This timer is part of the system (or masked): it is left alone");
+        msg(a, "%s", tr("This timer is part of the system (or masked): it is left alone"));
         return;
     }
     bool on = t->enabled == 0;
     snprintf(cmd, sizeof(cmd), "unit %s %s", on ? "enable" : "disable", unit);
     snprintf(undo, sizeof(undo), "unit %s %s", on ? "disable" : "enable", unit);
-    snprintf(what, sizeof(what), "Turned %s %s", on ? "on" : "off", unit);
-    snprintf(wu, sizeof(wu), "%s is turned %s again.", unit, on ? "off" : "on");
-    snprintf(wd, sizeof(wd), "%s is turned %s again.", unit, on ? "on" : "off");
+    snprintf(what, sizeof(what), on ? tr("Turned on %s") : tr("Turned off %s"), unit);
+    snprintf(wu, sizeof(wu), on ? tr("%s is turned off again.") : tr("%s is turned on again."), unit);
+    snprintf(wd, sizeof(wd), on ? tr("%s is turned on again.") : tr("%s is turned off again."), unit);
     helper_step(a, T_ACCT, cmd, undo, what, wu, wd, NULL, 0);
 }
 
@@ -6982,7 +6990,7 @@ static void smb_remove(struct app *a, const char *name)
     const char *t = smb_text(a, &n);
     char *o = srv_smb_remove(t, n, name, &len);
     if (smb_put(a, o, len))
-        msg(a, "%s is taken out: look under Changes before applying", name);
+        msg(a, tr("%s is taken out: look under Changes before applying"), name);
 }
 
 static const struct srv_smb_share *smb_find(const struct app *a, const char *name)
@@ -7000,17 +7008,17 @@ static const char *smb_submit(struct app *a)
     const char *name = fresh ? a->acct.f[0] : a->acct.name, *path = fresh ? a->acct.f[1] : a->acct.f[0];
     const char *comment = fresh ? "" : a->acct.f[1], *users = a->acct.f[2];
     if (fresh && !srv_smb_name_ok(name))
-        return "A name: letters, digits, . _ - (not homes, global, printers)";
+        return tr("A name: letters, digits, . _ - (not homes, global, printers)");
     if (fresh && smb_find(a, name))
-        return "There is a share of that name already";
+        return tr("There is a share of that name already");
     if (!srv_smb_path_ok(path))
-        return "The folder: a full path like /srv/samba/photos";
+        return tr("The folder: a full path like /srv/samba/photos");
     if (!is_dir(path))
-        return "That folder is not there: make it first (the file manager does)";
+        return tr("That folder is not there: make it first (the file manager does)");
     if (!srv_smb_comment_ok(comment))
-        return "The comment may not hold ; # [ ] = and is at most 80 letters";
+        return tr("The comment may not hold ; # [ ] = and is at most 80 letters");
     if (!srv_smb_users_ok(users))
-        return "People: names of the system, blank separated (@name for a group)";
+        return tr("People: names of the system, blank separated (@name for a group)");
     size_t n, len = 0;
     const char *t = smb_text(a, &n);
     if (fresh) {
@@ -7023,15 +7031,15 @@ static const char *smb_submit(struct app *a)
         s.guest = 0;
         char *o = srv_smb_add(t, n, &s, &len);
         if (!smb_put(a, o, len))
-            return "No copy could be made";
+            return tr("No copy could be made");
     } else {
         const char *keys[3] = { "path", "comment", "valid users" }, *vals[3] = { path, comment[0] ? comment : NULL, users[0] ? users : NULL };
         for (int i = 0; i < 3; i++) {
             if (!smb_key(a, name, keys[i], vals[i]))
-                return "No copy could be made";
+                return tr("No copy could be made");
         }
     }
-    msg(a, "%s", fresh ? "The new share waits under Changes: look at it, then apply" : "The change waits under Changes: look at it, then apply");
+    msg(a, "%s", fresh ? tr("The new share waits under Changes: look at it, then apply") : tr("The change waits under Changes: look at it, then apply"));
     return NULL;
 }
 
@@ -7132,7 +7140,7 @@ static void nfs_remove(struct app *a, int lineno)
     const char *t = nfs_text(a, &n);
     char *o = srv_nfs_remove(t, n, lineno, &len);
     if (nfs_put(a, o, len))
-        msg(a, "%s", "The export is taken out: look under Changes before applying");
+        msg(a, "%s", tr("The export is taken out: look under Changes before applying"));
 }
 
 static const struct srv_nfs_export *nfs_find(const struct app *a, const char *path)
@@ -7149,20 +7157,20 @@ static const char *nfs_submit(struct app *a)
     bool fresh = a->acct.act == ACT_NEWEXPORT;
     const char *path = a->acct.f[0], *who = a->acct.f[1];
     if (!srv_nfs_path_ok(path))
-        return "The folder: a full path like /srv/nfs/photos";
+        return tr("The folder: a full path like /srv/nfs/photos");
     if (!is_dir(path))
-        return "That folder is not there: make it first (the file manager does)";
+        return tr("That folder is not there: make it first (the file manager does)");
     if (!srv_nfs_who_ok(who))
-        return "Who: names, addresses or networks (192.168.1.0/24), blank separated, options in brackets";
+        return tr("Who: names, addresses or networks (192.168.1.0/24), blank separated, options in brackets");
     const struct srv_nfs_export *same = nfs_find(a, path);
     if (fresh && same)
-        return "That folder is exported already";
+        return tr("That folder is exported already");
     size_t n, len = 0;
     const char *t = nfs_text(a, &n);
     char *o = fresh ? srv_nfs_add(t, n, path, who, &len) : srv_nfs_set(t, n, atoi(a->acct.name), path, who, &len);
     if (!nfs_put(a, o, len))
-        return "No copy could be made";
-    msg(a, "%s", "The change waits under Changes: look at it, then apply");
+        return tr("No copy could be made");
+    msg(a, "%s", tr("The change waits under Changes: look at it, then apply"));
     return NULL;
 }
 
@@ -7179,14 +7187,14 @@ static void nfs_open_edit(struct app *a, int i)
 static int paint_nfs(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw, "NFS exports (Linux and Unix computers)");
+    heading(a, x, y, cw, tr("NFS exports (Linux and Unix computers)"));
     y += 32;
     if (!a->nfs_scanned)
         return y;
     int bx = x;
-    bx += pill(a, bx, y, "New export", H_NFSNEW, 0, true) + 10;
+    bx += pill(a, bx, y, tr("New export"), H_NFSNEW, 0, true) + 10;
     if (nfs_changes(a))
-        pill_colour(a, bx, y, "Review the changes", lm_theme.btn_green, lm_theme.btn_green_lit, H_NFSREVIEW, 0, true);
+        pill_colour(a, bx, y, tr("Review the changes"), lm_theme.btn_green, lm_theme.btn_green_lit, H_NFSREVIEW, 0, true);
     y += 42;
     for (int i = 0; i < a->nnx; i++) {
         const struct srv_nfs_export *e = &a->nx[i];
@@ -7195,101 +7203,101 @@ static int paint_nfs(struct app *a, int x, int y, int cw)
         char t[300];
         snprintf(t, sizeof(t), "for: %s", e->who[0] ? e->who : "nobody");
         wlwin_text(w, x + 14, y + 26, t, 1, COL_DIM, cw - 28);
-        static const char *const rw[] = { "Read only", "Read and write" };
+        static const char *const rw[] = { N_("Read only"), N_("Read and write") };
         int sx = x + 14, sy = y + 46;
         segmented_arg(a, sx, sy, rw, 2, e->ro == 1 ? 0 : e->ro == 0 ? 1 : -1, H_NFSRO, i * 2, true);
         int rx = x + cw - 14;
-        rx -= text_w("Remove") + 28;
-        pill_colour(a, rx, sy, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_NFSDEL, i, true);
-        rx -= 8 + text_w("Details") + 28;
-        pill_colour(a, rx, sy, "Details", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_NFSEDIT, i, true);
-        rx -= 8 + text_w("Folder") + 28;
-        pill_colour(a, rx, sy, "Folder", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_NFSFILES, i, true);
+        rx -= text_w(tr("Remove")) + 28;
+        pill_colour(a, rx, sy, tr("Remove"), lm_theme.btn_red, lm_theme.btn_red_lit, H_NFSDEL, i, true);
+        rx -= 8 + text_w(tr("Details")) + 28;
+        pill_colour(a, rx, sy, tr("Details"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_NFSEDIT, i, true);
+        rx -= 8 + text_w(tr("Folder")) + 28;
+        pill_colour(a, rx, sy, tr("Folder"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_NFSFILES, i, true);
         y += 86;
     }
     if (!a->nnx) {
-        wlwin_text(w, x, y, "No folder is exported yet: New export makes the first one.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("No folder is exported yet: New export makes the first one."), 1, COL_DIM, cw);
         y += ROW_H + 4;
     }
-    wlwin_text(w, x, y, "Only the computers named for an export may use it. A change waits under Changes until you apply it (exportfs -ra).", 1, COL_DIM, cw);
+    wlwin_text(w, x, y, tr("Only the computers named for an export may use it. A change waits under Changes until you apply it (exportfs -ra)."), 1, COL_DIM, cw);
     return y + ROW_H + 10;
 }
 
 static int paint_smb(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw, "Shared folders (Windows, macOS and Linux: Samba)");
+    heading(a, x, y, cw, tr("Shared folders (Windows, macOS and Linux: Samba)"));
     y += 32;
     if (!a->smb_scanned)
         return y;
     if (!a->smb_there) {
-        wlwin_text(w, x, y, "There is no /etc/samba/smb.conf: the file sharing is not set up here.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("There is no /etc/samba/smb.conf: the file sharing is not set up here."), 1, COL_DIM, cw);
         return y + ROW_H + 6;
     }
     int bx = x;
-    bx += pill(a, bx, y, "New share", H_SHNEW, 0, true) + 10;
+    bx += pill(a, bx, y, tr("New share"), H_SHNEW, 0, true) + 10;
     if (smb_changes(a))
-        pill_colour(a, bx, y, "Review the changes", lm_theme.btn_green, lm_theme.btn_green_lit, H_SHREVIEW, 0, true);
+        pill_colour(a, bx, y, tr("Review the changes"), lm_theme.btn_green, lm_theme.btn_green_lit, H_SHREVIEW, 0, true);
     y += 42;
     for (int i = 0; i < a->nsh; i++) {
         const struct srv_smb_share *s = &a->sh[i];
         bool home = !strcasecmp(s->name, "homes");
         wlwin_round_fill(w, x, y, cw, 78, 10, COL_CARD);
-        wlwin_text_bold(w, x + 14, y + 6, home ? "homes (everybody's own folder)" : s->name, 1, COL_BRIGHT, cw - 28);
+        wlwin_text_bold(w, x + 14, y + 6, home ? tr("homes (everybody's own folder)") : s->name, 1, COL_BRIGHT, cw - 28);
         if (s->comment[0])
             wlwin_text(w, x + 24 + text_w(s->name), y + 6, s->comment, 1, COL_DIM, cw - 60 - text_w(s->name));
         char t[420];
-        snprintf(t, sizeof(t), "%s%s%s", s->path[0] ? s->path : (home ? "the home folders" : "(no folder)"), s->users[0] ? "   for: " : "   for: anybody who logs in", s->users);
+        snprintf(t, sizeof(t), "%s%s%s", s->path[0] ? s->path : (home ? tr("the home folders") : tr("(no folder)")), s->users[0] ? "   for: " : tr("   for: anybody who logs in"), s->users);
         wlwin_text(w, x + 14, y + 26, t, 1, COL_DIM, cw - 28);
-        static const char *const rw[] = { "Read only", "Read and write" };
+        static const char *const rw[] = { N_("Read only"), N_("Read and write") };
         int sx = x + 14, sy = y + 46;
         sx += segmented_arg(a, sx, sy, rw, 2, s->ro == 0 ? 1 : 0, H_SHRO, i * 2, true) + 18;
-        wlwin_text(w, sx, sy + 6, "Guests", 1, COL_DIM, 0);
-        sx += text_w("Guests") + 10;
+        wlwin_text(w, sx, sy + 6, tr("Guests"), 1, COL_DIM, 0);
+        sx += text_w(tr("Guests")) + 10;
         draw_switch(a, sx, sy + 4, 40, 20, s->guest == 1, hot(a, H_SHGUEST, i));
         add_hit(a, sx, sy + 4, 40, 20, H_SHGUEST, i, true);
         int rx = x + cw - 14;
-        rx -= text_w("Remove") + 28;
-        pill_colour(a, rx, sy, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_SHDEL, i, true);
-        rx -= 8 + text_w("Details") + 28;
-        pill_colour(a, rx, sy, "Details", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SHEDIT, i, true);
+        rx -= text_w(tr("Remove")) + 28;
+        pill_colour(a, rx, sy, tr("Remove"), lm_theme.btn_red, lm_theme.btn_red_lit, H_SHDEL, i, true);
+        rx -= 8 + text_w(tr("Details")) + 28;
+        pill_colour(a, rx, sy, tr("Details"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SHEDIT, i, true);
         if (s->path[0]) {
-            rx -= 8 + text_w("Folder") + 28;
-            pill_colour(a, rx, sy, "Folder", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SHFILES, i, true);
+            rx -= 8 + text_w(tr("Folder")) + 28;
+            pill_colour(a, rx, sy, tr("Folder"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SHFILES, i, true);
         }
         y += 86;
     }
     if (!a->nsh) {
-        wlwin_text(w, x, y, "No folder is shared yet: New share makes the first one.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("No folder is shared yet: New share makes the first one."), 1, COL_DIM, cw);
         y += ROW_H + 4;
     }
     if (a->nsh)
-        wlwin_text(w, x, y, "A change waits under Changes until you apply it.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("A change waits under Changes until you apply it."), 1, COL_DIM, cw);
     y += ROW_H + 10;
-    heading(a, x, y, cw, "Who may open them (Samba passwords)");
+    heading(a, x, y, cw, tr("Who may open them (Samba passwords)"));
     y += 32;
     if (a->sess.state != SS_ON) {
-        wlwin_text(w, x, y + 4, "Samba keeps its own passwords. Setting them is for the administrator.", 1, COL_DIM, cw - 110);
-        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        wlwin_text(w, x, y + 4, tr("Samba keeps its own passwords. Setting them is for the administrator."), 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, tr("Log in"), H_LOGIN, 0, true);
         return y + 40;
     }
     if (a->smbu_state != 2) {
-        wlwin_text(w, x, y, a->smbu_state == 3 ? a->smbu_err : "Asking Samba ...", 1, a->smbu_state == 3 ? lm_theme.error : COL_DIM, cw);
+        wlwin_text(w, x, y, a->smbu_state == 3 ? a->smbu_err : tr("Asking Samba ..."), 1, a->smbu_state == 3 ? lm_theme.error : COL_DIM, cw);
         return y + ROW_H + 10;
     }
-    pill(a, x, y, "Add a person", H_SMBADD, 0, !a->action_busy);
+    pill(a, x, y, tr("Add a person"), H_SMBADD, 0, !a->action_busy);
     y += 42;
     for (int i = 0; i < a->nsmbu; i++) {
         wlwin_round_fill(w, x, y, cw, 44, 10, COL_CARD);
         wlwin_text_bold(w, x + 14, y + 12, a->smbu[i], 1, COL_BRIGHT, cw / 2);
-        int rx = x + cw - 14 - text_w("Take out") - 28;
-        pill_colour(a, rx, y + 8, "Take out", lm_theme.btn_red, lm_theme.btn_red_lit, H_SMBDEL, i, !a->action_busy);
-        rx -= 8 + text_w("New password") + 28;
-        pill_colour(a, rx, y + 8, "New password", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SMBPASS, i, !a->action_busy);
+        int rx = x + cw - 14 - text_w(tr("Take out")) - 28;
+        pill_colour(a, rx, y + 8, tr("Take out"), lm_theme.btn_red, lm_theme.btn_red_lit, H_SMBDEL, i, !a->action_busy);
+        rx -= 8 + text_w(tr("New password")) + 28;
+        pill_colour(a, rx, y + 8, tr("New password"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SMBPASS, i, !a->action_busy);
         y += 52;
     }
     if (!a->nsmbu) {
-        wlwin_text(w, x, y, "Nobody has a Samba password yet: only guests can open a folder that lets them.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Nobody has a Samba password yet: only guests can open a folder that lets them."), 1, COL_DIM, cw);
         y += ROW_H + 4;
     }
     return y + 10;
@@ -7299,10 +7307,10 @@ static int paint_smb(struct app *a, int x, int y, int cw)
 static int paint_drives(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw, "Drives");
+    heading(a, x, y, cw, tr("Drives"));
     y += 34;
     if (a->blk_state != 2) {
-        wlwin_text(w, x, y, a->blk_state == 3 ? a->blk_err : "Looking ...", 1, a->blk_state == 3 ? lm_theme.error : COL_DIM, cw);
+        wlwin_text(w, x, y, a->blk_state == 3 ? a->blk_err : tr("Looking ..."), 1, a->blk_state == 3 ? lm_theme.error : COL_DIM, cw);
         return y + ROW_H + 16;
     }
     int shown = 0;
@@ -7330,14 +7338,14 @@ static int paint_drives(struct app *a, int x, int y, int cw)
         wlwin_round_fill(w, x, y, cw, ch, 12, COL_CARD);
         char sz[24], t[300];
         human_bytes((double)d->size, sz, sizeof(sz));
-        const char *kind = !strncmp(d->name, "nvme", 4) ? "NVMe SSD" : d->rm ? "Removable" : d->rota ? "Hard disk" : "SSD";
+        const char *kind = !strncmp(d->name, "nvme", 4) ? tr("NVMe SSD") : d->rm ? tr("Removable") : d->rota ? tr("Hard disk") : "SSD";
         wlwin_text_bold(w, x + 14, y + 10, d->name, 1, COL_BRIGHT, 120);
-        snprintf(t, sizeof(t), "%s   %s   %s%s", d->model[0] ? d->model : "(no name)", sz, kind, d->ro ? "   read only" : "");
+        snprintf(t, sizeof(t), "%s   %s   %s%s", d->model[0] ? d->model : tr("(no name)"), sz, kind, d->ro ? tr("   read only") : "");
         wlwin_text(w, x + 14 + text_w(d->name) + 14, y + 10, t, 1, COL_DIM, cw - 200 - text_w(d->name));
         bool asking = a->smart_for[0] != 0;
-        pill_colour(a, x + cw - 14 - text_w(asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health") - 28, y + 6,
-                    asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISKHEALTH, i, !asking);
-        pill_colour(a, x + cw - 14 - text_w(asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health") - 28 - 8 - text_w("Self test") - 28, y + 6, "Self test",
+        pill_colour(a, x + cw - 14 - text_w(asking && !strcmp(a->smart_for, d->name) ? tr("Asking ...") : tr("Health")) - 28, y + 6,
+                    asking && !strcmp(a->smart_for, d->name) ? tr("Asking ...") : tr("Health"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISKHEALTH, i, !asking);
+        pill_colour(a, x + cw - 14 - text_w(asking && !strcmp(a->smart_for, d->name) ? tr("Asking ...") : tr("Health")) - 28 - 8 - text_w(tr("Self test")) - 28, y + 6, tr("Self test"),
                     lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISKTEST, i, !a->action_busy && !asking);
         int ly = y + 12 + ROW_H + 6;
         if (si >= 0) {
@@ -7345,11 +7353,11 @@ static int paint_drives(struct app *a, int x, int y, int cw)
             if (a->smart[si].err[0]) {
                 wlwin_text(w, x + 14, ly, a->smart[si].err, 1, lm_theme.error, cw - 28);
             } else {
-                int n = snprintf(t, sizeof(t), "Health: %s", sm->health[0] ? sm->health : "not said");
+                int n = snprintf(t, sizeof(t), tr("Health: %s"), sm->health[0] ? sm->health : tr("not said"));
                 if (sm->temp_c >= 0)
                     n += snprintf(t + n, sizeof(t) - (size_t)n, "   %d C", sm->temp_c);
                 if (sm->hours >= 0)
-                    n += snprintf(t + n, sizeof(t) - (size_t)n, "   %lld hours on", sm->hours);
+                    n += snprintf(t + n, sizeof(t) - (size_t)n, tr("   %lld hours on"), sm->hours);
                 if (sm->used_pct >= 0)
                     n += snprintf(t + n, sizeof(t) - (size_t)n, "   %d%% worn", sm->used_pct);
                 if (sm->realloc >= 0)
@@ -7365,11 +7373,11 @@ static int paint_drives(struct app *a, int x, int y, int cw)
                 char ago[48] = "";
                 if (st->selftest_hours >= 0 && st->hours >= st->selftest_hours) {
                     if (st->hours == st->selftest_hours)
-                        snprintf(ago, sizeof(ago), "   (just now)");
+                        snprintf(ago, sizeof(ago), tr("   (just now)"));
                     else
-                        snprintf(ago, sizeof(ago), "   (%lld h ago)", st->hours - st->selftest_hours);
+                        snprintf(ago, sizeof(ago), tr("   (%lld h ago)"), st->hours - st->selftest_hours);
                 }
-                snprintf(t, sizeof(t), "Last self test: %s%s", st->selftest, ago);
+                snprintf(t, sizeof(t), tr("Last self test: %s%s"), st->selftest, ago);
                 bool bad = !st->selftest_running && !strstr(st->selftest, "Completed without error");
                 wlwin_text(w, x + 14, ly, t, 1, bad ? lm_theme.error : st->selftest_running ? lm_theme.warn : COL_TEXT, cw - 28);
                 ly += ROW_H + 4;
@@ -7378,13 +7386,13 @@ static int paint_drives(struct app *a, int x, int y, int cw)
         if (tfree) {                                                    /* nothing of the disk is mounted: its table may be changed */
             char fs[24];
             human_bytes((double)free_bytes, fs, sizeof(fs));
-            snprintf(t, sizeof(t), has_parts ? "Not in a partition: about %s" : "No partitions: about %s", fs);
-            int px = x + cw - 14 - text_w("New partition") - 28;
-            pill_colour(a, px, ly - 3, "New partition", lm_theme.btn_blue, lm_theme.btn_blue_lit, H_DISKNEWPART, i, !a->action_busy);
+            snprintf(t, sizeof(t), has_parts ? tr("Not in a partition: about %s") : tr("No partitions: about %s"), fs);
+            int px = x + cw - 14 - text_w(tr("New partition")) - 28;
+            pill_colour(a, px, ly - 3, tr("New partition"), lm_theme.btn_blue, lm_theme.btn_blue_lit, H_DISKNEWPART, i, !a->action_busy);
             int lx = px;
             if (!has_parts) {
-                lx = px - 8 - text_w("New table") - 28;
-                pill_colour(a, lx, ly - 3, "New table", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKTABLE, i, !a->action_busy);
+                lx = px - 8 - text_w(tr("New table")) - 28;
+                pill_colour(a, lx, ly - 3, tr("New table"), lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKTABLE, i, !a->action_busy);
             }
             wlwin_text(w, x + 14, ly + 3, t, 1, COL_DIM, lx - x - 24);
             ly += 34;
@@ -7394,15 +7402,15 @@ static int paint_drives(struct app *a, int x, int y, int cw)
             char ps[24];
             human_bytes((double)p->size, ps, sizeof(ps));
             snprintf(t, sizeof(t), "%s   %s   %s%s%s   %s%s", p->name, ps, p->fstype[0] ? p->fstype : p->type, p->label[0] ? "   " : "", p->label,
-                     p->nmount ? p->mount : "not mounted", p->nmount > 1 ? " ..." : "");
+                     p->nmount ? p->mount : tr("not mounted"), p->nmount > 1 ? " ..." : "");
             int tx = x + 14 + 18 * (p->depth > 0 ? p->depth - 1 : 0) + 8;
             if (!blk_mountable(p)) {
                 if (blk_formattable(p)) {
-                    int fx = x + cw - 14 - text_w("Format") - 28;
-                    pill_colour(a, fx, ly - 3, "Format", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !a->action_busy);
+                    int fx = x + cw - 14 - text_w(tr("Format")) - 28;
+                    pill_colour(a, fx, ly - 3, tr("Format"), lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !a->action_busy);
                     if (blk_deletable(a, j)) {
-                        fx -= 8 + text_w("Delete") + 28;
-                        pill_colour(a, fx, ly - 3, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKDELPART, j, !a->action_busy);
+                        fx -= 8 + text_w(tr("Delete")) + 28;
+                        pill_colour(a, fx, ly - 3, tr("Delete"), lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKDELPART, j, !a->action_busy);
                     }
                     wlwin_text(w, tx, ly + 3, t, 1, COL_DIM, fx - tx - 10);
                     ly += 34;
@@ -7416,26 +7424,26 @@ static int paint_drives(struct app *a, int x, int y, int cw)
             int rx = x + cw - 14;
             if (!sys) {
                 int li = fstab_line_for(a, p);
-                const char *boot = li >= 0 ? "At startup: on" : "At startup: off";
+                const char *boot = li >= 0 ? tr("At startup: on") : tr("At startup: off");
                 if (blk_formattable(p)) {                                   /* (a file system that is there but not one of the mountable kinds is not here) */
-                    rx -= text_w("Format") + 28;
-                    pill_colour(a, rx, ly - 3, "Format", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !busy);
+                    rx -= text_w(tr("Format")) + 28;
+                    pill_colour(a, rx, ly - 3, tr("Format"), lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !busy);
                     rx -= 8;
                     if (blk_deletable(a, j)) {
-                        rx -= text_w("Delete") + 28;
-                        pill_colour(a, rx, ly - 3, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKDELPART, j, !busy);
+                        rx -= text_w(tr("Delete")) + 28;
+                        pill_colour(a, rx, ly - 3, tr("Delete"), lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKDELPART, j, !busy);
                         rx -= 8;
                     }
                 }
                 rx -= text_w(boot) + 28;
                 pill_colour(a, rx, ly - 3, boot, li >= 0 ? lm_theme.btn_green : lm_theme.btn_grey, li >= 0 ? lm_theme.btn_green_lit : lm_theme.btn_grey_lit, H_DISKBOOT, j, !busy);
                 rx -= 8;
-                const char *mt = p->nmount ? "Unmount" : "Mount";
+                const char *mt = p->nmount ? tr("Unmount") : tr("Mount");
                 rx -= text_w(mt) + 28;
                 pill_colour(a, rx, ly - 3, mt, p->nmount ? lm_theme.btn_red : lm_theme.btn_blue, p->nmount ? lm_theme.btn_red_lit : lm_theme.btn_blue_lit, H_DISKMOUNT, j, !busy);
             } else {
-                rx -= text_w("holds the system");
-                wlwin_text(w, rx, ly + 3, "holds the system", 1, COL_DIM, 0);
+                rx -= text_w(tr("holds the system"));
+                wlwin_text(w, rx, ly + 3, tr("holds the system"), 1, COL_DIM, 0);
             }
             wlwin_text(w, tx, ly + 3, t, 1, p->nmount ? COL_TEXT : COL_DIM, rx - tx - 10);
             ly += 34;
@@ -7443,7 +7451,7 @@ static int paint_drives(struct app *a, int x, int y, int cw)
         y += ch + 8;
     }
     if (!shown) {
-        wlwin_text(w, x, y, "No disks found (a virtual machine may show them differently).", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("No disks found (a virtual machine may show them differently)."), 1, COL_DIM, cw);
         y += ROW_H;
     }
     return y + 10;
@@ -7452,26 +7460,26 @@ static int paint_drives(struct app *a, int x, int y, int cw)
 static int paint_mail(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw - 240, "Mail queue");
+    heading(a, x, y, cw - 240, tr("Mail queue"));
     if (a->sess.state != SS_ON) {
         y += 32;
-        wlwin_text(w, x, y + 4, "The letters that wait to be sent: for the administrator.", 1, COL_DIM, cw - 110);
-        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        wlwin_text(w, x, y + 4, tr("The letters that wait to be sent: for the administrator."), 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, tr("Log in"), H_LOGIN, 0, true);
         return y + 40;
     }
-    pill(a, x + cw - 110, y - 6, "Look again", H_MAILLOOK, 0, a->mq_state != 1);
-    pill(a, x + cw - 110 - 8 - text_w("Send now") - 28, y - 6, "Send now", H_MAILFLUSH, 0, !a->action_busy && a->mq_state == 2 && a->nmq > 0);
+    pill(a, x + cw - 110, y - 6, tr("Look again"), H_MAILLOOK, 0, a->mq_state != 1);
+    pill(a, x + cw - 110 - 8 - text_w(tr("Send now")) - 28, y - 6, tr("Send now"), H_MAILFLUSH, 0, !a->action_busy && a->mq_state == 2 && a->nmq > 0);
     y += 34;
     if (a->mq_state == 3) {
         wlwin_text(w, x, y, a->mq_err, 1, lm_theme.error, cw);
         return y + ROW_H + 10;
     }
     if (a->mq_state != 2) {
-        wlwin_text(w, x, y, "Asking Postfix ...", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Asking Postfix ..."), 1, COL_DIM, cw);
         return y + ROW_H + 10;
     }
     if (!a->nmq) {
-        wlwin_text(w, x, y, "The queue is empty: everything that was sent has gone.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("The queue is empty: everything that was sent has gone."), 1, COL_DIM, cw);
         return y + ROW_H + 10;
     }
     long long now_s = (long long)time(NULL);
@@ -7479,13 +7487,13 @@ static int paint_mail(struct app *a, int x, int y, int cw)
         const struct srv_mail *m = &a->mq[i];
         wlwin_round_fill(w, x, y, cw, 52, 12, COL_CARD);
         char l1[260], l2[300], age[40], sz[24];
-        snprintf(l1, sizeof(l1), "%s   to %s%s   from %s", m->id, m->rcpt, m->nrcpt > 1 ? " and more" : "", m->sender[0] ? m->sender : "(nobody)");
+        snprintf(l1, sizeof(l1), tr("%s   to %s%s   from %s"), m->id, m->rcpt, m->nrcpt > 1 ? tr(" and more") : "", m->sender[0] ? m->sender : tr("(nobody)"));
         wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 130);
         srv_timer_span(now_s - m->arrival, age, sizeof(age));
         human_bytes((double)m->size, sz, sizeof(sz));
         snprintf(l2, sizeof(l2), "%s   %s ago   %s%s%s", m->queue, age, sz, m->reason[0] ? "   " : "", m->reason);
         wlwin_text(w, x + 14, y + 28, l2, 1, m->reason[0] ? lm_theme.warn : COL_DIM, cw - 130);
-        pill_colour(a, x + cw - 14 - text_w("Delete") - 28, y + 13, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_MAILDEL, i, !a->action_busy);
+        pill_colour(a, x + cw - 14 - text_w(tr("Delete")) - 28, y + 13, tr("Delete"), lm_theme.btn_red, lm_theme.btn_red_lit, H_MAILDEL, i, !a->action_busy);
         y += 60;
     }
     return y + 6;
@@ -7494,21 +7502,21 @@ static int paint_mail(struct app *a, int x, int y, int cw)
 static int paint_ctr(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw - 120, "Containers and virtual machines");
+    heading(a, x, y, cw - 120, tr("Containers and virtual machines"));
     if (a->sess.state != SS_ON) {
         y += 32;
-        wlwin_text(w, x, y + 4, "Docker and LXD answer to the administrator only.", 1, COL_DIM, cw - 110);
-        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        wlwin_text(w, x, y + 4, tr("Docker and LXD answer to the administrator only."), 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, tr("Log in"), H_LOGIN, 0, true);
         return y + 40;
     }
-    pill(a, x + cw - 110, y - 6, "Look again", H_CTRLOOK, 0, a->ctr_state != 1);
+    pill(a, x + cw - 110, y - 6, tr("Look again"), H_CTRLOOK, 0, a->ctr_state != 1);
     y += 34;
     if (a->ctr_state == 3) {
         wlwin_text(w, x, y, a->ctr_err, 1, lm_theme.error, cw);
         return y + ROW_H + 10;
     }
     if (a->ctr_state != 2) {
-        wlwin_text(w, x, y, "Asking Docker and LXD ...", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Asking Docker and LXD ..."), 1, COL_DIM, cw);
         return y + ROW_H + 10;
     }
     if (a->ctr_err[0]) {                                                /* (one of the two did not answer: the other's list is still good) */
@@ -7516,7 +7524,7 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
         y += ROW_H + 4;
     }
     if (!a->nctr) {
-        wlwin_text(w, x, y, "No containers.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("No containers."), 1, COL_DIM, cw);
         y += ROW_H + 10;
     }
     for (int i = 0; i < a->nctr; i++) {
@@ -7530,14 +7538,14 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
         wlwin_text(w, x + 34, y + 26, t, 1, c->running ? COL_TEXT : COL_DIM, 260);
         int rx = x + cw - 14;
         if (!c->running) {
-            rx -= text_w("Remove") + 28;
-            pill_colour(a, rx, y + 11, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_CTRDEL, i, !busy);
+            rx -= text_w(tr("Remove")) + 28;
+            pill_colour(a, rx, y + 11, tr("Remove"), lm_theme.btn_red, lm_theme.btn_red_lit, H_CTRDEL, i, !busy);
             rx -= 8;
         }
-        rx -= text_w("Log") + 28;
-        pill_colour(a, rx, y + 11, "Log", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_CTRLOG, i, !a->ctr_log_wait);
+        rx -= text_w(tr("Log")) + 28;
+        pill_colour(a, rx, y + 11, tr("Log"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_CTRLOG, i, !a->ctr_log_wait);
         rx -= 8;
-        static const char *const L[] = { "Start", "Stop", "Restart" };
+        static const char *const L[] = { N_("Start"), N_("Stop"), N_("Restart") };
         for (int v = 2; v >= 0; v--) {
             if ((v == 0 && c->running) || (v == 1 && !c->running))
                 continue;
@@ -7554,19 +7562,19 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
     }
     if (a->ctr_log_for[0]) {
         char head[140];
-        snprintf(head, sizeof(head), "Log of %s", strchr(a->ctr_log_for, ' ') ? strchr(a->ctr_log_for, ' ') + 1 : a->ctr_log_for);
+        snprintf(head, sizeof(head), tr("Log of %s"), strchr(a->ctr_log_for, ' ') ? strchr(a->ctr_log_for, ' ') + 1 : a->ctr_log_for);
         y += 6;
         heading(a, x, y, cw - 100, head);
-        pill(a, x + cw - 90, y - 6, "Close", H_CTRLOG, -1, true);
+        pill(a, x + cw - 90, y - 6, tr("Close"), H_CTRLOG, -1, true);
         y += 34;
         if (a->ctr_log_wait) {
-            wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+            wlwin_text(w, x, y, tr("Reading ..."), 1, COL_DIM, cw);
             y += ROW_H;
         } else if (a->ctr_log_err[0]) {
             wlwin_text(w, x, y, a->ctr_log_err, 1, lm_theme.error, cw);
             y += ROW_H;
         } else if (!a->ctr_log || !a->ctr_log[0]) {
-            wlwin_text(w, x, y, "It has said nothing.", 1, COL_DIM, cw);
+            wlwin_text(w, x, y, tr("It has said nothing."), 1, COL_DIM, cw);
             y += ROW_H;
         } else {
             const char *end = a->ctr_log + strlen(a->ctr_log);
@@ -7590,10 +7598,10 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
     }
     if (a->ndimg || a->ndvol) {                                         /* Docker's images and volumes (only when Docker has any) */
         y += 10;
-        heading(a, x, y, cw, "Docker images");
+        heading(a, x, y, cw, tr("Docker images"));
         y += 34;
         if (!a->ndimg) {
-            wlwin_text(w, x, y, "No images.", 1, COL_DIM, cw);
+            wlwin_text(w, x, y, tr("No images."), 1, COL_DIM, cw);
             y += ROW_H + 6;
         }
         for (int i = 0; i < a->ndimg; i++) {
@@ -7602,25 +7610,25 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
             wlwin_text_bold(w, x + 14, y + 11, m->name, 1, strcmp(m->name, "<none>") ? COL_BRIGHT : COL_DIM, cw / 2 - 20);
             char t[120];
             snprintf(t, sizeof(t), "%s   %s   %s", m->size, m->created, m->id);
-            int rx = x + cw - 14 - text_w("Remove") - 28;
+            int rx = x + cw - 14 - text_w(tr("Remove")) - 28;
             wlwin_text(w, x + cw / 2, y + 11, t, 1, COL_DIM, rx - (x + cw / 2) - 10);
-            pill_colour(a, rx, y + 6, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_IMGDEL, i, !a->action_busy);
+            pill_colour(a, rx, y + 6, tr("Remove"), lm_theme.btn_red, lm_theme.btn_red_lit, H_IMGDEL, i, !a->action_busy);
             y += 46;
         }
         y += 6;
-        heading(a, x, y, cw, "Docker volumes");
+        heading(a, x, y, cw, tr("Docker volumes"));
         y += 34;
         if (!a->ndvol) {
-            wlwin_text(w, x, y, "No volumes.", 1, COL_DIM, cw);
+            wlwin_text(w, x, y, tr("No volumes."), 1, COL_DIM, cw);
             y += ROW_H + 6;
         }
         for (int i = 0; i < a->ndvol; i++) {
             const struct srv_dvol *v = &a->dvol[i];
             wlwin_round_fill(w, x, y, cw, 40, 10, COL_CARD);
-            int rx = x + cw - 14 - text_w("Remove") - 28;
+            int rx = x + cw - 14 - text_w(tr("Remove")) - 28;
             wlwin_text_bold(w, x + 14, y + 11, v->name, 1, COL_BRIGHT, rx - x - 120);
             wlwin_text(w, rx - 90, y + 11, v->driver, 1, COL_DIM, 80);
-            pill_colour(a, rx, y + 6, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_VOLDEL, i, !a->action_busy);
+            pill_colour(a, rx, y + 6, tr("Remove"), lm_theme.btn_red, lm_theme.btn_red_lit, H_VOLDEL, i, !a->action_busy);
             y += 46;
         }
     }
@@ -7630,44 +7638,44 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
 static int paint_ssh(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw, "Common settings");
+    heading(a, x, y, cw, tr("Common settings"));
     y += 32;
     if (a->sess.state != SS_ON) {
-        wlwin_text(w, x, y + 4, "The port, and who may log in: for the administrator.", 1, COL_DIM, cw - 110);
-        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        wlwin_text(w, x, y + 4, tr("The port, and who may log in: for the administrator."), 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, tr("Log in"), H_LOGIN, 0, true);
         return y + 34;
     }
     if (!a->ssh_valid) {
-        wlwin_text(w, x, y, a->ssh_err[0] ? a->ssh_err : "Asking sshd ...", 1, a->ssh_err[0] ? lm_theme.error : COL_DIM, cw);
+        wlwin_text(w, x, y, a->ssh_err[0] ? a->ssh_err : tr("Asking sshd ..."), 1, a->ssh_err[0] ? lm_theme.error : COL_DIM, cw);
         return y + ROW_H + 6;
     }
-    wlwin_text(w, x, y + 6, a->ssh.nports > 1 ? "Ports" : "Port", 1, COL_DIM, 170);
+    wlwin_text(w, x, y + 6, a->ssh.nports > 1 ? tr("Ports") : tr("Port"), 1, COL_DIM, 170);
     wlwin_round_fill(w, x + 180, y, 200, 28, 8, a->pfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
     wltext_paint(w, x + 190, y + 6, 180, a->f_port, a->pfocus, COL_TEXT, COL_SEL, COL_TEXT);
     add_hit(a, x + 180, y, 200, 28, H_PORT, 0, true);
     {
         char t[160];
         if (a->ssh.nports > SRV_SSH_PORTS)
-            snprintf(t, sizeof(t), "sshd listens on %d ports; the first %d are shown", a->ssh.nports, SRV_SSH_PORTS);
+            snprintf(t, sizeof(t), tr("sshd listens on %d ports; the first %d are shown"), a->ssh.nports, SRV_SSH_PORTS);
         else
-            snprintf(t, sizeof(t), "%s", a->ssh.nports > 1 ? "Separated by commas" : "Several: 22, 2222");
+            snprintf(t, sizeof(t), "%s", a->ssh.nports > 1 ? tr("Separated by commas") : tr("Several: 22, 2222"));
         wlwin_text(w, x + 392, y + 6, t, 1, COL_DIM, cw - 392);
     }
     y += 30;
-    wlwin_text(w, x + 180, y, "Ports from sshd_config itself stay: edit that file.", 1, COL_DIM, cw - 180);
+    wlwin_text(w, x + 180, y, tr("Ports from sshd_config itself stay: edit that file."), 1, COL_DIM, cw - 180);
     y += 22;
-    static const char *const yn[] = { "No", "Yes" };
-    static const char *const root[] = { "No", "With a key only", "Yes" };
-    wlwin_text(w, x, y + 6, "Password login", 1, COL_DIM, 170);
+    static const char *const yn[] = { N_("No"), N_("Yes") };
+    static const char *const root[] = { N_("No"), N_("With a key only"), N_("Yes") };
+    wlwin_text(w, x, y + 6, tr("Password login"), 1, COL_DIM, 170);
     segmented(a, x + 180, y, yn, 2, a->f_pw, H_SSHPW, true);
     y += 36;
-    wlwin_text(w, x, y + 6, "Root login", 1, COL_DIM, 170);
+    wlwin_text(w, x, y + 6, tr("Root login"), 1, COL_DIM, 170);
     segmented(a, x + 180, y, root, 3, a->f_root < 3 ? a->f_root : -1, H_SSHROOT, true);
     y += 38;
     if (ssh_differs(a))
-        pill(a, x + 180, y, "Review the change", H_SSHSAVE, 0, true);
+        pill(a, x + 180, y, tr("Review the change"), H_SSHSAVE, 0, true);
     else
-        wlwin_text(w, x + 180, y + 4, "Change something to review it.", 1, COL_DIM, cw - 180);
+        wlwin_text(w, x + 180, y + 4, tr("Change something to review it."), 1, COL_DIM, cw - 180);
     return y + 34;
 }
 
@@ -7675,7 +7683,7 @@ static int paint_files(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
     if (!a->ncf) {
-        wlwin_text(w, x, y, "None of the usual files is here.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("None of the usual files is here."), 1, COL_DIM, cw);
         return y + ROW_H;
     }
     for (int i = 0; i < a->ncf; i++) {
@@ -7683,7 +7691,7 @@ static int paint_files(struct app *a, int x, int y, int cw)
         int ix = x + c->depth * 22;
         char lab[300];
         if (c->more) {
-            snprintf(lab, sizeof(lab), "... and %d more: open the folder", c->more);        /* (a link: the folder opens in the file manager) */
+            snprintf(lab, sizeof(lab), tr("... and %d more: open the folder"), c->more);        /* (a link: the folder opens in the file manager) */
             bool hm = hot(a, H_FILE, i);
             int tw = LM_MIN(text_w(lab), cw - 40);
             wlwin_text(w, ix, y, lab, 1, hm ? lm_theme.text_bright : lm_theme.accent, cw - 40);
@@ -7702,15 +7710,15 @@ static int paint_files(struct app *a, int x, int y, int cw)
             wlwin_fill(w, ix, y + LM_FONT_H, tw, 1, lm_theme.accent);
         add_hit(a, ix, y - 2, tw, ROW_H, H_FILE, i, true);
         if (c->dir) {
-            wlwin_text(w, ix + tw + 12, y, "folder", 1, COL_DIM, 0);
+            wlwin_text(w, ix + tw + 12, y, tr("folder"), 1, COL_DIM, 0);
         } else if (srv_path_ok(c->path)) {
             const struct srv_draft *d = srv_draft_find(&a->drafts, c->path);
             if (d && d->changed) {
-                int pw = text_w("Review") + 28;
-                pill_colour(a, x + cw - pw, y - 5, "Review", lm_theme.btn_green, lm_theme.btn_green_lit, H_REVIEW, i, true);
-                wlwin_text(w, x + cw - pw - text_w("changed") - 10, y, "changed", 1, lm_theme.warn, 0);
+                int pw = text_w(tr("Review")) + 28;
+                pill_colour(a, x + cw - pw, y - 5, tr("Review"), lm_theme.btn_green, lm_theme.btn_green_lit, H_REVIEW, i, true);
+                wlwin_text(w, x + cw - pw - text_w(tr("changed")) - 10, y, tr("changed"), 1, lm_theme.warn, 0);
             } else if (a->sess.state == SS_ON) {
-                const char *t = "Previous version";
+                const char *t = tr("Previous version");
                 int pw = text_w(t);
                 bool hr = hot(a, H_RESTORE, i);
                 wlwin_text(w, x + cw - pw, y, t, 1, hr ? lm_theme.text_bright : COL_DIM, 0);
@@ -7732,10 +7740,10 @@ static int paint_service(struct app *a, int y)
     if (!e)
         return y;
     if (e->k) {
-        wlwin_text(w, x, y, e->k->blurb, 1, COL_TEXT, cw);
+        wlwin_text(w, x, y, tr(e->k->blurb), 1, COL_TEXT, cw);
         y += ROW_H + 10;
     }
-    heading(a, x, y, cw, "Status");
+    heading(a, x, y, cw, tr("Status"));
     y += 32;
     const struct unit *pu = find_unit(a, e->units[e->primary]);
     char v[300];
@@ -7743,8 +7751,8 @@ static int paint_service(struct app *a, int y)
         const struct unit *u = find_unit(a, e->units[j]);
         int st = unit_on(u) ? 1 : unit_failed(u) ? -1 : 0;
         status_dot(&a->win, x + 4, y + 8, st);
-        snprintf(v, sizeof(v), "%s%s", state_word(u), u && u->file[0] ? (!strcmp(u->file, "enabled") ? ", starts at boot" :
-                 !strcmp(u->file, "disabled") ? ", does not start at boot" : !strcmp(u->file, "masked") ? ", masked (cannot start)" : "") : "");
+        snprintf(v, sizeof(v), "%s%s", state_word(u), u && u->file[0] ? (!strcmp(u->file, "enabled") ? tr(", starts at boot") :
+                 !strcmp(u->file, "disabled") ? tr(", does not start at boot") : !strcmp(u->file, "masked") ? tr(", masked (cannot start)") : "") : "");
         wlwin_text(w, x + 16, y, e->units[j], 1, COL_BRIGHT, 260);
         wlwin_text(w, x + 280, y, v, 1, st < 0 ? lm_theme.error : COL_TEXT, cw - 330);
         if (e->nunits > 1) {                                            /* a switch for every unit of the entry */
@@ -7756,25 +7764,25 @@ static int paint_service(struct app *a, int y)
     y += 6;
     if (a->show.valid && pu && !strcmp(a->show.unit, pu->name)) {
         if (a->show.since[0] && unit_on(pu))
-            kv(a, x, y, cw, "Running since", a->show.since, COL_TEXT), y += ROW_H;
+            kv(a, x, y, cw, tr("Running since"), a->show.since, COL_TEXT), y += ROW_H;
         if (a->show.pid > 0) {
             snprintf(v, sizeof(v), "%ld", a->show.pid);
-            kv(a, x, y, cw, "Main process", v, COL_TEXT), y += ROW_H;
+            kv(a, x, y, cw, tr("Main process"), v, COL_TEXT), y += ROW_H;
         }
         if (a->show.mem >= 0) {
             human_bytes((double)a->show.mem, v, sizeof(v));
-            kv(a, x, y, cw, "Memory", v, COL_TEXT), y += ROW_H;
+            kv(a, x, y, cw, tr("Memory"), v, COL_TEXT), y += ROW_H;
         }
         if (a->show.restarts > 0) {
             snprintf(v, sizeof(v), "%d", a->show.restarts);
-            kv(a, x, y, cw, "Restarted by systemd", v, lm_theme.warn), y += ROW_H;
+            kv(a, x, y, cw, tr("Restarted by systemd"), v, lm_theme.warn), y += ROW_H;
         }
         if (a->show.path[0])
-            kv(a, x, y, cw, "Unit file", a->show.path, COL_DIM), y += ROW_H;
+            kv(a, x, y, cw, tr("Unit file"), a->show.path, COL_DIM), y += ROW_H;
     }
     if (e->k && e->k->ports[0]) {
         int px = x + 180, shown[SRV_SSH_PORTS], ns = service_ports(a, e, shown);
-        wlwin_text(w, x, y, ns > 1 ? "Ports" : "Port", 1, COL_DIM, 170);
+        wlwin_text(w, x, y, ns > 1 ? tr("Ports") : tr("Port"), 1, COL_DIM, 170);
         for (int i = 0; i < ns; i++) {
             bool open = port_open(a, shown[i]);
             snprintf(v, sizeof(v), "%d %s", shown[i], open ? "open" : "closed");
@@ -7808,17 +7816,17 @@ static int paint_service(struct app *a, int y)
         y = paint_form(a, x, y + 10, cw);
     if (e->k) {
         y += 10;
-        heading(a, x, y, cw, "Settings files");
+        heading(a, x, y, cw, tr("Settings files"));
         y += 32;
         y = paint_files(a, x, y, cw);
     }
     y += 10;
-    heading(a, x, y, cw - 140, "Recent log");
-    pill(a, x + cw - 130, y - 6, "Open in Logs", H_OPEN_LOGS, 0, true);
+    heading(a, x, y, cw - 140, tr("Recent log"));
+    pill(a, x + cw - 130, y - 6, tr("Open in Logs"), H_OPEN_LOGS, 0, true);
     y += 32;
     bool got = !strcmp(a->ulog_for, e->units[e->primary]);
     if (!got || !a->nulog)
-        wlwin_text(w, x, y, got ? "The journal has nothing about it." : "Reading ...", 1, COL_DIM, cw), y += ROW_H;
+        wlwin_text(w, x, y, got ? tr("The journal has nothing about it.") : tr("Reading ..."), 1, COL_DIM, cw), y += ROW_H;
     for (int i = 0; got && i < a->nulog; i++) {
         const char *l = a->ulog[i];
         uint32_t c = strcasestr(l, "error") || strcasestr(l, "fail") ? lm_theme.error : strcasestr(l, "warn") ? lm_theme.warn : COL_TEXT;
@@ -7841,7 +7849,7 @@ static void paint_all_tools(struct app *a)
     int sw = LM_MIN(w->bw - PAD - x, 360);
     wlwin_round_fill(w, x, y, sw, 28, 8, a->sfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
     if (!a->all_filter[0] && !a->sfocus)
-        wlwin_text(w, x + 10, y + 6, "Filter (Ctrl+F)", 1, COL_DIM, sw - 20);
+        wlwin_text(w, x + 10, y + 6, tr("Filter (Ctrl+F)"), 1, COL_DIM, sw - 20);
     else
         wltext_paint(w, x + 10, y + 6, sw - 20, a->all_filter, a->sfocus, COL_TEXT, COL_SEL, COL_TEXT);
     add_hit(a, x, y, sw, 28, H_SEARCH, 0, false);
@@ -7875,7 +7883,7 @@ static int paint_all(struct app *a, int y)
             add_hit(a, x - 6, ry, cw + 12, rh - 2, H_ALLROW, i, true);
         }
     if (!row)
-        wlwin_text(w, x, y, a->units_ready ? "No service has that name." : "Asking systemd ...", 1, COL_DIM, cw), row = 1;
+        wlwin_text(w, x, y, a->units_ready ? tr("No service has that name.") : tr("Asking systemd ..."), 1, COL_DIM, cw), row = 1;
     return y + row * rh;
 }
 
@@ -7890,9 +7898,9 @@ static void rule_words(const char *path, char l[3][300])
     for (int i = 0; i < 4 && r.check[i]; i++)
         snprintf(t + strlen(t), sizeof(t) - strlen(t), "%s%s", i ? " " : "", r.check[i]);
     if (t[0])
-        snprintf(l[0], 300, "The old file is kept; checked with  %s  and put back when that refuses it.", t);
+        snprintf(l[0], 300, tr("The old file is kept; checked with  %s  and put back when that refuses it."), t);
     else
-        snprintf(l[0], 300, "%s", "The old file is kept. There is no program that checks this file: look at the difference.");
+        snprintf(l[0], 300, "%s", tr("The old file is kept. There is no program that checks this file: look at the difference."));
     t[0] = 0;
     for (int i = 0; i < 3 && r.apply[i][0]; i++) {
         snprintf(t + strlen(t), sizeof(t) - strlen(t), "%s", i ? ", " : "");
@@ -7900,12 +7908,12 @@ static void rule_words(const char *path, char l[3][300])
             snprintf(t + strlen(t), sizeof(t) - strlen(t), "%s%s", j ? " " : "", r.apply[i][j]);
     }
     if (t[0])
-        snprintf(l[1], 300, "Then: %s", t);
+        snprintf(l[1], 300, tr("Then: %s"), t);
     else
-        snprintf(l[1], 300, "%s", "Nothing is restarted.");
+        snprintf(l[1], 300, "%s", tr("Nothing is restarted."));
     l[2][0] = 0;
     if (r.guard)
-        snprintf(l[2], 300, "It is taken back after %d s unless you keep it.", SRV_GUARD_S);
+        snprintf(l[2], 300, tr("It is taken back after %d s unless you keep it."), SRV_GUARD_S);
 }
 
 static int paint_changes(struct app *a, int y)
@@ -7936,9 +7944,9 @@ static int paint_changes(struct app *a, int y)
         if (d->err[0])
             y += 6;
         int bx = x;
-        bx += pill_colour(a, bx, y, "Apply", lm_theme.btn_green, lm_theme.btn_green_lit, H_APPLY, i, true) + 10;
-        bx += pill(a, bx, y, "Edit", H_EDIT, i, true) + 10;
-        pill_colour(a, bx, y, "Discard", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISCARD, i, true);
+        bx += pill_colour(a, bx, y, tr("Apply"), lm_theme.btn_green, lm_theme.btn_green_lit, H_APPLY, i, true) + 10;
+        bx += pill(a, bx, y, tr("Edit"), H_EDIT, i, true) + 10;
+        pill_colour(a, bx, y, tr("Discard"), lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISCARD, i, true);
         y += 36;
         for (int j = 0; j < a->ndiff[i]; j++, y += DIFF_ROW) {
             if (y + DIFF_ROW < a->clip_top || y > a->clip_bottom)
@@ -7948,7 +7956,7 @@ static int paint_changes(struct app *a, int y)
                 wlwin_fill(w, x - 4, y, cw + 8, DIFF_ROW, lm_mix_rgb(COL_BG, l->tag == '+' ? lm_theme.ok : lm_theme.error, 0.22));
             if (l->tag == '@') {
                 char t[60];
-                snprintf(t, sizeof(t), l->line ? "... %d lines the same" : "(only the end of the file differs)", l->line);
+                snprintf(t, sizeof(t), l->line ? tr("... %d lines the same") : tr("(only the end of the file differs)"), l->line);
                 wlwin_text(w, x + DIFF_GUTTER, y + 1, t, 1, COL_DIM, cw - DIFF_GUTTER);
                 continue;
             }
@@ -7962,8 +7970,8 @@ static int paint_changes(struct app *a, int y)
         y += 18;
     }
     if (!shown) {
-        wlwin_text(w, x, y, "Nothing waits to be applied.", 1, COL_BRIGHT, cw);
-        wlwin_text(w, x, y + ROW_H, "A change of a settings file, or of the SSH form, is shown here before anything is written.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, tr("Nothing waits to be applied."), 1, COL_BRIGHT, cw);
+        wlwin_text(w, x, y + ROW_H, tr("A change of a settings file, or of the SSH form, is shown here before anything is written."), 1, COL_DIM, cw);
         y += 2 * ROW_H;
     }
     return y;
@@ -7976,7 +7984,7 @@ static int paint_history(struct app *a, int y)
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
     if (!a->nhist[0] && !a->nhist[1]) {
-        wlwin_text(w, x, y, "Nothing has been changed yet.", 1, COL_BRIGHT, cw);
+        wlwin_text(w, x, y, tr("Nothing has been changed yet."), 1, COL_BRIGHT, cw);
         return y + ROW_H;
     }
     int rows = a->nhist[1] + a->nhist[0];
@@ -7992,14 +8000,14 @@ static int paint_history(struct app *a, int y)
         wlwin_text(w, x + 6, y + 7, t, 1, COL_DIM, 80);
         wlwin_text(w, x + 90, y + 7, s->what, 1, side ? COL_DIM : COL_BRIGHT, cw - 90 - 160);
         if (i == a->nhist[side] - 1) {
-            const char *lab = side ? "Redo" : "Undo";
+            const char *lab = side ? tr("Redo") : tr("Undo");
             pill(a, x + cw - text_w(lab) - 28, y + 2, lab, side ? H_REDO : H_UNDO, 0, true);
         }
         if (side)
-            wlwin_text(w, x + cw - 150, y + 7, "undone", 1, lm_theme.warn, 70);
+            wlwin_text(w, x + cw - 150, y + 7, tr("undone"), 1, lm_theme.warn, 70);
     }
     y += 8;
-    wlwin_text(w, x, y, "Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y does it again. The history is forgotten when the window closes.", 1, COL_DIM, cw);
+    wlwin_text(w, x, y, tr("Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y does it again. The history is forgotten when the window closes."), 1, COL_DIM, cw);
     return y + ROW_H;
 }
 
@@ -8009,9 +8017,9 @@ static void step_words(const struct step *s, int side, char *out, size_t n)
     if (s->kind == ST_FILE) {
         int to = side;                                                  /* an undo goes to 0 (before), a redo to 1 (after) */
         if (!s->text[to])
-            snprintf(out, n, "%s", "The file is removed (it was not there). It is checked as usual.");
+            snprintf(out, n, "%s", tr("The file is removed (it was not there). It is checked as usual."));
         else
-            snprintf(out, n, "%s", side ? "The change is written again. It is checked as usual." : "The text it had before is written back and checked.");
+            snprintf(out, n, "%s", side ? tr("The change is written again. It is checked as usual.") : tr("The text it had before is written back and checked."));
         return;
     }
     if (s->kind == ST_ACCT) {
@@ -8021,8 +8029,8 @@ static void step_words(const struct step *s, int side, char *out, size_t n)
     out[0] = 0;
     for (int i = 0; i < s->nunit; i++) {
         const char *run = s->unit[i].run[side] == '1' ? "runs" : "stopped";
-        const char *boot = s->unit[i].boot[side] == '1' ? ", starts at boot" : s->unit[i].boot[side] == '0' ? ", not at boot" : "";
-        snprintf(out + strlen(out), n - strlen(out), "%s%s: %s%s", i ? ";  " : "Afterwards:  ", s->unit[i].name, run, boot);
+        const char *boot = s->unit[i].boot[side] == '1' ? tr(", starts at boot") : s->unit[i].boot[side] == '0' ? tr(", not at boot") : "";
+        snprintf(out + strlen(out), n - strlen(out), "%s%s: %s%s", i ? ";  " : tr("Afterwards:  "), s->unit[i].name, run, boot);
     }
 }
 
@@ -8057,7 +8065,7 @@ static void paint_card(struct app *a)
     struct wlcard c;
     card_rect(a, &c);
     char title[300], l1[400] = "", l2[400] = "";
-    const char *labels[2] = { "Cancel", "OK" };
+    const char *labels[2] = { N_("Cancel"), "OK" };
     uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
     uint32_t accent = lm_theme.accent, c2 = lm_theme.warn;
     if (a->confirm == C_OFF) {
@@ -8065,39 +8073,39 @@ static void paint_card(struct app *a)
         if (!e)
             return;
         int j = a->confirm_unit < e->nunits ? a->confirm_unit : 0;
-        snprintf(title, sizeof(title), "Turn off %s?", e->nunits > 1 ? e->units[j] : e->title);
-        snprintf(l1, sizeof(l1), "This stops %s and keeps it from starting at boot.", e->units[j]);
+        snprintf(title, sizeof(title), tr("Turn off %s?"), e->nunits > 1 ? e->units[j] : e->title);
+        snprintf(l1, sizeof(l1), tr("This stops %s and keeps it from starting at boot."), e->units[j]);
         if (e->k && e->k->ports[0] == 22)
-            snprintf(l2, sizeof(l2), "%s", "If you are connected over SSH, you lose the connection.");
+            snprintf(l2, sizeof(l2), "%s", tr("If you are connected over SSH, you lose the connection."));
         else if (e->k && !strcmp(e->k->abbr, "Net"))
-            snprintf(l2, sizeof(l2), "%s", "The machine may lose its network connection.");
+            snprintf(l2, sizeof(l2), "%s", tr("The machine may lose its network connection."));
         else if (e->k && !strcmp(e->k->abbr, "FW"))
-            snprintf(l2, sizeof(l2), "%s", "Every port is then open to the network.");
+            snprintf(l2, sizeof(l2), "%s", tr("Every port is then open to the network."));
         accent = lm_theme.warn;
-        labels[1] = "Turn off";
+        labels[1] = tr("Turn off");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_LOGIN) {
-        snprintf(title, sizeof(title), "Log in as administrator");
-        snprintf(l1, sizeof(l1), "The password of %s, as sudo asks it:", a->user);
+        snprintf(title, sizeof(title), tr("Log in as administrator"));
+        snprintf(l1, sizeof(l1), tr("The password of %s, as sudo asks it:"), a->user);
         if (a->sess.state == SS_AUTH)
-            snprintf(l2, sizeof(l2), "%s", "Checking ..."), c2 = COL_DIM;
+            snprintf(l2, sizeof(l2), "%s", tr("Checking ...")), c2 = COL_DIM;
         else
             snprintf(l2, sizeof(l2), "%s", a->login_why), c2 = lm_theme.error;
-        labels[1] = "Log in";
+        labels[1] = tr("Log in");
     } else if (a->confirm == C_GUARD) {
         long long left = (a->guard_until - lm_mono_ms() + 999) / 1000;
-        snprintf(title, sizeof(title), "Keep this change?");
-        snprintf(l1, sizeof(l1), "%s is in use.", a->guard_path);
-        snprintf(l2, sizeof(l2), "If you do nothing, the old file comes back in %lld s.", LM_MAX(left, 0));
+        snprintf(title, sizeof(title), tr("Keep this change?"));
+        snprintf(l1, sizeof(l1), tr("%s is in use."), a->guard_path);
+        snprintf(l2, sizeof(l2), tr("If you do nothing, the old file comes back in %lld s."), LM_MAX(left, 0));
         accent = lm_theme.warn;
-        labels[0] = "Revert now";
-        labels[1] = "Keep";
+        labels[0] = tr("Revert now");
+        labels[1] = tr("Keep");
         cols[1] = lm_theme.btn_green;
     } else if (a->confirm == C_RESTORE) {
-        snprintf(title, sizeof(title), "Put back the previous version?");
+        snprintf(title, sizeof(title), tr("Put back the previous version?"));
         snprintf(l1, sizeof(l1), "%s", a->asked);
-        snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
-        labels[1] = "Put back";
+        snprintf(l2, sizeof(l2), "%s", tr("It is checked and taken into use like any change; Ctrl+Z takes it back.")), c2 = COL_DIM;
+        labels[1] = tr("Put back");
     } else if (a->confirm == C_WEB && a->webop.ucron) {
         char user[40], when[96] = "";
         int lineno;
@@ -8109,25 +8117,25 @@ static void paint_card(struct app *a)
                     job = &a->ucron[i];
         if (job)
             srv_cron_describe(job->when, when, sizeof(when));
-        snprintf(title, sizeof(title), "Take this job of %s away?", job ? job->user : "a person");
+        snprintf(title, sizeof(title), tr("Take this job of %s away?"), job ? job->user : "a person");
         snprintf(l1, sizeof(l1), "%s: %.150s", when, job ? job->cmd : "");
-        snprintf(l2, sizeof(l2), "%s", "It leaves their crontab for good: Ctrl+Z does not bring it back.");
+        snprintf(l2, sizeof(l2), "%s", tr("It leaves their crontab for good: Ctrl+Z does not bring it back."));
         c2 = lm_theme.error;
-        labels[1] = "Take away";
+        labels[1] = tr("Take away");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.backup) {
-        snprintf(title, sizeof(title), "Take away the backup %s?", a->webop.name);
-        snprintf(l1, sizeof(l1), "%s", "It makes no more copies. The copies it made stay where they are.");
-        snprintf(l2, sizeof(l2), "%s", "Nothing takes this back: Ctrl+Z does not.");
+        snprintf(title, sizeof(title), tr("Take away the backup %s?"), a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", tr("It makes no more copies. The copies it made stay where they are."));
+        snprintf(l2, sizeof(l2), "%s", tr("Nothing takes this back: Ctrl+Z does not."));
         c2 = lm_theme.error;
-        labels[1] = "Take away";
+        labels[1] = tr("Take away");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.mail) {
-        snprintf(title, sizeof(title), "Delete the letter %s?", a->webop.name);
-        snprintf(l1, sizeof(l1), "%s", "It is taken out of the queue and never sent.");
-        snprintf(l2, sizeof(l2), "%s", "Nothing takes this back: Ctrl+Z does not.");
+        snprintf(title, sizeof(title), tr("Delete the letter %s?"), a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", tr("It is taken out of the queue and never sent."));
+        snprintf(l2, sizeof(l2), "%s", tr("Nothing takes this back: Ctrl+Z does not."));
         c2 = lm_theme.error;
-        labels[1] = "Delete";
+        labels[1] = tr("Delete");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.ctr) {
         const char *key = strchr(a->webop.name, ' ') ? strchr(a->webop.name, ' ') + 1 : a->webop.name;
@@ -8136,88 +8144,88 @@ static void paint_card(struct app *a)
         for (int i = 0; image && i < a->ndimg; i++)
             if (!strcmp(a->dimg[i].id, key))
                 shown = a->dimg[i].name[0] && strcmp(a->dimg[i].name, "<none>") ? a->dimg[i].name : key;
-        snprintf(title, sizeof(title), "Remove %s%s?", image ? "the image " : volume ? "the volume " : "", shown);
-        snprintf(l1, sizeof(l1), "%s", image    ? "Docker refuses one that a container uses. It can be pulled from the net again."
-                                      : volume ? "What is in the volume (a database, uploaded files) goes for good. Docker refuses one in use."
-                                               : "The container and what is inside it (not in a volume) go for good.");
-        snprintf(l2, sizeof(l2), "%s", "Nothing takes this back: Ctrl+Z does not.");
+        snprintf(title, sizeof(title), tr("Remove %s%s?"), image ? tr("the image ") : volume ? tr("the volume ") : "", shown);
+        snprintf(l1, sizeof(l1), "%s", image    ? tr("Docker refuses one that a container uses. It can be pulled from the net again.")
+                                      : volume ? tr("What is in the volume (a database, uploaded files) goes for good. Docker refuses one in use.")
+                                               : tr("The container and what is inside it (not in a volume) go for good."));
+        snprintf(l2, sizeof(l2), "%s", tr("Nothing takes this back: Ctrl+Z does not."));
         c2 = lm_theme.error;
-        labels[1] = "Remove";
+        labels[1] = tr("Remove");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.nfs) {
-        snprintf(title, sizeof(title), "Stop exporting %s?", a->webop.name);
-        snprintf(l1, sizeof(l1), "%s", "The line goes from /etc/exports; the folder and what is in it stay.");
-        snprintf(l2, sizeof(l2), "%s", "It becomes a change to look at first, and Ctrl+Z takes it back after applying.");
+        snprintf(title, sizeof(title), tr("Stop exporting %s?"), a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", tr("The line goes from /etc/exports; the folder and what is in it stay."));
+        snprintf(l2, sizeof(l2), "%s", tr("It becomes a change to look at first, and Ctrl+Z takes it back after applying."));
         c2 = COL_DIM;
-        labels[1] = "Remove";
+        labels[1] = tr("Remove");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.share) {
-        snprintf(title, sizeof(title), "Stop sharing %s?", a->webop.name);
-        snprintf(l1, sizeof(l1), "%s", "The share goes from the file; the folder and what is in it stay.");
-        snprintf(l2, sizeof(l2), "%s", "It becomes a change to look at first, and Ctrl+Z takes it back after applying.");
+        snprintf(title, sizeof(title), tr("Stop sharing %s?"), a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", tr("The share goes from the file; the folder and what is in it stay."));
+        snprintf(l2, sizeof(l2), "%s", tr("It becomes a change to look at first, and Ctrl+Z takes it back after applying."));
         c2 = COL_DIM;
-        labels[1] = "Remove";
+        labels[1] = tr("Remove");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB) {
-        snprintf(title, sizeof(title), "Turn off the %s %s?", a->webop.mod ? "module" : "site", a->webop.name);
-        snprintf(l1, sizeof(l1), "%s", a->webop.mod ? "Sites that need it stop working until it is on again." : "Its addresses stop answering until it is on again.");
-        snprintf(l2, sizeof(l2), "%s", "Apache is checked first; if it will not take it, it stays as it was. Ctrl+Z turns it on again.");
+        snprintf(title, sizeof(title), a->webop.mod ? tr("Turn off the module %s?") : tr("Turn off the site %s?"), a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", a->webop.mod ? tr("Sites that need it stop working until it is on again.") : tr("Its addresses stop answering until it is on again."));
+        snprintf(l2, sizeof(l2), "%s", tr("Apache is checked first; if it will not take it, it stays as it was. Ctrl+Z turns it on again."));
         c2 = COL_DIM;
-        labels[1] = "Turn off";
+        labels[1] = tr("Turn off");
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[21] = { [ACT_NEWCRON] = "New job in a crontab", [ACT_NEWTABLE] = "New partition table on %s?", [ACT_NEWPART] = "New partition on %s", [ACT_DELPART] = "Delete the partition %s?", [ACT_NEWBACKUP] = "New backup", [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
-                                                [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
-                                               [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[21] = { [ACT_NEWCRON] = "It runs as that person, at the end of their crontab; cron checks the line when it is taken in.", [ACT_NEWTABLE] = "An empty GPT: the disk can then be divided. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWPART] = "It takes the first free place on the disk; format it afterwards to use it.", [ACT_DELPART] = "The partition goes out of the table and what is on it is lost. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWBACKUP] = "A gzip'd copy of the folder every day, and the old ones go after the days named. It is a change to look at first.", [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
-                                              [ACT_EDITEXPORT] = "Options in brackets stay as typed (ro or rw, sync, no_subtree_check, root_squash ...).", [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
-                                              [ACT_SMBPASS] = "It need not be the password of the login; it is not kept here.", [ACT_SMBDEL] = "The person cannot open the shared folders any more; the account stays.",
-                                               [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
-                                              [ACT_EDITSHARE] = "The folder must exist. It is a change to look at before it is applied.", [ACT_ADD] = "A home folder is made. The password can be set later.",
-                                              [ACT_PASS] = "The administrator sets it; it is not kept here.",
-                                              [ACT_DEL] = "The account goes. Its files stay unless you say otherwise.",
-                                              [ACT_GADD] = "Groups let people share files and rights.", [ACT_GDEL] = "People in it stay; only the group goes.",
-                                              [ACT_NEWSITE] = "It becomes a change to look at first; turn the site on after applying it." };
+        static const char *const titles[21] = { [ACT_NEWCRON] = N_("New job in a crontab"), [ACT_NEWTABLE] = N_("New partition table on %s?"), [ACT_NEWPART] = N_("New partition on %s"), [ACT_DELPART] = N_("Delete the partition %s?"), [ACT_NEWBACKUP] = N_("New backup"), [ACT_FORMAT] = N_("Format %s?"), [ACT_NEWEXPORT] = N_("New NFS export"), [ACT_EDITEXPORT] = N_("Edit the NFS export"), [ACT_SMBADD] = N_("A person for the shared folders"), [ACT_SMBPASS] = N_("Samba password of %s"), [ACT_SMBDEL] = N_("Take %s out of Samba?"),
+                                                [ACT_NEWSHARE] = N_("New shared folder"), [ACT_EDITSHARE] = N_("Shared folder %s"), [ACT_ADD] = N_("Add a person"), [ACT_PASS] = N_("New password for %s"), [ACT_DEL] = N_("Delete %s?"),
+                                               [ACT_GADD] = N_("Add a group"), [ACT_GDEL] = N_("Delete the group %s?"), [ACT_NEWSITE] = N_("New site") };
+        static const char *const lines[21] = { [ACT_NEWCRON] = N_("It runs as that person, at the end of their crontab; cron checks the line when it is taken in."), [ACT_NEWTABLE] = N_("An empty GPT: the disk can then be divided. Nothing takes this back: Ctrl+Z does not."), [ACT_NEWPART] = N_("It takes the first free place on the disk; format it afterwards to use it."), [ACT_DELPART] = N_("The partition goes out of the table and what is on it is lost. Nothing takes this back: Ctrl+Z does not."), [ACT_NEWBACKUP] = N_("A gzip'd copy of the folder every day, and the old ones go after the days named. It is a change to look at first."), [ACT_FORMAT] = N_("Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not."), [ACT_NEWEXPORT] = N_("Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24."),
+                                              [ACT_EDITEXPORT] = N_("Options in brackets stay as typed (ro or rw, sync, no_subtree_check, root_squash ...)."), [ACT_SMBADD] = N_("Samba keeps its own passwords: a person needs one to open a shared folder."),
+                                              [ACT_SMBPASS] = N_("It need not be the password of the login; it is not kept here."), [ACT_SMBDEL] = N_("The person cannot open the shared folders any more; the account stays."),
+                                               [ACT_NEWSHARE] = N_("It becomes a change to look at first. Read only to begin with; guests are not let in."),
+                                              [ACT_EDITSHARE] = N_("The folder must exist. It is a change to look at before it is applied."), [ACT_ADD] = N_("A home folder is made. The password can be set later."),
+                                              [ACT_PASS] = N_("The administrator sets it; it is not kept here."),
+                                              [ACT_DEL] = N_("The account goes. Its files stay unless you say otherwise."),
+                                              [ACT_GADD] = N_("Groups let people share files and rights."), [ACT_GDEL] = N_("People in it stay; only the group goes."),
+                                              [ACT_NEWSITE] = N_("It becomes a change to look at first; turn the site on after applying it.") };
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT || a->acct.act == ACT_NEWBACKUP || a->acct.act == ACT_NEWCRON ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : a->acct.act == ACT_NEWPART ? "Make" : a->acct.act == ACT_NEWTABLE ? "Make table" : "Delete";
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? tr("Add") : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? tr("Change") : a->acct.act == ACT_SMBDEL ? tr("Take out") : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT || a->acct.act == ACT_NEWBACKUP || a->acct.act == ACT_NEWCRON ? tr("Create") : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? tr("Keep") : a->acct.act == ACT_FORMAT ? tr("Format") : a->acct.act == ACT_NEWPART ? tr("Make") : a->acct.act == ACT_NEWTABLE ? tr("Make table") : tr("Delete");
         if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL || a->acct.act == ACT_FORMAT || a->acct.act == ACT_NEWTABLE || a->acct.act == ACT_DELPART) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
         }
     } else if (a->confirm == C_APT) {
         int n = a->apt.list.n;
-        snprintf(title, sizeof(title), a->apt.verb == 2 ? "Install everything, with removals?" : "Install %d update%s?", n, n == 1 ? "" : "s");
+        snprintf(title, sizeof(title), a->apt.verb == 2 ? tr("Install everything, with removals?") : trn("Install %d update?", "Install %d updates?", n), n);
         if (a->apt.verb == 2)
-            snprintf(l1, sizeof(l1), "%s", "Packages may be added or removed, and the kept back ones go too.");
+            snprintf(l1, sizeof(l1), "%s", tr("Packages may be added or removed, and the kept back ones go too."));
         else
-            snprintf(l1, sizeof(l1), "%s", "It takes minutes. Updated services restart.");
-        snprintf(l2, sizeof(l2), "%s", "It goes on if you close this window."), c2 = COL_DIM;
-        labels[1] = "Install";
+            snprintf(l1, sizeof(l1), "%s", tr("It takes minutes. Updated services restart."));
+        snprintf(l2, sizeof(l2), "%s", tr("It goes on if you close this window.")), c2 = COL_DIM;
+        labels[1] = tr("Install");
         accent = lm_theme.warn;
     } else if (a->confirm == C_REBOOT) {
-        snprintf(title, sizeof(title), "Restart the machine now?");
-        snprintf(l1, sizeof(l1), "%s", "Everybody is logged out and every service stops for a while.");
-        snprintf(l2, sizeof(l2), "%s", a->reboot ? "A restart is waiting for it: this finishes the updates." : "Nothing waits for a restart."), c2 = a->reboot ? COL_DIM : lm_theme.warn;
-        labels[1] = "Restart";
+        snprintf(title, sizeof(title), tr("Restart the machine now?"));
+        snprintf(l1, sizeof(l1), "%s", tr("Everybody is logged out and every service stops for a while."));
+        snprintf(l2, sizeof(l2), "%s", a->reboot ? tr("A restart is waiting for it: this finishes the updates.") : tr("Nothing waits for a restart.")), c2 = a->reboot ? COL_DIM : lm_theme.warn;
+        labels[1] = tr("Restart");
         cols[1] = lm_theme.btn_red;
         accent = lm_theme.warn;
     } else if (a->confirm == C_HIST) {
         const struct step *s = a->nhist[a->hist_side] ? a->hist[a->hist_side][a->nhist[a->hist_side] - 1] : NULL;
         if (!s)
             return;
-        snprintf(title, sizeof(title), "%s", a->hist_side ? "Do it again?" : "Undo?");
+        snprintf(title, sizeof(title), "%s", a->hist_side ? tr("Do it again?") : tr("Undo?"));
         snprintf(l1, sizeof(l1), "%s", s->what);
         step_words(s, a->hist_side, l2, sizeof(l2));
         c2 = COL_DIM;
-        labels[1] = a->hist_side ? "Redo" : "Undo";
+        labels[1] = a->hist_side ? tr("Redo") : tr("Undo");
     } else {
         int n = srv_drafts_changed(&a->drafts);
-        snprintf(title, sizeof(title), "Close without applying?");
-        snprintf(l1, sizeof(l1), "%d change%s not been applied and would be lost.", n, n == 1 ? " has" : "s have");
+        snprintf(title, sizeof(title), tr("Close without applying?"));
+        snprintf(l1, sizeof(l1), trn("%d change has not been applied and would be lost.", "%d changes have not been applied and would be lost.", n), n);
         accent = lm_theme.warn;
-        labels[1] = "Close";
+        labels[1] = tr("Close");
         cols[1] = lm_theme.btn_red;
     }
     wlcard_frame(w, &c, c.w, c.h, title, accent, COL_BG, COL_BRIGHT);
@@ -8248,7 +8256,7 @@ static void paint_card(struct app *a)
             wlwin_round_fill(w, fx, fy + 4, 18, 18, 4, a->acct.home ? lm_theme.accent : lm_theme.field);
             if (a->acct.home)
                 wlwin_text_bold(w, fx + 5, fy + 4, "v", 1, lm_theme.on_colour, 0);
-            wlwin_text(w, fx + 28, fy + 5, "Also delete the home folder and everything in it", 1, COL_TEXT, fw - 28);
+            wlwin_text(w, fx + 28, fy + 5, tr("Also delete the home folder and everything in it"), 1, COL_TEXT, fw - 28);
         }
         y2 = c.y + 96 + LM_MAX(nf * 54, 40) - 10;
     }
@@ -8344,58 +8352,58 @@ static void paint(struct wlwin *w)
     case P_HOST: {
         char up[32];
         lm_sysinfo_format_uptime(a->uptime_s, up, sizeof(up));
-        snprintf(sub, sizeof(sub), "%s  -  up %s", a->os, up);
+        snprintf(sub, sizeof(sub), tr("%s  -  up %s"), a->os, up);
         paint_header(a, a->host, sub, 1, lm_theme.icon_settings, "");
-        static const char *const tabs[] = { "Overview", "Storage", "Network" };
-        int tw = text_w("Overview") + text_w("Storage") + text_w("Network") + 3 * 26 + 4;
+        static const char *const tabs[] = { N_("Overview"), N_("Storage"), N_("Network") };
+        int tw = text_w(tr("Overview")) + text_w(tr("Storage")) + text_w(tr("Network")) + 3 * 26 + 4;
         segmented(a, w->bw - PAD - tw, (HEAD_H - 28) / 2, tabs, 3, a->host_tab, H_TAB, false);
         break;
     }
     case P_ALERTS:
-        snprintf(sub, sizeof(sub), "%s", a->nalerts ? "What needs a look" : "Nothing needs a look");
-        paint_header(a, "Alerts", sub, 0, lm_theme.icon_bell, "!");
-        pill(a, w->bw - PAD - text_w("Check again") - 28, (HEAD_H - 26) / 2, "Check again", H_RELOAD, 0, false);
+        snprintf(sub, sizeof(sub), "%s", a->nalerts ? tr("What needs a look") : tr("Nothing needs a look"));
+        paint_header(a, tr("Alerts"), sub, 0, lm_theme.icon_bell, "!");
+        pill(a, w->bw - PAD - text_w(tr("Check again")) - 28, (HEAD_H - 26) / 2, tr("Check again"), H_RELOAD, 0, false);
         break;
     case P_LOGS:
-        snprintf(sub, sizeof(sub), "%d line%s%s", a->nlshown, a->nlshown == 1 ? "" : "s", a->nlog >= 2000 ? " (the newest 2000)" : "");
-        paint_header(a, "Logs", a->log_loading ? "Reading ..." : sub, 0, lm_theme.icon_note, "Log");
-        pill(a, w->bw - PAD - text_w("Read again") - 28, (HEAD_H - 26) / 2, "Read again", H_RELOAD, 0, false);
+        snprintf(sub, sizeof(sub), "%d line%s%s", a->nlshown, a->nlshown == 1 ? "" : "s", a->nlog >= 2000 ? tr(" (the newest 2000)") : "");
+        paint_header(a, tr("Logs"), a->log_loading ? tr("Reading ...") : sub, 0, lm_theme.icon_note, tr("Log"));
+        pill(a, w->bw - PAD - text_w(tr("Read again")) - 28, (HEAD_H - 26) / 2, tr("Read again"), H_RELOAD, 0, false);
         paint_log_tools(a);
         break;
     case P_STATS:
-        paint_header(a, "Stats", "Processor, memory and network", 0, lm_theme.icon_monitor, "%");
+        paint_header(a, tr("Stats"), tr("Processor, memory and network"), 0, lm_theme.icon_monitor, "%");
         break;
     case P_UPDATES:
         if (a->apt.running || a->apt.expect)
-            snprintf(sub, sizeof(sub), "apt %s is running", a->apt.run_verb);
+            snprintf(sub, sizeof(sub), tr("apt %s is running"), a->apt.run_verb);
         else if (!a->apt.loaded)
-            snprintf(sub, sizeof(sub), "%s", "Reading ...");
+            snprintf(sub, sizeof(sub), "%s", tr("Reading ..."));
         else
-            snprintf(sub, sizeof(sub), "%s", a->apt.list.n ? "Software that has a newer version" : "Nothing waits");
-        paint_header(a, "Updates", sub, 0, lm_theme.icon_settings, "Upd");
+            snprintf(sub, sizeof(sub), "%s", a->apt.list.n ? tr("Software that has a newer version") : tr("Nothing waits"));
+        paint_header(a, tr("Updates"), sub, 0, lm_theme.icon_settings, tr("Upd"));
         if (a->apt.loaded && (a->apt.list.n || a->apt.list.nkept))
-            pill(a, w->bw - PAD - text_w("Explain") - 28, (HEAD_H - 26) / 2, "Explain", H_AIUPDATES, 0, false);
+            pill(a, w->bw - PAD - text_w(tr("Explain")) - 28, (HEAD_H - 26) / 2, tr("Explain"), H_AIUPDATES, 0, false);
         break;
     case P_DISKS:
-        snprintf(sub, sizeof(sub), a->blk_state == 2 ? "%d device%s" : "Looking ...", a->nblk, a->nblk == 1 ? "" : "s");
-        paint_header(a, "Disks", sub, 0, lm_theme.icon_files, "Dsk");
-        pill(a, w->bw - PAD - text_w("Look again") - 28, (HEAD_H - 26) / 2, "Look again", H_RELOAD, 0, false);
+        snprintf(sub, sizeof(sub), a->blk_state == 2 ? "%d device%s" : tr("Looking ..."), a->nblk, a->nblk == 1 ? "" : "s");
+        paint_header(a, tr("Disks"), sub, 0, lm_theme.icon_files, tr("Dsk"));
+        pill(a, w->bw - PAD - text_w(tr("Look again")) - 28, (HEAD_H - 26) / 2, tr("Look again"), H_RELOAD, 0, false);
         break;
     case P_TIMERS:
-        snprintf(sub, sizeof(sub), a->tm_state == 2 ? "%d timer%s" : "Looking ...", a->ntm, a->ntm == 1 ? "" : "s");
-        paint_header(a, "Schedule", sub, 0, lm_theme.icon_settings, "Tim");
-        pill(a, w->bw - PAD - text_w("Look again") - 28, (HEAD_H - 26) / 2, "Look again", H_RELOAD, 0, false);
+        snprintf(sub, sizeof(sub), a->tm_state == 2 ? "%d timer%s" : tr("Looking ..."), a->ntm, a->ntm == 1 ? "" : "s");
+        paint_header(a, tr("Schedule"), sub, 0, lm_theme.icon_settings, tr("Tim"));
+        pill(a, w->bw - PAD - text_w(tr("Look again")) - 28, (HEAD_H - 26) / 2, tr("Look again"), H_RELOAD, 0, false);
         break;
     case P_USERS:
-        paint_header(a, "Users", "The people who can log in to this machine", 0, lm_theme.icon_files, "U");
+        paint_header(a, tr("Users"), tr("The people who can log in to this machine"), 0, lm_theme.icon_files, "U");
         break;
     case P_GROUPS:
-        paint_header(a, "Groups", "What the accounts may do together", 0, lm_theme.icon_overview, "G");
+        paint_header(a, tr("Groups"), tr("What the accounts may do together"), 0, lm_theme.icon_overview, "G");
         break;
     case P_SERVICE:
         if (e) {
             bool on = switch_on(a, e, e->primary);
-            const char *word = on ? "On" : unit_failed(find_unit(a, e->units[e->primary])) ? "Failed" : "Off";
+            const char *word = on ? tr("On") : unit_failed(find_unit(a, e->units[e->primary])) ? tr("Failed") : tr("Off");
             snprintf(sub, sizeof(sub), "%s  -  %s", word, e->units[e->primary]);
             paint_header(a, e->title, sub, 0, e->hue, e->abbr);
             paint_switch(a, on);
@@ -8408,20 +8416,20 @@ static void paint(struct wlwin *w)
                 n++;
                 failed += unit_failed(&a->u[i]);
             }
-        snprintf(sub, sizeof(sub), "%d services, %d failed", n, failed);
-        paint_header(a, "All Services", sub, 0, lm_theme.icon_generic, "All");
-        pill(a, w->bw - PAD - text_w("Read again") - 28, (HEAD_H - 26) / 2, "Read again", H_RELOAD, 0, false);
+        snprintf(sub, sizeof(sub), tr("%d services, %d failed"), n, failed);
+        paint_header(a, tr("All Services"), sub, 0, lm_theme.icon_generic, tr("All"));
+        pill(a, w->bw - PAD - text_w(tr("Read again")) - 28, (HEAD_H - 26) / 2, tr("Read again"), H_RELOAD, 0, false);
         paint_all_tools(a);
         break;
     }
     case P_CHANGES:
-        paint_header(a, "Changes", "What waits to be applied", 0, lm_theme.icon_editor, "+-");
+        paint_header(a, tr("Changes"), tr("What waits to be applied"), 0, lm_theme.icon_editor, "+-");
         break;
     case P_HISTORY:
-        paint_header(a, "History", "What was changed from this window", 0, lm_theme.icon_timer, "Und");
+        paint_header(a, tr("History"), tr("What was changed from this window"), 0, lm_theme.icon_timer, tr("Und"));
         break;
     case P_AI:
-        paint_header(a, "Assistant", "Claude reads the journal lines you choose", 0, lm_theme.icon_editor, "AI");
+        paint_header(a, tr("Assistant"), tr("Claude reads the journal lines you choose"), 0, lm_theme.icon_editor, "AI");
         break;
     }
     if (hh) {                                                           /* the content ends above the sideways bar */
@@ -8436,18 +8444,18 @@ static void paint(struct wlwin *w)
     wlwin_fill(w, 0, bottom, w->bw, 1, COL_LINE);
     const char *hint;
     switch (a->page) {
-    case P_LOGS: hint = "Ctrl+F search   Esc clears it   Ctrl+R read again   PgUp / PgDn scroll   Left / Right long lines"; break;
-    case P_SERVICE: hint = "The switch turns the service on or off (and at boot)   A settings file is edited as a copy"; break;
-    case P_CHANGES: hint = "Apply writes the file, checks it and takes it into use   Left / Right long lines"; break;
-    case P_HISTORY: hint = "Ctrl+Z undo   Ctrl+Shift+Z / Ctrl+Y redo"; break;
-    case P_AI: hint = "Enter sends the question   Esc leaves a field   Nothing leaves this machine until you press Send"; break;
-    case P_SVCS: hint = "Click a service to open its page   Ctrl+F filter"; break;
-    default: hint = "Up / Down: the sidebar   Ctrl+R read again   Ctrl+Q close"; break;
+    case P_LOGS: hint = tr("Ctrl+F search   Esc clears it   Ctrl+R read again   PgUp / PgDn scroll   Left / Right long lines"); break;
+    case P_SERVICE: hint = tr("The switch turns the service on or off (and at boot)   A settings file is edited as a copy"); break;
+    case P_CHANGES: hint = tr("Apply writes the file, checks it and takes it into use   Left / Right long lines"); break;
+    case P_HISTORY: hint = tr("Ctrl+Z undo   Ctrl+Shift+Z / Ctrl+Y redo"); break;
+    case P_AI: hint = tr("Enter sends the question   Esc leaves a field   Nothing leaves this machine until you press Send"); break;
+    case P_SVCS: hint = tr("Click a service to open its page   Ctrl+F filter"); break;
+    default: hint = tr("Up / Down: the sidebar   Ctrl+R read again   Ctrl+Q close"); break;
     }
     if (a->msg[0] && lm_mono_ms() < a->msg_until)
         wlwin_text(w, 10, bottom + 4, a->msg, 1, lm_theme.caution, w->bw - 20);
     else
-        wlwin_text(w, 10, bottom + 4, !a->units_ready || a->action_busy || (a->page == P_LOGS && a->log_loading) ? "Working ..." : hint, 1, COL_DIM,
+        wlwin_text(w, 10, bottom + 4, !a->units_ready || a->action_busy || (a->page == P_LOGS && a->log_loading) ? tr("Working ...") : hint, 1, COL_DIM,
                    w->bw - 20);
     paint_rail(a);                                                      /* (last but the card: a button's name lies over the sidebar) */
     if (a->confirm)
@@ -8739,7 +8747,7 @@ static void reload(struct app *a)
     if (a->page == P_LOGS)
         queue_log(a);
     queue_page(a);
-    msg(a, "%s", "Reading again ...");
+    msg(a, "%s", tr("Reading again ..."));
 }
 
 static void press_hit(struct app *a, const struct hit *h)
@@ -8790,10 +8798,10 @@ static void press_hit(struct app *a, const struct hit *h)
             struct srv_draft *d = &a->drafts.d[h->arg];
             struct step *s = step_new(ST_DISCARD, d->path);
             bool kept = s && (!strcmp(d->base, "-") || step_text(s, 0, d->orig, d->norig)) && step_text(s, 1, d->now, d->nnow);
-            msg(a, "The change of %s is discarded%s", d->path, kept ? "  -  Ctrl+Z brings it back" : "");
+            msg(a, tr("The change of %s is discarded%s"), d->path, kept ? tr("  -  Ctrl+Z brings it back") : "");
             srv_draft_discard(d);
             if (kept) {
-                snprintf(s->what, sizeof(s->what), "Discarded a change of %s", s->path);
+                snprintf(s->what, sizeof(s->what), tr("Discarded a change of %s"), s->path);
                 step_done_new(a, s);
             } else {
                 step_free(s);
@@ -9070,7 +9078,7 @@ static void press_hit(struct app *a, const struct hit *h)
             char real[PATH_MAX];
             sys_path(a->nx[h->arg].path, real, sizeof(real));
             open_program(a, "mellagui-files", real);
-            msg(a, "Opened %s", a->nx[h->arg].path);
+            msg(a, tr("Opened %s"), a->nx[h->arg].path);
         }
         break;
     case H_NFSRO:
@@ -9101,7 +9109,7 @@ static void press_hit(struct app *a, const struct hit *h)
             char real[PATH_MAX];
             sys_path(a->sh[h->arg].path, real, sizeof(real));
             open_program(a, "mellagui-files", real);
-            msg(a, "Opened %s", a->sh[h->arg].path);
+            msg(a, tr("Opened %s"), a->sh[h->arg].path);
         }
         break;
     case H_SHRO:
@@ -9111,9 +9119,9 @@ static void press_hit(struct app *a, const struct hit *h)
             char name[48];
             snprintf(name, sizeof(name), "%s", s->name);
             if (h->kind == H_SHRO)
-                smb_key(a, name, "read only", h->arg % 2 ? "no" : "yes");
+                smb_key(a, name, tr("read only"), h->arg % 2 ? "no" : "yes");
             else
-                smb_key(a, name, "guest ok", s->guest == 1 ? "no" : "yes");
+                smb_key(a, name, tr("guest ok"), s->guest == 1 ? "no" : "yes");
         }
         break;
     case H_SHDEL:
@@ -9153,7 +9161,7 @@ static void press_hit(struct app *a, const struct hit *h)
             if (h->kind == H_WEBFILES) {
                 sys_path(it->root, real, sizeof(real));
                 open_program(a, "mellagui-files", real);
-                msg(a, "Opened %s", it->root);
+                msg(a, tr("Opened %s"), it->root);
             } else {
                 snprintf(path, sizeof(path), "/etc/apache2/sites-available/%s.conf", it->name);
                 edit_file(a, path);
@@ -9259,7 +9267,7 @@ static void card_answer(struct app *a, int k)
         if (k == 1 && !a->action_busy) {
             struct step *s = step_new(ST_FILE, a->asked);
             if (s && srvsess_send(&a->sess, T_PREV, NULL, 0, "previous %s", a->asked)) {
-                snprintf(s->what, sizeof(s->what), "Put back the previous version of %s", s->path);
+                snprintf(s->what, sizeof(s->what), tr("Put back the previous version of %s"), s->path);
                 a->op.s = s;
                 a->op.side = -1;
                 a->op.draft = -1;
@@ -10360,7 +10368,7 @@ int main(int argc, char **argv)
                 changes_refresh(&a);
                 int n = srv_drafts_changed(&a.drafts);
                 if (n)
-                    msg(&a, "%d change%s: look under Changes before applying", n, n == 1 ? " waits" : "s wait");
+                    msg(&a, trn("%d change waits: look under Changes before applying", "%d changes wait: look under Changes before applying", n), n);
             }
         }
         if (a.page == P_SERVICE && is_ssh(cur_entry(&a)) && a.sess.state == SS_ON && !a.ssh_asked && !a.confirm)

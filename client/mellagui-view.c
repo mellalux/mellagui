@@ -556,7 +556,7 @@ static void set_title(struct app *a)
 {
     char t[300];
     snprintf(t, sizeof(t), tr("%s - Images"), a->n ? a->names[a->cur] : tr("no image"));
-    WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+    wlwin_set_title(&a->win, t);
 }
 
 /* ---- video ------------------------------------------------------------------------------------------------------------- */

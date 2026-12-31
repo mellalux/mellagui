@@ -1,11 +1,12 @@
 /* accomp.c - see accomp.h */
 #include "accomp.h"
+#include "../src/lang.h"
 
 #include <string.h>
 
-const char *const accomp_quality_names[CH_QUALITIES] = { "MAJOR", "MINOR", "7", "MAJ7", "MIN7", "DIM", "AUG", "SUS2", "SUS4" };
-const char *const accomp_pattern_names[PAT_COUNT] = { "BLOCK", "BEATS", "ALBERTI", "ARPEGGIO", "OOM-PAH", "PAH-PAH" };
-const char *const accomp_bass_names[BASS_COUNT] = { "NONE", "ROOT", "ROOT-FIFTH", "OCTAVES", "WALKING" };
+const char *const accomp_quality_names[CH_QUALITIES] = { N_("MAJOR"), N_("MINOR"), "7", N_("MAJ7"), N_("MIN7"), N_("DIM"), N_("AUG"), N_("SUS2"), N_("SUS4") };
+const char *const accomp_pattern_names[PAT_COUNT] = { N_("BLOCK"), N_("BEATS"), N_("ALBERTI"), N_("ARPEGGIO"), N_("OOM-PAH"), N_("PAH-PAH") };
+const char *const accomp_bass_names[BASS_COUNT] = { N_("NONE"), N_("ROOT"), N_("ROOT-FIFTH"), N_("OCTAVES"), N_("WALKING") };
 
 static const int intervals[CH_QUALITIES][4] = {
     { 0, 4, 7, -1 }, { 0, 3, 7, -1 }, { 0, 4, 7, 10 }, { 0, 4, 7, 11 }, { 0, 3, 7, 10 }, { 0, 3, 6, -1 }, { 0, 4, 8, -1 }, { 0, 2, 7, -1 }, { 0, 5, 7, -1 },
@@ -246,7 +247,7 @@ int accomp_fill(struct score *s, int32_t from, int32_t to, int pat, int bass, in
     return n;
 }
 
-const char *const accomp_drum_names[DR_COUNT] = { "ROCK", "DISCO", "WALTZ", "BOSSA NOVA", "SHUFFLE", "BALLAD" };
+const char *const accomp_drum_names[DR_COUNT] = { N_("ROCK"), N_("DISCO"), N_("WALTZ"), N_("BOSSA NOVA"), N_("SHUFFLE"), N_("BALLAD") };
 
 /* a pattern: the length of a step in ticks, and for each drum a line of steps: x a hit, o a soft one, . nothing; a bar longer than the lines cycles them */
 struct drum_line { int note; const char *steps; };
@@ -297,7 +298,7 @@ int accomp_drums(struct score *s, int32_t from, int32_t to, int style, int part)
 
 /* ---- the backing that plays by itself ---- */
 
-const char *const accomp_style_names[ST_COUNT] = { "ROCK", "DISCO", "WALTZ", "BOSSA", "SHUFFLE", "BALLAD" };
+const char *const accomp_style_names[ST_COUNT] = { N_("ROCK"), N_("DISCO"), N_("WALTZ"), N_("BOSSA"), N_("SHUFFLE"), N_("BALLAD") };
 
 static const struct { int drums, pattern, bass, beats; } styles[ST_COUNT] = {
     [ST_ROCK] = { DR_ROCK, PAT_BLOCK, BASS_ROOT, 4 },

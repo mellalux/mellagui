@@ -36,6 +36,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define BAR_H 60
 #define SIDE WLRAIL_W
@@ -76,151 +77,151 @@ static const uint32_t PALETTE[] = {
 /* ---- the help --------------------------------------------------------------------------------------------------------------- */
 
 static const char *const HP_WELCOME[] = {
-    "Draw makes vector drawings: everything you draw stays a shape that can be moved, resized and reshaped at any time, and stays sharp at any size.",
-    "Drawings are saved as SVG files, and can be exported as PNG pictures.",
+    N_("Draw makes vector drawings: everything you draw stays a shape that can be moved, resized and reshaped at any time, and stays sharp at any size."),
+    N_("Drawings are saved as SVG files, and can be exported as PNG pictures."),
     "# The window",
-    "|Left rail|The tools",
-    "|Right rail|New, open, save, export, undo, redo, layers, help",
-    "|Bottom bar|Colours, line width, opacity, the kind of line, the grid and the zoom",
+    N_("|Left rail|The tools"),
+    N_("|Right rail|New, open, save, export, undo, redo, layers, help"),
+    N_("|Bottom bar|Colours, line width, opacity, the kind of line, the grid and the zoom"),
     "# Looking around",
-    "|Wheel|Zoom in and out around the pointer",
-    "|Middle button, Space|Drag to move the view (also the Hand tool, H)",
-    "|0  1|Fit the page; show it at 100 %",
-    "|+  -|Zoom in and out",
-    "|#|Snap to the grid (the Grid button)",
+    N_("|Wheel|Zoom in and out around the pointer"),
+    N_("|Middle button, Space|Drag to move the view (also the Hand tool, H)"),
+    N_("|0  1|Fit the page; show it at 100 %"),
+    N_("|+  -|Zoom in and out"),
+    N_("|#|Snap to the grid (the Grid button)"),
 };
 static const char *const HP_SHAPES[] = {
-    "Choose a tool and drag on the page.",
-    "|R|Rectangle. Shift: a square; Ctrl: from the middle",
-    "|E|Ellipse. Shift: a circle; Ctrl: from the middle",
-    "|L|Line. Shift: steps of 45 degrees",
-    "|G|Polygon or star, dragged from the middle. Shift: a point straight up",
-    "|[  ]|Fewer or more corners",
-    "|*|Star or polygon",
-    "|B|Pencil: draw freely, the line is smoothed. End where you began to close it.",
+    N_("Choose a tool and drag on the page."),
+    N_("|R|Rectangle. Shift: a square; Ctrl: from the middle"),
+    N_("|E|Ellipse. Shift: a circle; Ctrl: from the middle"),
+    N_("|L|Line. Shift: steps of 45 degrees"),
+    N_("|G|Polygon or star, dragged from the middle. Shift: a point straight up"),
+    N_("|[  ]|Fewer or more corners"),
+    N_("|*|Star or polygon"),
+    N_("|B|Pencil: draw freely, the line is smoothed. End where you began to close it."),
     "# The pen (P)",
-    "- Click for a corner, or drag to pull out a curve.",
-    "- Click the first point to close the shape.",
-    "- Enter or a double click ends an open line.",
-    "- Backspace takes the last point back, Esc gives the shape up.",
+    N_("- Click for a corner, or drag to pull out a curve."),
+    N_("- Click the first point to close the shape."),
+    N_("- Enter or a double click ends an open line."),
+    N_("- Backspace takes the last point back, Esc gives the shape up."),
 };
 static const char *const HP_SELECT[] = {
     "# The Select tool (V)",
-    "- Click an object to select it; Shift adds or takes away.",
-    "- Drag from an empty place to select everything inside the frame.",
-    "- Drag an object to move it (Shift: straight across or down).",
-    "- Drag a square handle to resize (Shift: keep the proportions, Ctrl: from the middle).",
-    "- Drag the round handle above to turn (Shift: steps of 15 degrees).",
-    "|Ctrl+[  Ctrl+]|A quarter turn left, right",
-    "|Ctrl+Shift+F  J|Mirror across, down",
-    "A rectangle has a Corners slider: how round its corners are. It stays until its nodes are edited.",
-    "|I|The pipette: click an object to give its look to the selection and to new shapes. On a picture it takes a colour (Shift: the stroke).",
-    "|Arrows|Move by one pixel (Shift: ten)",
-    "|Ctrl+A|Select everything",
-    "|Ctrl+C  X  V|Copy, cut, paste",
-    "|Ctrl+D|Double",
-    "|Delete|Remove",
-    "|Esc|Drop the selection",
-    "|Right click|A menu for the object under the pointer",
+    N_("- Click an object to select it; Shift adds or takes away."),
+    N_("- Drag from an empty place to select everything inside the frame."),
+    N_("- Drag an object to move it (Shift: straight across or down)."),
+    N_("- Drag a square handle to resize (Shift: keep the proportions, Ctrl: from the middle)."),
+    N_("- Drag the round handle above to turn (Shift: steps of 15 degrees)."),
+    N_("|Ctrl+[  Ctrl+]|A quarter turn left, right"),
+    N_("|Ctrl+Shift+F  J|Mirror across, down"),
+    N_("A rectangle has a Corners slider: how round its corners are. It stays until its nodes are edited."),
+    N_("|I|The pipette: click an object to give its look to the selection and to new shapes. On a picture it takes a colour (Shift: the stroke)."),
+    N_("|Arrows|Move by one pixel (Shift: ten)"),
+    N_("|Ctrl+A|Select everything"),
+    N_("|Ctrl+C  X  V|Copy, cut, paste"),
+    N_("|Ctrl+D|Double"),
+    N_("|Delete|Remove"),
+    N_("|Esc|Drop the selection"),
+    N_("|Right click|A menu for the object under the pointer"),
 };
 static const char *const HP_NODES[] = {
-    "Every shape is made of nodes joined by straight or curved pieces. The node tool (A) changes them.",
-    "- Drag a node to move it.",
-    "- Drag the round handles to bend the curve. Ctrl moves one handle on its own.",
-    "- Double click a node to make it a corner, or smooth again.",
-    "- Double click the outline of a selected object to add a node.",
-    "- Delete removes the chosen node.",
-    "A text must first be made into a path: Ctrl+Shift+P.",
+    N_("Every shape is made of nodes joined by straight or curved pieces. The node tool (A) changes them."),
+    N_("- Drag a node to move it."),
+    N_("- Drag the round handles to bend the curve. Ctrl moves one handle on its own."),
+    N_("- Double click a node to make it a corner, or smooth again."),
+    N_("- Double click the outline of a selected object to add a node."),
+    N_("- Delete removes the chosen node."),
+    N_("A text must first be made into a path: Ctrl+Shift+P."),
 };
 static const char *const HP_TEXT[] = {
-    "With the Text tool (T) click a place and type. Click a text to change it (a double click with the Select tool does the same).",
-    "|Enter|A new line",
-    "|Esc|Done",
-    "|Ctrl+V|Paste",
-    "The strip over the page sets the font, the size, bold, italic and the alignment. It also works on a selected text.",
-    "|Ctrl+Shift+P|Turn a text into a path: its nodes can then be moved, its letters no longer typed.",
+    N_("With the Text tool (T) click a place and type. Click a text to change it (a double click with the Select tool does the same)."),
+    N_("|Enter|A new line"),
+    N_("|Esc|Done"),
+    N_("|Ctrl+V|Paste"),
+    N_("The strip over the page sets the font, the size, bold, italic and the alignment. It also works on a selected text."),
+    N_("|Ctrl+Shift+P|Turn a text into a path: its nodes can then be moved, its letters no longer typed."),
 };
 static const char *const HP_COLOURS[] = {
     "# Colours",
-    "- Left click a colour to fill, right click to stroke (the outline).",
-    "- The x beside Fill removes the fill; a right click on Stroke removes the stroke.",
-    "- Click Fill or Stroke (or press F or S) to type a colour: #rrggbb, or #rrggbbaa to see through.",
-    "|X|Swap fill and stroke",
+    N_("- Left click a colour to fill, right click to stroke (the outline)."),
+    N_("- The x beside Fill removes the fill; a right click on Stroke removes the stroke."),
+    N_("- Click Fill or Stroke (or press F or S) to type a colour: #rrggbb, or #rrggbbaa to see through."),
+    N_("|X|Swap fill and stroke"),
     "# The line",
-    "- - and + change the width, and the opacity of the whole object.",
-    "- Round or Sharp: the ends and corners of the line.",
-    "- The line button goes through Solid, Dashed, Dotted and Dash-dot.",
-    "With nothing selected, these set what you draw next.",
+    N_("- - and + change the width, and the opacity of the whole object."),
+    N_("- Round or Sharp: the ends and corners of the line."),
+    N_("- The line button goes through Solid, Dashed, Dotted and Dash-dot."),
+    N_("With nothing selected, these set what you draw next."),
 };
 static const char *const HP_GRADIENTS[] = {
-    "The Gradient tool (D) paints a run of colours.",
-    "- Drag over an object: a linear gradient runs along the drag; a radial one from where you began outwards.",
-    "- Hold Shift while dragging the line for steps of 45 degrees.",
-    "- Drag the handles to change it.",
+    N_("The Gradient tool (D) paints a run of colours."),
+    N_("- Drag over an object: a linear gradient runs along the drag; a radial one from where you began outwards."),
+    N_("- Hold Shift while dragging the line for steps of 45 degrees."),
+    N_("- Drag the handles to change it."),
     "# The strip over the page",
-    "|Flat  Linear  Radial|The kind of fill",
-    "|The colour ramp|Click to add a colour, drag one to move it. Then choose its colour in the palette.",
-    "|+  -|Add or remove a colour",
-    "|Reverse|Turn the colours round",
-    "|Fill / Stroke|Which of the two gets the gradient",
-    "A flat colour chosen with another tool takes the gradient away.",
+    N_("|Flat  Linear  Radial|The kind of fill"),
+    N_("|The colour ramp|Click to add a colour, drag one to move it. Then choose its colour in the palette."),
+    N_("|+  -|Add or remove a colour"),
+    N_("|Reverse|Turn the colours round"),
+    N_("|Fill / Stroke|Which of the two gets the gradient"),
+    N_("A flat colour chosen with another tool takes the gradient away."),
 };
 static const char *const HP_ARRANGE[] = {
     "# Order and groups",
-    "|PgUp  PgDn|One step up or down (within the layer)",
-    "|Home  End|To the front, to the back",
-    "|Ctrl+G  Ctrl+U|Group, ungroup",
+    N_("|PgUp  PgDn|One step up or down (within the layer)"),
+    N_("|Home  End|To the front, to the back"),
+    N_("|Ctrl+G  Ctrl+U|Group, ungroup"),
     "# Lining up",
-    "With something selected, the strip below the page lines up edges and centres, and spaces three or more evenly. One object, or the Page button, goes by the page.",
-    "|Ctrl+Shift+L C R|Left edges, centres, right edges",
-    "|Ctrl+Shift+T M B|Tops, middles, bottoms",
-    "|Ctrl+Shift+H V|Space out across, down",
+    N_("With something selected, the strip below the page lines up edges and centres, and spaces three or more evenly. One object, or the Page button, goes by the page."),
+    N_("|Ctrl+Shift+L C R|Left edges, centres, right edges"),
+    N_("|Ctrl+Shift+T M B|Tops, middles, bottoms"),
+    N_("|Ctrl+Shift+H V|Space out across, down"),
     "# Joining and cutting (two or more shapes)",
-    "|Ctrl+Shift+U|Join into one",
-    "|Ctrl+Shift+D|Cut the upper ones out of the lowest",
-    "|Ctrl+Shift+I|Keep what they share",
-    "|Ctrl+Shift+X|Cut out what they share",
+    N_("|Ctrl+Shift+U|Join into one"),
+    N_("|Ctrl+Shift+D|Cut the upper ones out of the lowest"),
+    N_("|Ctrl+Shift+I|Keep what they share"),
+    N_("|Ctrl+Shift+X|Cut out what they share"),
 };
 static const char *const HP_HELPERS[] = {
     "# Pictures",
-    "|Ctrl+I|Place a PNG or JPEG picture. It moves, resizes and turns like a shape, and is saved inside the drawing: trace it, then lock or hide its layer.",
+    N_("|Ctrl+I|Place a PNG or JPEG picture. It moves, resizes and turns like a shape, and is saved inside the drawing: trace it, then lock or hide its layer."),
     "# Rulers and guides",
-    "|Ctrl+R|Show or hide them",
-    "- Drag from the top or the left ruler to make a guide.",
-    "- With the Select tool drag a guide, from empty paper, to move it; drop it on its ruler to remove it.",
+    N_("|Ctrl+R|Show or hide them"),
+    N_("- Drag from the top or the left ruler to make a guide."),
+    N_("- With the Select tool drag a guide, from empty paper, to move it; drop it on its ruler to remove it."),
     "# Catching",
-    "|N|On or off (the magnet button)",
-    "What you draw or move catches on the edges and middles of other objects, on guides and on the page. A pink line shows where.",
+    N_("|N|On or off (the magnet button)"),
+    N_("What you draw or move catches on the edges and middles of other objects, on guides and on the page. A pink line shows where."),
 };
 static const char *const HP_LAYERS[] = {
-    "Y, or the layers button, shows the layers. The top of the list is on top of the drawing.",
-    "- Click a name to draw on that layer. Selecting an object chooses its layer.",
-    "- The eye hides a layer; the lock keeps it from being changed.",
-    "- A double click on a name, or Rename, names it.",
-    "|New  Delete|A layer above the chosen one; remove it with its objects",
-    "|Up  Down|Move the layer",
-    "|Merge|Put it together with the layer below",
-    "|Move selection here|Bring the selected objects to this layer",
-    "Hidden layers are not in the exported picture.",
+    N_("Y, or the layers button, shows the layers. The top of the list is on top of the drawing."),
+    N_("- Click a name to draw on that layer. Selecting an object chooses its layer."),
+    N_("- The eye hides a layer; the lock keeps it from being changed."),
+    N_("- A double click on a name, or Rename, names it."),
+    N_("|New  Delete|A layer above the chosen one; remove it with its objects"),
+    N_("|Up  Down|Move the layer"),
+    N_("|Merge|Put it together with the layer below"),
+    N_("|Move selection here|Bring the selected objects to this layer"),
+    N_("Hidden layers are not in the exported picture."),
 };
 static const char *const HP_FILES[] = {
-    "|Ctrl+N|A new drawing: its size in pixels",
-    "|Ctrl+O|Open an SVG or SVGZ file, or import an AI or PDF one",
-    "|Ctrl+S|Save (Shift: under a new name). A name ending in .svgz is compressed.",
-    "|Ctrl+E|Export a PNG picture",
-    "|Ctrl+Z  Ctrl+Y|Undo, redo",
-    "|Ctrl+Q|Close the window",
-    "In Files, Edit (F4) on an SVG or AI file opens it here.",
-    "AI and PDF: the first page comes in as shapes, text as outlines. They are never written over: Save makes an SVG.",
-    "A file from another program may hold things Draw cannot keep (pictures, patterns, filters). Then Save asks for a new name, so the original is not lost.",
+    N_("|Ctrl+N|A new drawing: its size in pixels"),
+    N_("|Ctrl+O|Open an SVG or SVGZ file, or import an AI or PDF one"),
+    N_("|Ctrl+S|Save (Shift: under a new name). A name ending in .svgz is compressed."),
+    N_("|Ctrl+E|Export a PNG picture"),
+    N_("|Ctrl+Z  Ctrl+Y|Undo, redo"),
+    N_("|Ctrl+Q|Close the window"),
+    N_("In Files, Edit (F4) on an SVG or AI file opens it here."),
+    N_("AI and PDF: the first page comes in as shapes, text as outlines. They are never written over: Save makes an SVG."),
+    N_("A file from another program may hold things Draw cannot keep (pictures, patterns, filters). Then Save asks for a new name, so the original is not lost."),
 };
 
 static const struct wlhelp_page HELP[] = {
-    { "Welcome", HP_WELCOME, WLHELP_N(HP_WELCOME) },        { "Drawing shapes", HP_SHAPES, WLHELP_N(HP_SHAPES) },   { "Selecting", HP_SELECT, WLHELP_N(HP_SELECT) },
-    { "Nodes and curves", HP_NODES, WLHELP_N(HP_NODES) }, { "Text", HP_TEXT, WLHELP_N(HP_TEXT) },               { "Colours and lines", HP_COLOURS, WLHELP_N(HP_COLOURS) },
-    { "Gradients", HP_GRADIENTS, WLHELP_N(HP_GRADIENTS) },    { "Arranging", HP_ARRANGE, WLHELP_N(HP_ARRANGE) },       { "Pictures, guides", HP_HELPERS, WLHELP_N(HP_HELPERS) },
-    { "Layers", HP_LAYERS, WLHELP_N(HP_LAYERS) },
-    { "Files", HP_FILES, WLHELP_N(HP_FILES) },
+    { N_("Welcome"), HP_WELCOME, WLHELP_N(HP_WELCOME) },        { N_("Drawing shapes"), HP_SHAPES, WLHELP_N(HP_SHAPES) },   { N_("Selecting"), HP_SELECT, WLHELP_N(HP_SELECT) },
+    { N_("Nodes and curves"), HP_NODES, WLHELP_N(HP_NODES) }, { N_("Text"), HP_TEXT, WLHELP_N(HP_TEXT) },               { N_("Colours and lines"), HP_COLOURS, WLHELP_N(HP_COLOURS) },
+    { N_("Gradients"), HP_GRADIENTS, WLHELP_N(HP_GRADIENTS) },    { N_("Arranging"), HP_ARRANGE, WLHELP_N(HP_ARRANGE) },       { N_("Pictures, guides"), HP_HELPERS, WLHELP_N(HP_HELPERS) },
+    { N_("Layers"), HP_LAYERS, WLHELP_N(HP_LAYERS) },
+    { N_("Files"), HP_FILES, WLHELP_N(HP_FILES) },
 };
 #define HELP_PAGES ((int)(sizeof(HELP) / sizeof(HELP[0])))
 
@@ -516,14 +517,14 @@ static void step_history(struct app *a, bool redo)
     struct vd_doc **from = redo ? a->redo : a->undo, **to = redo ? a->undo : a->redo;
     int *nf = redo ? &a->nredo : &a->nundo, *nt = redo ? &a->nundo : &a->nredo;
     if (!*nf) {
-        say(a, redo ? "Nothing to redo" : "Nothing to undo");
+        say(a, redo ? tr("Nothing to redo") : tr("Nothing to undo"));
         return;
     }
     push(to, nt, a->doc);
     a->doc = from[--*nf];
     a->change++;
     a->no = -1;
-    say(a, redo ? "Redone" : "Undone");
+    say(a, redo ? tr("Redone") : tr("Undone"));
 }
 
 /* ---- text ------------------------------------------------------------------------------------------------------------------- */
@@ -576,7 +577,7 @@ static void text_begin(struct app *a, int i, double x, double y)
         a->at = page_point(a, x, y);
         a->caret = 0;
     }
-    say(a, "Type; Enter: new line, Esc: done");
+    say(a, tr("Type; Enter: new line, Esc: done"));
 }
 
 /* Puts `n` bytes in at the caret (n = 0: only takes `del` bytes after it away). */
@@ -585,7 +586,7 @@ static bool can_draw(struct app *a)
 {
     const struct vd_layer *l = &a->doc->layer[a->doc->active];
     if (l->hidden || l->locked)
-        say(a, "The layer \"%s\" is %s", l->name, l->hidden ? "hidden" : "locked");
+        say(a, tr("The layer \"%s\" is %s"), l->name, l->hidden ? tr("hidden") : tr("locked"));
     return !l->hidden && !l->locked;
 }
 
@@ -594,7 +595,7 @@ static void text_change(struct app *a, const char *in_, size_t n, size_t del)
     struct vd_obj *o = a->edit >= 0 ? a->doc->obj[a->edit] : NULL;
     size_t len = o ? strlen(o->text->s) : 0;
     if (len - del + n >= VD_TEXT_MAX) {
-        say(a, "The text is full");
+        say(a, tr("The text is full"));
         return;
     }
     if (!o && !n)
@@ -635,7 +636,7 @@ static void text_change(struct app *a, const char *in_, size_t n, size_t del)
     memcpy(s + a->caret, in_, n);
     a->caret += n;
     if (!vt_build(o))
-        say(a, "No font to draw the letters with");
+        say(a, tr("No font to draw the letters with"));
     a->win.redraw = true;
 }
 
@@ -762,7 +763,7 @@ static void to_path(struct app *a)
         free(o->text);
         o->text = NULL;
     }
-    say(a, kept ? "The text is a path now" : "Select a text first");
+    say(a, kept ? tr("The text is a path now") : tr("Select a text first"));
 }
 
 static double size_step(double v, int dir)
@@ -805,7 +806,7 @@ static void copy_selected(struct app *a)
     for (int i = 0; i < a->doc->n && a->nclip < 64; i++)
         if (a->doc->obj[i]->sel && (a->clip[a->nclip] = vd_obj_copy(a->doc->obj[i])))
             a->nclip++;
-    say(a, "%d object%s copied", a->nclip, a->nclip == 1 ? "" : "s");
+    say(a, trn("%d object copied", "%d objects copied", a->nclip), a->nclip);
 }
 
 static void paste(struct app *a)
@@ -904,7 +905,7 @@ static void group(struct app *a, bool on)
                 a->doc->obj[i]->layer = layer;
         vd_sort(a->doc);
     }
-    say(a, on ? "Grouped" : "Ungrouped");
+    say(a, on ? tr("Grouped") : tr("Ungrouped"));
 }
 
 static void nudge(struct app *a, double dx, double dy)
@@ -965,7 +966,7 @@ static void line_up(struct app *a, int how)
     int n = u ? units(a, u) : 0;
     bool spread = how == AL_ACROSS || how == AL_DOWN;
     if (!n || (spread && n < 3)) {
-        say(a, spread ? "Select three or more to space them out" : "Select something first");
+        say(a, spread ? tr("Select three or more to space them out") : tr("Select something first"));
         free(u);
         return;
     }
@@ -1061,7 +1062,7 @@ static void grad_kind(struct app *a, int type)
     if (type)
         a->gtype = type;
     if (!nselected(a)) {
-        say(a, "Select something first");
+        say(a, tr("Select something first"));
         return;
     }
     remember(a);
@@ -1101,7 +1102,7 @@ static void stop_add(struct app *a, double at)
         return;
     struct vd_grad g = gradof(a, a->doc->obj[i])[0];
     if (g.n >= VD_STOPS) {
-        say(a, "No room for more colours");
+        say(a, tr("No room for more colours"));
         return;
     }
     int k = 0;
@@ -1133,7 +1134,7 @@ static void stop_less(struct app *a)
 {
     int i = graded(a);
     if (i < 0 || gradof(a, a->doc->obj[i])[0].n <= 2) {
-        say(a, "A gradient has two colours at least");
+        say(a, tr("A gradient has two colours at least"));
         return;
     }
     struct vd_grad g = gradof(a, a->doc->obj[i])[0];
@@ -1191,7 +1192,7 @@ static void combine(struct app *a, int op)
                 bottom = i;
             in_[n++] = a->doc->obj[i];
         }
-    const char *why = "Select two shapes or more";
+    const char *why = tr("Select two shapes or more");
     struct vd_obj *o = n > 1 ? vb_combine(in_, n, op, &why) : NULL;
     free(in_);
     if (!o) {
@@ -1207,7 +1208,7 @@ static void combine(struct app *a, int op)
     vd_obj_free(a->doc->obj[bottom]);
     a->doc->obj[bottom] = o;
     a->no = -1;
-    static const char *const done[] = { "Joined", "The upper ones are cut out", "What they share is left", "What they share is cut out" };
+    static const char *const done[] = { N_("Joined"), N_("The upper ones are cut out"), N_("What they share is left"), N_("What they share is cut out") };
     say(a, "%s", done[op]);
 }
 
@@ -1216,8 +1217,8 @@ static void combine(struct app *a, int op)
 enum { ST_FILL, ST_STROKE, ST_WIDTH, ST_OPACITY, ST_ROUND, ST_DASH };
 
 /* The kinds of line, lengths in line widths. */
-static const struct { const char *name; int n; double d[4]; } DASHES[] = { { "Solid", 0, { 0 } }, { "Dashed", 2, { 4, 3 } },
-                                                                          { "Dotted", 2, { 0, 2 } }, { "Dash-dot", 4, { 5, 3, 0, 3 } } };
+static const struct { const char *name; int n; double d[4]; } DASHES[] = { { N_("Solid"), 0, { 0 } }, { N_("Dashed"), 2, { 4, 3 } },
+                                                                          { N_("Dotted"), 2, { 0, 2 } }, { N_("Dash-dot"), 4, { 5, 3, 0, 3 } } };
 #define NDASHES 4
 
 /* Which of them a pattern is; -1: another one (from a file). A flat ended dot is one width long. */
@@ -1379,7 +1380,7 @@ static void take(struct app *a, struct vd_obj *o)
     o->sel = true;
     o->layer = a->doc->active;
     if (!vd_add(a->doc, o))
-        say(a, "The drawing is full");
+        say(a, tr("The drawing is full"));
     a->win.redraw = true;
 }
 
@@ -1406,10 +1407,10 @@ static void set_tool(struct app *a, enum tool t)
     a->tool = t;
     a->no = -1;
     static const char *const hints[T_N] = {
-        "Click selects (Shift adds), drag moves", "Drag nodes; double click adds or changes one", "Click corners, drag curves; Enter ends",
-        "Draw by dragging", "Drag a line (Shift: 45 degrees)", "Shift: square, Ctrl: from the middle", "Shift: circle, Ctrl: from the middle",
-        "[ ] corners, * star", "Click a place or a text, then type", "Drag over an object for a gradient", "Drag to move the view",
-        "Click an object: its look. Picture: a colour (Shift: stroke)" };
+        N_("Click selects (Shift adds), drag moves"), N_("Drag nodes; double click adds or changes one"), N_("Click corners, drag curves; Enter ends"),
+        N_("Draw by dragging"), N_("Drag a line (Shift: 45 degrees)"), N_("Shift: square, Ctrl: from the middle"), N_("Shift: circle, Ctrl: from the middle"),
+        "[ ] corners, * star", N_("Click a place or a text, then type"), N_("Drag over an object for a gradient"), N_("Drag to move the view"),
+        N_("Click an object: its look. Picture: a colour (Shift: stroke)") };
     say(a, "%s", hints[t]);
 }
 
@@ -1424,10 +1425,10 @@ static const char *base_name(const char *p)
 static void title(struct app *a)
 {
     char t[300];
-    snprintf(t, sizeof(t), "%.200s - Draw", a->path[0] ? base_name(a->path) : "Untitled");
+    snprintf(t, sizeof(t), tr("%.200s - Draw"), a->path[0] ? base_name(a->path) : tr("Untitled"));
     if (!a->win.toplevel)
         return;
-    WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+    wlwin_set_title(&a->win, t);
 }
 
 static void start_over(struct app *a, struct vd_doc *d)
@@ -1449,10 +1450,10 @@ static char *as_svg(const char *path, bool ps, size_t *len, int *pages, const ch
 {
     char pdf[PATH_MAX] = "";
     *pages = 1;
-    *why = "it could not be converted";
+    *why = tr("it could not be converted");
     if (ps) {
         if (!wlconvert_ps(path, pdf, sizeof(pdf))) {
-            *why = "ghostscript could not convert it";
+            *why = tr("ghostscript could not convert it");
             return NULL;
         }
         path = pdf;
@@ -1467,7 +1468,7 @@ static char *as_svg(const char *path, bool ps, size_t *len, int *pages, const ch
     char *argv[] = { "pdftocairo", "-svg", "-f", "1", "-l", "1", (char *)path, "-", NULL };
     char *svg = wlconvert_run(argv, FILE_MAX, 60, len);
     if (!svg)
-        *why = "it could not be converted (locked, damaged, too big, or poppler-utils is missing)";
+        *why = tr("it could not be converted (locked, damaged, too big, or poppler-utils is missing)");
     if (pdf[0])
         unlink(pdf);
     return svg;
@@ -1489,7 +1490,7 @@ static bool load(struct app *a, const char *path)
     }
     fclose(f);
     if (!buf) {
-        say(a, "%.150s: cannot be read (or is too big)", base_name(path));
+        say(a, tr("%.150s: cannot be read (or is too big)"), base_name(path));
         return false;
     }
     bool ps = len > 4 && !memcmp(buf, "%!PS", 4), printed = ps || (len > 5 && !memcmp(buf, "%PDF-", 5));
@@ -1520,14 +1521,14 @@ static bool load(struct app *a, const char *path)
     if (printed) {
         char more[80] = "", gone[80] = "";
         if (pages > 1)
-            snprintf(more, sizeof(more), " (page 1 of %d)", pages);
+            snprintf(more, sizeof(more), tr(" (page 1 of %d)"), pages);
         if (skipped)
-            snprintf(gone, sizeof(gone), ", %d thing%s not kept", skipped, skipped == 1 ? "" : "s");
-        say(a, "Imported %.150s%s%s: Save makes an SVG", base_name(path), more, gone);
+            snprintf(gone, sizeof(gone), trn(", %d thing not kept", ", %d things not kept", skipped), skipped);
+        say(a, tr("Imported %.150s%s%s: Save makes an SVG"), base_name(path), more, gone);
     } else if (skipped)
-        say(a, "%d thing%s of the file (text, gradients, images ...) not kept: Save asks for a new name", skipped, skipped == 1 ? "" : "s");
+        say(a, trn("%d thing of the file (text, gradients, images ...) not kept: Save asks for a new name", "%d things of the file (text, gradients, images ...) not kept: Save asks for a new name", skipped), skipped);
     else
-        say(a, "Opened %.200s", base_name(path));
+        say(a, tr("Opened %.200s"), base_name(path));
     return true;
 }
 
@@ -1535,7 +1536,7 @@ static bool write_file(struct app *a, const char *path, const void *data, size_t
 {
     char tmp[PATH_MAX];
     if ((size_t)snprintf(tmp, sizeof(tmp), "%s.draw-new", path) >= sizeof(tmp)) {
-        say(a, "The path is too long");
+        say(a, tr("The path is too long"));
         return false;
     }
     FILE *f = fopen(tmp, "wb");
@@ -1562,7 +1563,7 @@ static bool save(struct app *a, const char *path)
         free(s);
         s = z;
         if (!z)
-            say(a, "Out of memory");
+            say(a, tr("Out of memory"));
     }
     bool ok = s && write_file(a, path, s, len);
     free(s);
@@ -1573,7 +1574,7 @@ static bool save(struct app *a, const char *path)
         a->lost = 0;
         a->imported = false;
         title(a);
-        say(a, "Saved %.200s", base_name(path));
+        say(a, tr("Saved %.200s"), base_name(path));
     }
     return ok;
 }
@@ -1582,12 +1583,12 @@ static bool export_png(struct app *a, const char *path)
 {
     int w = a->doc->w, h = a->doc->h;
     if ((long long)w * h > 40000000) {
-        say(a, "The page is too big for a picture");
+        say(a, tr("The page is too big for a picture"));
         return false;
     }
     uint32_t *px = malloc((size_t)w * (size_t)h * 4);
     if (!px) {
-        say(a, "Out of memory");
+        say(a, tr("Out of memory"));
         return false;
     }
     uint32_t bg = 0xffffffffu;
@@ -1611,7 +1612,7 @@ static bool export_png(struct app *a, const char *path)
     bool ok = png && write_file(a, path, png, len);
     free(png);
     if (ok)
-        say(a, "Exported %.200s (%d x %d)", base_name(path), w, h);
+        say(a, tr("Exported %.200s (%d x %d)"), base_name(path), w, h);
     return ok;
 }
 
@@ -1628,7 +1629,7 @@ static bool place(struct app *a, const char *path)
     if (f)
         fclose(f);
     if (!buf) {
-        say(a, "%.150s: cannot be read (or is over 24 MB)", base_name(path));
+        say(a, tr("%.150s: cannot be read (or is over 24 MB)"), base_name(path));
         return false;
     }
     const char *why = "";
@@ -1650,7 +1651,7 @@ static bool place(struct app *a, const char *path)
         return false;
     set_tool(a, T_SELECT);
     take(a, o);
-    say(a, "Placed %.150s (%d x %d)", base_name(path), iw, ih);
+    say(a, tr("Placed %.150s (%d x %d)"), base_name(path), iw, ih);
     return true;
 }
 
@@ -1821,20 +1822,20 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    static const char *const titles[] = { "", "New drawing", "Open", "Save as", "Export a PNG picture", "Replace the file?", "Colour", "Unsaved drawing", "How to draw", "Font", "Name of the layer", "Place a picture" };
-    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_COLOR ? (a->color_stroke ? "Stroke colour" : "Fill colour") : titles[a->prompt],
+    static const char *const titles[] = { "", N_("New drawing"), N_("Open"), N_("Save as"), N_("Export a PNG picture"), N_("Replace the file?"), N_("Colour"), N_("Unsaved drawing"), N_("How to draw"), N_("Font"), N_("Name of the layer"), N_("Place a picture") };
+    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_COLOR ? (a->color_stroke ? tr("Stroke colour") : tr("Fill colour")) : titles[a->prompt],
                  lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    const char *labels[3] = { "Cancel", "OK", "" };
+    const char *labels[3] = { N_("Cancel"), "OK", "" };
     uint32_t cols[3] = { lm_theme.btn_grey, lm_theme.btn_green, lm_theme.btn_blue };
     int x = c.x + WLCARD_PAD, iw = c.w - 2 * WLCARD_PAD;
     if (a->prompt == P_NEW) {
-        labels[1] = "Create";
-        wlwin_text(w, x, c.y + 52, "Width", 1, lm_theme.text, 0);
+        labels[1] = tr("Create");
+        wlwin_text(w, x, c.y + 52, tr("Width"), 1, lm_theme.text, 0);
         field_box(w, x + 52, c.y + 46, 100, a->field, a->fsel == 0);
-        wlwin_text(w, x + 170, c.y + 52, "Height", 1, lm_theme.text, 0);
+        wlwin_text(w, x + 170, c.y + 52, tr("Height"), 1, lm_theme.text, 0);
         field_box(w, x + 232, c.y + 46, 100, a->field2, a->fsel == 1);
     } else if (a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT || a->prompt == P_PLACE) {
-        labels[1] = a->prompt == P_PLACE ? "Place" : a->prompt == P_OPEN ? "Open" : a->prompt == P_SAVEAS ? "Save" : "Export";
+        labels[1] = a->prompt == P_PLACE ? tr("Place") : a->prompt == P_OPEN ? tr("Open") : a->prompt == P_SAVEAS ? tr("Save") : tr("Export");
         field_box(w, x, c.y + 42, iw, a->field, true);
         int rows = card_rows(a);
         if (rows)
@@ -1847,12 +1848,12 @@ static void paint_card(struct app *a)
     } else if (a->prompt == P_LAYER) {
         field_box(w, x, c.y + 46, iw, a->field, true);
     } else if (a->prompt == P_OVERWRITE) {
-        labels[1] = "Replace";
-        wlwin_text(w, x, c.y + 48, "A file of this name is there already.", 1, lm_theme.text, iw);
+        labels[1] = tr("Replace");
+        wlwin_text(w, x, c.y + 48, tr("A file of this name is there already."), 1, lm_theme.text, iw);
     } else if (a->prompt == P_DISCARD) {
-        labels[1] = "Discard";
-        labels[2] = "Save";
-        wlwin_text(w, x, c.y + 48, "The drawing has changes that are not saved.", 1, lm_theme.text, iw);
+        labels[1] = tr("Discard");
+        labels[2] = tr("Save");
+        wlwin_text(w, x, c.y + 48, tr("The drawing has changes that are not saved."), 1, lm_theme.text, iw);
     } else if (a->prompt == P_FONT) {
         cols[0] = lm_theme.btn_grey;
         struct wlsbar sb = font_bar(a, &c);
@@ -1867,10 +1868,10 @@ static void paint_card(struct app *a)
             wlwin_text(w, r.x + 8, r.y + (FONT_ROW_H - LM_FONT_H) / 2, name, 1, on ? lm_theme.on_colour : lm_theme.text, rw - 16);
         }
         if (!vt_families())
-            wlwin_text(w, x, c.y + 48, "No TrueType fonts were found.", 1, lm_theme.text, iw);
+            wlwin_text(w, x, c.y + 48, tr("No TrueType fonts were found."), 1, lm_theme.text, iw);
         wlsbar_paint(w, &sb, a->fgrab >= 0);
     } else {
-        labels[0] = "Close";
+        labels[0] = tr("Close");
         cols[0] = lm_theme.btn_blue;
         wlhelp_paint(&a->help, w, &c, a->px, a->py, true);
     }
@@ -1897,7 +1898,7 @@ static void card_accept(struct app *a, int which)
     } else if (p == P_NEW) {
         int w = atoi(a->field), h = atoi(a->field2);
         if (w < 1 || h < 1 || w > VD_MAX_PAGE || h > VD_MAX_PAGE) {
-            say(a, "A side is 1 .. %d pixels", VD_MAX_PAGE);
+            say(a, tr("A side is 1 .. %d pixels"), VD_MAX_PAGE);
             return;
         }
         a->prompt = P_NONE;
@@ -1915,7 +1916,7 @@ static void card_accept(struct app *a, int which)
             a->prompt = P_NONE;
     } else if (p == P_SAVEAS || p == P_EXPORT) {
         if (!field_path(a, p == P_SAVEAS ? ".svg" : ".png", path, sizeof(path))) {
-            say(a, "Give the file a name");
+            say(a, tr("Give the file a name"));
             return;
         }
         struct stat st;
@@ -1946,7 +1947,7 @@ static void card_accept(struct app *a, int which)
     } else if (p == P_COLOR) {
         uint32_t col;
         if (!vd_color_parse(a->field, &col)) {
-            say(a, "Write a colour like #3366cc, or none");
+            say(a, tr("Write a colour like #3366cc, or none"));
             return;
         }
         a->prompt = P_NONE;
@@ -2026,8 +2027,8 @@ static void paint_bar(struct app *a)
     bool round_;
     shown_style(a, &fill, &stroke, &width, &opacity, &round_);
     wlwin_fill(w, 0, w->bh - BAR_H, w->bw, BAR_H, lm_theme.bar);
-    paint_swatch(w, op_rect(a, OP_FILL_NONE), "Fill", fill);
-    paint_swatch(w, op_rect(a, OP_STROKE_NONE), "Stroke", stroke);
+    paint_swatch(w, op_rect(a, OP_FILL_NONE), tr("Fill"), fill);
+    paint_swatch(w, op_rect(a, OP_STROKE_NONE), tr("Stroke"), stroke);
     for (int k = 0; k < 2; k++) {
         const struct vd_grad *g = NULL;                         /* of the topmost selected object */
         for (int i = a->doc->n - 1; i >= 0; i--)
@@ -2049,14 +2050,14 @@ static void paint_bar(struct app *a)
     small_button(w, op_rect(a, OP_THIN), "-", false);
     wlwin_text(w, 40, w->bh - BAR_H + 35, t, 1, lm_theme.text, 70);
     small_button(w, op_rect(a, OP_THICK), "+", false);
-    snprintf(t, sizeof(t), "%d %% solid", (int)(opacity * 100 + 0.5));
+    snprintf(t, sizeof(t), tr("%d %% solid"), (int)(opacity * 100 + 0.5));
     small_button(w, op_rect(a, OP_LESS), "-", false);
     wlwin_text(w, 176, w->bh - BAR_H + 35, t, 1, lm_theme.text, 84);
     small_button(w, op_rect(a, OP_MORE), "+", false);
-    small_button(w, op_rect(a, OP_ROUND), round_ ? "Round" : "Sharp", false);
+    small_button(w, op_rect(a, OP_ROUND), round_ ? tr("Round") : tr("Sharp"), false);
     int kind = shown_dash(a);
-    small_button(w, op_rect(a, OP_DASH), kind < 0 ? "Custom" : DASHES[kind].name, kind != 0);
-    small_button(w, op_rect(a, OP_SNAP), "Grid", a->snap);
+    small_button(w, op_rect(a, OP_DASH), kind < 0 ? tr("Custom") : DASHES[kind].name, kind != 0);
+    small_button(w, op_rect(a, OP_SNAP), tr("Grid"), a->snap);
     snprintf(t, sizeof(t), "%d %%", (int)(a->zoom * 100 + 0.5));
     small_button(w, op_rect(a, OP_FIT), t, false);
     if (a->msg[0])
@@ -2091,7 +2092,7 @@ static void paint_strip(struct app *a)
     small_button(w, tb_rect(TB_BIGGER), "+", false);
     small_button(w, tb_rect(TB_BOLD), "B", t ? t->bold : a->tbold);
     small_button(w, tb_rect(TB_ITALIC), "I", t ? t->italic : a->titalic);
-    small_button(w, tb_rect(TB_ALIGN), al == 1 ? "Centre" : al == 2 ? "Right" : "Left", false);
+    small_button(w, tb_rect(TB_ALIGN), al == 1 ? tr("Centre") : al == 2 ? tr("Right") : tr("Left"), false);
 }
 
 static bool press_strip(struct app *a)
@@ -2138,13 +2139,13 @@ static void paint_grad_strip(struct app *a)
     int i = graded(a), type = i >= 0 ? gradof(a, a->doc->obj[i])[0].type : VD_FLAT;
     struct rect first = gb_rect(GB_FLAT), last = gb_rect(GB_TARGET), r = gb_rect(GB_RAMP);
     wlwin_round_fill(w, first.x - 4, first.y - 4, last.x + last.w - first.x + 8, first.h + 8 + 8, 12, lm_theme.bar);
-    small_button(w, first, "Flat", nselected(a) && !type);
-    small_button(w, gb_rect(GB_LINEAR), "Linear", type == VD_LINEAR);
-    small_button(w, gb_rect(GB_RADIAL), "Radial", type == VD_RADIAL);
+    small_button(w, first, tr("Flat"), nselected(a) && !type);
+    small_button(w, gb_rect(GB_LINEAR), tr("Linear"), type == VD_LINEAR);
+    small_button(w, gb_rect(GB_RADIAL), tr("Radial"), type == VD_RADIAL);
     small_button(w, gb_rect(GB_ADD), "+", false);
     small_button(w, gb_rect(GB_LESS), "-", false);
-    small_button(w, gb_rect(GB_REVERSE), "Reverse", false);
-    small_button(w, last, a->gstroke ? "Stroke" : "Fill", a->gstroke);
+    small_button(w, gb_rect(GB_REVERSE), tr("Reverse"), false);
+    small_button(w, last, a->gstroke ? tr("Stroke") : tr("Fill"), a->gstroke);
     wlwin_fill(w, r.x, r.y + 2, r.w, 18, lm_theme.control);
     if (i < 0)
         return;
@@ -2347,7 +2348,7 @@ static void paint_corners(struct app *a)
     const struct vd_obj *o = rounded(a);
     double r = o ? o->rr.r : a->corner, f = LM_CLAMP(r / corner_max(a), 0.0, 1.0);
     wlwin_round_fill(w, t.x - 72, t.y - 3, t.w + 140, 26, 12, lm_theme.bar);
-    wlwin_text(w, t.x - 62, t.y + 2, "Corners", 1, lm_theme.text, 0);
+    wlwin_text(w, t.x - 62, t.y + 2, tr("Corners"), 1, lm_theme.text, 0);
     wlwin_round_fill(w, t.x, t.y + 7, t.w, 6, 3, lm_theme.control);
     wlwin_round_fill(w, t.x, t.y + 7, (int)(f * t.w) + 1, 6, 3, lm_theme.btn_blue);
     wlwin_round_fill(w, t.x + (int)(f * t.w) - 7, t.y + 3, 14, 14, 7, lm_theme.text);
@@ -2370,10 +2371,10 @@ static bool press_corners(struct app *a)
 
 static void paint_align(struct app *a)
 {
-    static const char *const tips[AL_N] = { "Left edges  Ctrl+Shift+L", "Centres  Ctrl+Shift+C", "Right edges  Ctrl+Shift+R", "Tops  Ctrl+Shift+T",
-                                            "Middles  Ctrl+Shift+M", "Bottoms  Ctrl+Shift+B", "Space out across  Ctrl+Shift+H",
-                                            "Space out down  Ctrl+Shift+V", "Line up with the page", "Join  Ctrl+Shift+U",
-                                            "Cut the upper ones out  Ctrl+Shift+D", "Keep what they share  Ctrl+Shift+I", "Cut what they share  Ctrl+Shift+X" };
+    static const char *const tips[AL_N] = { N_("Left edges  Ctrl+Shift+L"), N_("Centres  Ctrl+Shift+C"), N_("Right edges  Ctrl+Shift+R"), N_("Tops  Ctrl+Shift+T"),
+                                            N_("Middles  Ctrl+Shift+M"), N_("Bottoms  Ctrl+Shift+B"), N_("Space out across  Ctrl+Shift+H"),
+                                            N_("Space out down  Ctrl+Shift+V"), N_("Line up with the page"), N_("Join  Ctrl+Shift+U"),
+                                            N_("Cut the upper ones out  Ctrl+Shift+D"), N_("Keep what they share  Ctrl+Shift+I"), N_("Cut what they share  Ctrl+Shift+X") };
     struct wlwin *w = &a->win;
     if (!align_strip(a))
         return;
@@ -2385,7 +2386,7 @@ static void paint_align(struct app *a)
         if (a->drag == D_NONE && in(r, a->px, a->py))
             hot = i;
         if (i == AL_PAGE) {
-            small_button(w, r, "Page", a->to_page);
+            small_button(w, r, tr("Page"), a->to_page);
             continue;
         }
         wlwin_round_fill(w, r.x, r.y, r.w, r.h, 8, hot == i ? lm_theme.button_hover : lm_theme.control);
@@ -2394,7 +2395,7 @@ static void paint_align(struct app *a)
         else
             al_icon(w, r, i, lm_theme.text);
     }
-    static const char *const tr_tips[TR_N] = { "Turn left  Ctrl+[", "Turn right  Ctrl+]", "Mirror across  Ctrl+Shift+F", "Mirror down  Ctrl+Shift+J" };
+    static const char *const tr_tips[TR_N] = { N_("Turn left  Ctrl+["), N_("Turn right  Ctrl+]"), N_("Mirror across  Ctrl+Shift+F"), N_("Mirror down  Ctrl+Shift+J") };
     struct rect t0 = tr_rect(a, 0), t1 = tr_rect(a, TR_N - 1);
     wlwin_round_fill(w, t0.x - 4, t0.y - 4, t1.x + t1.w - t0.x + 8, t0.h + 8, 12, lm_theme.bar);
     int turn_hot = -1;
@@ -2511,7 +2512,7 @@ static void layer_do(struct app *a, int what)
     switch (what) {
     case LB_NEW:
         if (d->nlayer >= VD_MAX_LAYERS) {
-            say(a, "No room for more layers");
+            say(a, tr("No room for more layers"));
             return;
         }
         remember(a);
@@ -2520,11 +2521,11 @@ static void layer_do(struct app *a, int what)
         break;
     case LB_DELETE:
         if (d->nlayer < 2) {
-            say(a, "A drawing has one layer at least");
+            say(a, tr("A drawing has one layer at least"));
             return;
         }
         remember(a);
-        say(a, "\"%s\" is gone (%d objects); Ctrl+Z brings it back", a->doc->layer[l].name, layer_count(a, l));
+        say(a, tr("\"%s\" is gone (%d objects); Ctrl+Z brings it back"), a->doc->layer[l].name, layer_count(a, l));
         vd_layer_remove(a->doc, l);
         a->no = -1;
         break;
@@ -2543,7 +2544,7 @@ static void layer_do(struct app *a, int what)
     }
     case LB_MERGE:
         if (!l) {
-            say(a, "There is no layer below");
+            say(a, tr("There is no layer below"));
             return;
         }
         remember(a);
@@ -2552,7 +2553,7 @@ static void layer_do(struct app *a, int what)
         break;
     default:
         if (!nselected(a)) {
-            say(a, "Select something first");
+            say(a, tr("Select something first"));
             return;
         }
         if (!can_draw(a))
@@ -2563,7 +2564,7 @@ static void layer_do(struct app *a, int what)
                 a->doc->obj[i]->layer = l;
         vd_sort(a->doc);
         a->no = -1;
-        say(a, "Moved to \"%s\"", a->doc->layer[l].name);
+        say(a, tr("Moved to \"%s\""), a->doc->layer[l].name);
         break;
     }
     layer_show(a);
@@ -2571,13 +2572,13 @@ static void layer_do(struct app *a, int what)
 
 static void paint_layers(struct app *a)
 {
-    static const char *const names[LB_N] = { "New", "Delete", "Rename", "Up", "Down", "Merge", "Move selection here" };
+    static const char *const names[LB_N] = { N_("New"), N_("Delete"), N_("Rename"), N_("Up"), N_("Down"), N_("Merge"), N_("Move selection here") };
     struct wlwin *w = &a->win;
     if (!a->layers)
         return;
     struct rect p = layer_panel(a);
     wlwin_round_fill(w, p.x, p.y, p.w, p.h, 12, lm_theme.bar);
-    wlwin_text(w, p.x + 12, p.y + 8, "Layers", 1, lm_theme.text_bright, 0);
+    wlwin_text(w, p.x + 12, p.y + 8, tr("Layers"), 1, lm_theme.text_bright, 0);
     int top = layer_top(a);
     for (int r = 0; r < layer_vis(a); r++) {
         int l = a->doc->nlayer - 1 - top - r;
@@ -3088,13 +3089,13 @@ static void ic_smart(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail L[2])
 {
-    static const char *const tool_tips[T_N] = { "Select  V", "Edit nodes  A", "Pen (curves)  P", "Pencil  B", "Line  L", "Rectangle  R", "Ellipse  E",
-                                                "Polygon, star  G", "Text  T", "Gradient  D", "Move the view  H", "Pipette  I" };
+    static const char *const tool_tips[T_N] = { N_("Select  V"), N_("Edit nodes  A"), N_("Pen (curves)  P"), N_("Pencil  B"), N_("Line  L"), N_("Rectangle  R"), N_("Ellipse  E"),
+                                                N_("Polygon, star  G"), N_("Text  T"), N_("Gradient  D"), N_("Move the view  H"), N_("Pipette  I") };
     static void (*const tool_icons[T_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_select, ic_nodes, ic_pen, ic_pencil, ic_line, ic_rect,
                                                                                          ic_ellipse, ic_poly, ic_text, ic_grad, ic_hand, ic_pick };
-    static const char *const act_tips[A_N] = { "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Export PNG  Ctrl+E", "Undo  Ctrl+Z",
-                                               "Redo  Ctrl+Y", "Layers  Y", "Help  F1",
-                                               "Place a picture  Ctrl+I", "Rulers and guides  Ctrl+R", "Catch on objects  N" };
+    static const char *const act_tips[A_N] = { N_("New  Ctrl+N"), N_("Open  Ctrl+O"), N_("Save  Ctrl+S"), N_("Save as  Ctrl+Shift+S"), N_("Export PNG  Ctrl+E"), N_("Undo  Ctrl+Z"),
+                                               N_("Redo  Ctrl+Y"), N_("Layers  Y"), N_("Help  F1"),
+                                               N_("Place a picture  Ctrl+I"), N_("Rulers and guides  Ctrl+R"), N_("Catch on objects  N") };
     static void (*const act_icons[A_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas,
                                                                                         wlrail_ic_down, wlrail_ic_undo, wlrail_ic_redo, ic_layers, NULL,
                                                                                         ic_place, ic_rulers, ic_smart };
@@ -3327,7 +3328,7 @@ static bool press_guide(struct app *a)
         if (top && left)
             return true;
         if (a->doc->nguide >= VD_MAX_GUIDES) {
-            say(a, "No room for another guide");
+            say(a, tr("No room for another guide"));
             return true;
         }
         a->guide = a->doc->nguide;
@@ -3357,13 +3358,13 @@ static void pick_style(struct app *a, bool shift)
         if (o && !vd_image_colour(o, x, y, &c))
             return;
         if (!(c >> 24)) {
-            say(a, "Nothing to take a colour from here");
+            say(a, tr("Nothing to take a colour from here"));
             return;
         }
         char t[16];
         vd_color_text(c, t, sizeof(t));
         set_style(a, shift ? ST_STROKE : ST_FILL, c, 0);
-        say(a, "%s colour %s", shift ? "Stroke" : "Fill", t);
+        say(a, tr("%s colour %s"), shift ? tr("Stroke") : tr("Fill"), t);
         return;
     }
     a->fill = o->fill;
@@ -3405,7 +3406,7 @@ static void pick_style(struct app *a, bool shift)
             }
         }
     }
-    say(a, kept ? "The look is on the selection" : "New objects get this look");
+    say(a, kept ? tr("The look is on the selection") : tr("New objects get this look"));
 }
 
 static void press_canvas(struct app *a, uint32_t time_ms)
@@ -3516,7 +3517,7 @@ static void press_canvas(struct app *a, uint32_t time_ms)
         if (i >= 0)
             a->doc->obj[i]->sel = true;             /* (one object of a group can be reshaped by itself) */
         if (i >= 0 && a->doc->obj[i]->text)
-            say(a, "Ctrl+Shift+P turns a text into a path");
+            say(a, tr("Ctrl+Shift+P turns a text into a path"));
         break;
     }
     case T_PEN: {
@@ -3731,7 +3732,7 @@ static void motion_canvas(struct app *a)
             ang = round(ang / (M_PI / 12)) * (M_PI / 12);
         double co = cos(ang), si = sin(ang);
         apply_to_selection(a, (struct vd_mat){ co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy });
-        say(a, "%.0f degrees", ang * 180 / M_PI);
+        say(a, tr("%.0f degrees"), ang * 180 / M_PI);
         break;
     }
     case D_NODE:
@@ -3905,12 +3906,12 @@ static void action(struct app *a, int i)
     case A_RULERS:
         a->rulers = !a->rulers;
         strip_y = a->rulers ? RULER + 6 : 6;
-        say(a, a->rulers ? "Drag from a ruler for a guide; drop it back to remove it" : "Rulers off");
+        say(a, a->rulers ? tr("Drag from a ruler for a guide; drop it back to remove it") : tr("Rulers off"));
         a->win.redraw = true;
         break;
     case A_SMART:
         a->smart = !a->smart;
-        say(a, a->smart ? "Points catch on objects, guides and the page" : "Catching is off");
+        say(a, a->smart ? tr("Points catch on objects, guides and the page") : tr("Catching is off"));
         a->win.redraw = true;
         break;
     case A_LAYERS:
@@ -4165,7 +4166,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 select_obj(a, i, true);
             }
             if (i >= 0)
-                wlwin_menu(w, "Copy\nPaste\nDuplicate\nDelete\nBring to front\nSend to back\nGroup\nUngroup\nText to path\nJoin\nCut upper out\nKeep shared\nCut shared");
+                wlwin_menu(w, tr("Copy\nPaste\nDuplicate\nDelete\nBring to front\nSend to back\nGroup\nUngroup\nText to path\nJoin\nCut upper out\nKeep shared\nCut shared"));
         }
         w->redraw = true;
     }
@@ -4446,10 +4447,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         a->snap = !a->snap;
     } else if (c == '[' || c == ']') {
         a->sides = LM_CLAMP(a->sides + (c == ']' ? 1 : -1), 3, 40);
-        say(a, "%d %s", a->sides, a->star ? "points" : "corners");
+        say(a, "%d %s", a->sides, a->star ? tr("points") : tr("corners"));
     } else if (c == '*') {
         a->star = !a->star;
-        say(a, a->star ? "A star" : "A polygon");
+        say(a, a->star ? tr("A star") : tr("A polygon"));
     } else if (c == 'x') {
         uint32_t fill, stroke;
         double wd, op_;
@@ -4838,6 +4839,12 @@ static int selftest(void)
 
 /* ---- main ------------------------------------------------------------------------------------------------------------------- */
 
+/* The settings changed, the language perhaps: the window's title is made again. */
+static void look_event(struct wlwin *w)
+{
+    title(w->data);
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();
@@ -4885,13 +4892,13 @@ int main(int argc, char **argv)
     wlpicker_init(&a.pk, svg_name);
     if (vt_default() >= 0)
         snprintf(a.family, sizeof(a.family), "%s", vt_family(vt_default()));
-    static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event, .menu = menu_event, .global = global_event };
+    static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event, .menu = menu_event, .global = global_event, .look = look_event };
     if (wlwin_connect(&a.win, "mellagui-draw", &ops, &a) < 0)
         return 1;
     if (wlwin_open(&a.win, "Draw", "mellagui.draw", win_w, win_h, 760, 480) < 0)
         return 1;
     wlclip_attach(&a.wclip, &a.win);
-    say(&a, "F1: help");
+    say(&a, tr("F1: help"));
     if (file) {
         char full[PATH_MAX];
         snprintf(a.field, sizeof(a.field), "%s", file);

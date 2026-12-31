@@ -3725,7 +3725,7 @@ static void set_title(struct app *a)
     if (!*base && net_parse(dir, &tnp) && tnp.sftp)                     /* "sftp://nas/": the server's name */
         base = tnp.conn;
     snprintf(t, sizeof(t), "%s - %s", !strcmp(dir, NET_PREFIX) ? tr("Network") : *base ? base : "/", tr("Files"));
-    WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+    wlwin_set_title(&a->win, t);
 }
 
 static void prompt_start(struct app *a, enum prompt kind, const char *initial);

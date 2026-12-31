@@ -24,6 +24,7 @@
 #include "mailoauth.h"
 #include "util.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define SMTP_IDLE_MS 60000
 #define SMTP_OPEN_MS 40000
@@ -150,7 +151,7 @@ bool smtp_start(struct smtp *s, const char *host, int port, enum imap_security s
     s->sec = sec;
     s->state = SMTP_FAILED;
     if (!addr_ok(from) || nrcpt < 1) {
-        snprintf(s->err, sizeof(s->err), "There is no valid sender or receiver address");
+        snprintf(s->err, sizeof(s->err), tr("There is no valid sender or receiver address"));
         return false;
     }
     s->rcpt = calloc((size_t)nrcpt, sizeof(char *));
@@ -158,7 +159,7 @@ bool smtp_start(struct smtp *s, const char *host, int port, enum imap_security s
         return false;
     for (int i = 0; i < nrcpt; i++) {
         if (!addr_ok(rcpt[i])) {
-            snprintf(s->err, sizeof(s->err), "\"%.100s\" is not an address I can send to", rcpt[i]);
+            snprintf(s->err, sizeof(s->err), tr("\"%.100s\" is not an address I can send to"), rcpt[i]);
             smtp_close(s);
             s->state = SMTP_FAILED;
             return false;
@@ -172,7 +173,7 @@ bool smtp_start(struct smtp *s, const char *host, int port, enum imap_security s
     s->msg = smtp_stuff(msg, msglen, &s->msglen);
     s->open_ms = s->last_io_ms = lm_mono_ms();
     if (!s->from || !s->user || !s->pass || !s->msg) {
-        snprintf(s->err, sizeof(s->err), "Out of memory");
+        snprintf(s->err, sizeof(s->err), tr("Out of memory"));
         return false;
     }
     if (port <= 0)
@@ -186,7 +187,7 @@ bool smtp_start(struct smtp *s, const char *host, int port, enum imap_security s
     }
     if (!ok) {
         if (!s->err[0])
-            snprintf(s->err, sizeof(s->err), "Cannot start the connection");
+            snprintf(s->err, sizeof(s->err), tr("Cannot start the connection"));
         return false;
     }
     fcntl(s->rfd, F_SETFL, fcntl(s->rfd, F_GETFL) | O_NONBLOCK);
@@ -236,7 +237,7 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
     switch (s->step) {
     case ST_GREET:
         if (code != 220) {
-            snprintf(why, sizeof(why), "The server did not greet us: %d %s", code, text);
+            snprintf(why, sizeof(why), tr("The server did not greet us: %d %s"), code, text);
             return fail(s, why);
         }
         s->step = ST_EHLO;
@@ -248,7 +249,7 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
         break;
     case ST_EHLO: {
         if (code != 250) {
-            snprintf(why, sizeof(why), "The server refused EHLO: %d %s", code, text);
+            snprintf(why, sizeof(why), tr("The server refused EHLO: %d %s"), code, text);
             return fail(s, why);
         }
         size_t o = 1;
@@ -314,7 +315,7 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
     case ST_AUTH_USER:
     case ST_AUTH_PASS: {
         if (code != 334) {
-            snprintf(why, sizeof(why), "The server refused the login: %d %s", code, text);
+            snprintf(why, sizeof(why), tr("The server refused the login: %d %s"), code, text);
             return fail(s, why);
         }
         const char *v = s->step == ST_AUTH_USER ? s->user : s->pass;
@@ -331,14 +332,14 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
     case ST_AUTH:
         wipe(&s->pass);
         if (code != 235) {
-            snprintf(why, sizeof(why), "The server refused the login: %d %s", code, text);
+            snprintf(why, sizeof(why), tr("The server refused the login: %d %s"), code, text);
             return fail(s, why);
         }
         send_from(s);
         break;
     case ST_FROM:
         if (code != 250) {
-            snprintf(why, sizeof(why), "The server refused the sender: %d %s", code, text);
+            snprintf(why, sizeof(why), tr("The server refused the sender: %d %s"), code, text);
             return fail(s, why);
         }
         s->rcpt_i = 0;
@@ -346,7 +347,7 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
         break;
     case ST_RCPT:
         if (code != 250 && code != 251) {
-            snprintf(why, sizeof(why), "The server refused %.100s: %d %s", s->rcpt[s->rcpt_i], code, text);
+            snprintf(why, sizeof(why), tr("The server refused %.100s: %d %s"), s->rcpt[s->rcpt_i], code, text);
             return fail(s, why);
         }
         s->rcpt_i++;
@@ -354,7 +355,7 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
         break;
     case ST_DATA:
         if (code != 354) {
-            snprintf(why, sizeof(why), "The server would not take the message: %d %s", code, text);
+            snprintf(why, sizeof(why), tr("The server would not take the message: %d %s"), code, text);
             return fail(s, why);
         }
         s->step = ST_BODY;
@@ -363,7 +364,7 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
         break;
     case ST_BODY:
         if (code != 250) {
-            snprintf(why, sizeof(why), "The server refused the message: %d %s", code, text);
+            snprintf(why, sizeof(why), tr("The server refused the message: %d %s"), code, text);
             return fail(s, why);
         }
         s->step = ST_QUIT;
@@ -485,7 +486,7 @@ bool smtp_pump(struct smtp *s)
         if (s->ebuf[0])
             mailnet_explain(s->ebuf, why, sizeof(why));
         else
-            snprintf(why, sizeof(why), "The server closed the connection");
+            snprintf(why, sizeof(why), tr("The server closed the connection"));
         fail(s, why);
         return true;
     }

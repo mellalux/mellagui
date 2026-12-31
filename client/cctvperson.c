@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "wltext.h"
+#include "../src/lang.h"
 
 struct geom {
     int rows;
@@ -133,13 +134,13 @@ static void ended(struct cctv_person_card *c)
     }
     c->done = true;
     if (c->added) {
-        snprintf(c->msg, sizeof(c->msg), "%d picture%s of %s added.%s", c->added, c->added == 1 ? "" : "s", c->learning,
-                 several ? " Other faces were seen too: look at the pictures." : "");
+        snprintf(c->msg, sizeof(c->msg), trn("%d picture of %s added.%s", "%d pictures of %s added.%s", c->added), c->added, c->learning,
+                 several ? tr(" Other faces were seen too: look at the pictures.") : "");
         c->bad = false;
     } else if (faceless) {
-        say(c, true, "%s", "No face clear enough in that file. Try another one.");
+        say(c, true, "%s", tr("No face clear enough in that file. Try another one."));
     } else {
-        say(c, true, "It did not work: %.150s", *last ? last : "nothing was said");
+        say(c, true, tr("It did not work: %.150s"), *last ? last : tr("nothing was said"));
     }
     tidy(c);
 }
@@ -180,28 +181,28 @@ static void accept(struct cctv_person_card *c)
     for (size_t n = strlen(name); n && name[n - 1] == ' '; n--)
         name[n - 1] = 0;
     if (!name[0]) {
-        say(c, true, "%s", "Write the person's name first.");
+        say(c, true, "%s", tr("Write the person's name first."));
         c->focus = 0;
         return;
     }
     if (!cctv_person_name_ok(name)) {
-        say(c, true, "%s", "A name is shorter than 40 letters, without / and not beginning with a dot.");
+        say(c, true, "%s", tr("A name is shorter than 40 letters, without / and not beginning with a dot."));
         c->focus = 0;
         return;
     }
     struct stat st;
     if (!c->file[0] || c->file[strlen(c->file) - 1] == '/') {
-        say(c, true, "%s", "Choose a video or a picture from the list.");
+        say(c, true, "%s", tr("Choose a video or a picture from the list."));
         c->focus = 1;
         return;
     }
     lm_resolve_path(c->home, c->file, full, sizeof(full));
     if (stat(full, &st) || !S_ISREG(st.st_mode)) {
-        say(c, true, "%s", "There is no such file.");
+        say(c, true, "%s", tr("There is no such file."));
         return;
     }
     if (!faceid_installed()) {
-        say(c, true, "%s", "The face models are not installed.");
+        say(c, true, "%s", tr("The face models are not installed."));
         return;
     }
     static char known[CCTV_PEOPLE_MAX][CCTV_PERSON_NAME];
@@ -210,11 +211,11 @@ static void accept(struct cctv_person_card *c)
         if (!strcmp(known[i], name))
             at = i;
     if (at < 0 && n >= CCTV_PEOPLE_MAX) {
-        say(c, true, "%s", "There is no room for more people.");
+        say(c, true, "%s", tr("There is no room for more people."));
         return;
     }
     if (at >= 0 && pictures[at] >= CCTV_PERSON_PICTURES) {
-        say(c, true, "%s has as many pictures as are read: delete some first.", name);
+        say(c, true, tr("%s has as many pictures as are read: delete some first."), name);
         return;
     }
     char dir[PATH_MAX + CCTV_PERSON_NAME + 2];
@@ -222,7 +223,7 @@ static void accept(struct cctv_person_card *c)
     c->made = stat(dir, &st) != 0;
     int p[2];
     if (pipe2(p, O_CLOEXEC) < 0) {
-        say(c, true, "%s", "It cannot be started.");
+        say(c, true, "%s", tr("It cannot be started."));
         return;
     }
     snprintf(c->learning, sizeof(c->learning), "%.*s", CCTV_PERSON_NAME - 1, name);
@@ -238,7 +239,7 @@ static void accept(struct cctv_person_card *c)
     close(p[1]);
     if (pid < 0) {
         close(p[0]);
-        say(c, true, "%s", "It cannot be started.");
+        say(c, true, "%s", tr("It cannot be started."));
         return;
     }
     fcntl(p[0], F_SETFL, O_NONBLOCK);
@@ -247,7 +248,7 @@ static void accept(struct cctv_person_card *c)
     c->len = 0;
     c->added = 0;
     c->done = false;
-    say(c, false, "Looking for the faces of %s... A long video takes a while.", c->learning);
+    say(c, false, tr("Looking for the faces of %s... A long video takes a while."), c->learning);
 }
 
 /* After one file: the same person, another file. */
@@ -269,16 +270,16 @@ static void again(struct cctv_person_card *c)
 static int buttons(const struct cctv_person_card *c, const char **label)
 {
     if (c->pid > 0) {
-        label[0] = "Stop";
+        label[0] = tr("Stop");
         return 1;
     }
     if (c->done && c->added) {
-        label[0] = "More";
-        label[1] = "Done";
+        label[0] = tr("More");
+        label[1] = tr("Done");
         return 2;
     }
-    label[0] = "Cancel";
-    label[1] = "Add";
+    label[0] = tr("Cancel");
+    label[1] = tr("Add");
     return 2;
 }
 
@@ -286,7 +287,7 @@ static void press(struct cctv_person_card *c, int b)
 {
     if (c->pid > 0) {
         stop(c);
-        say(c, false, "%s", "Stopped: nothing was added.");
+        say(c, false, "%s", tr("Stopped: nothing was added."));
     } else if (b == 0 && c->done && c->added) {
         again(c);
     } else if (b == 1 && c->done && c->added) {
@@ -306,18 +307,18 @@ void cctvperson_paint(struct cctv_person_card *c, struct wlwin *w, double px, do
     layout(c, w, &g);
     char title[96];
     if (c->known)
-        snprintf(title, sizeof(title), "More pictures of %.60s", c->name);
+        snprintf(title, sizeof(title), tr("More pictures of %.60s"), c->name);
     else
-        snprintf(title, sizeof(title), "Add a person");
+        snprintf(title, sizeof(title), tr("Add a person"));
     struct wlcard frame;
     wlcard_frame(w, &frame, c->card.w, c->card.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     int x = c->card.x + WLCARD_PAD, wd = c->card.w - 2 * WLCARD_PAD;
     if (!c->known) {
-        wlwin_text(w, x, g.name.y + (g.name.h - LM_FONT_H) / 2, "Name", 1, lm_theme.text_soft, 56);
+        wlwin_text(w, x, g.name.y + (g.name.h - LM_FONT_H) / 2, tr("Name"), 1, lm_theme.text_soft, 56);
         wlwin_round_fill(w, g.name.x, g.name.y, g.name.w, g.name.h, 8, lm_theme.control);
         wltext_paint(w, g.name.x + 8, g.name.y + 5, g.name.w - 16, c->name, c->focus == 0, lm_theme.text_bright, lm_theme.button_hover, lm_theme.accent);
     }
-    wlwin_text(w, x, g.say_y, "A video or a picture of this person alone:", 1, lm_theme.text_soft, wd);
+    wlwin_text(w, x, g.say_y, tr("A video or a picture of this person alone:"), 1, lm_theme.text_soft, wd);
     wlwin_round_fill(w, g.file.x, g.file.y, g.file.w, g.file.h, 8, lm_theme.control);
     wltext_paint(w, g.file.x + 8, g.file.y + 5, g.file.w - 16, c->file, c->focus == 1, lm_theme.text_bright, lm_theme.button_hover, lm_theme.accent);
     if (g.rows)

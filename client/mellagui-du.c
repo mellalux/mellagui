@@ -524,7 +524,7 @@ static void set_title(struct app *a)
     const char *nm = a->cur ? a->cur->name : "";
     const char *base = strrchr(nm, '/') && strlen(strrchr(nm, '/')) > 1 ? strrchr(nm, '/') + 1 : nm;
     snprintf(t, sizeof(t), tr("%s - Disk usage"), base);
-    WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+    wlwin_set_title(&a->win, t);
 }
 
 static void relayout(struct app *a)

@@ -1,5 +1,6 @@
 /* blocksbuild.c - the plans, the sites and the ghosts. See blocksbuild.h. */
 #include "blocksbuild.h"
+#include "../src/lang.h"
 
 #include <math.h>
 #include <string.h>
@@ -8,8 +9,8 @@ static const struct {
 	const char *name;
 	int cobble, planks, gold;
 } k_plans[BL_PLAN_COUNT] = {
-	{ "barracks", 12, 8, 0 }, { "watchtower", 20, 10, 0 }, { "wall", 6, 0, 0 }, { "gate", 6, 4, 0 },
-	{ "smithy", 12, 6, 0 }, { "mage tower", 24, 8, 8 }, { "infirmary", 6, 12, 0 }, { "mine", 6, 10, 0 },
+	{ N_("barracks"), 12, 8, 0 }, { N_("watchtower"), 20, 10, 0 }, { N_("wall"), 6, 0, 0 }, { N_("gate"), 6, 4, 0 },
+	{ N_("smithy"), 12, 6, 0 }, { N_("mage tower"), 24, 8, 8 }, { N_("infirmary"), 6, 12, 0 }, { N_("mine"), 6, 10, 0 },
 };
 
 /* a cell of the plan before it is turned and placed: u along the width, v into the depth, y up */
@@ -207,7 +208,7 @@ bool bl_plan_lay(const struct bl_world *w, int plan, int rot, int x, int y, int 
 	rot &= 3;
 	if (!n) {
 		if (why)
-			*why = "There is no such building";
+			*why = tr("There is no such building");
 		return false;
 	}
 	const bool follows = plan == BL_PLAN_WALL, joins = plan == BL_PLAN_WALL || plan == BL_PLAN_GATE;
@@ -218,21 +219,21 @@ bool bl_plan_lay(const struct bl_world *w, int plan, int rot, int x, int y, int 
 				/* (a column of the wall that is already built is its own ground: the cell is looked at below) */
 				int b = bl_get(w, cx, base - 1, cz);
 				if (!bl_solid(b))
-					err = "There is no ground for it";
+					err = tr("There is no ground for it");
 			}
 		}
 		struct bl_cell c = { (int16_t)cx, (int16_t)(base + p[i].y), (int16_t)cz, (uint8_t)p[i].block };
 		if (cx < 1 || cz < 1 || cx >= w->w - 1 || cz >= w->d - 1 || c.y < 1 || c.y >= w->h - 2) {
 			if (!err)
-				err = "Too near the edge of the world";
+				err = tr("Too near the edge of the world");
 		}
 		int cur = bl_get(w, c.x, c.y, c.z);
 		if (joins && cur == c.block)
 			continue;                                   /* already there: walls meet at a corner */
 		if (cur != BL_AIR && !err)
-			err = bl_water(cur) ? "Not in water" : "Something is in the way";
+			err = bl_water(cur) ? tr("Not in water") : tr("Something is in the way");
 		if (!follows && p[i].y == 0 && !bl_solid(bl_get(w, c.x, c.y - 1, c.z)) && !err)
-			err = "The ground is not flat there";
+			err = tr("The ground is not flat there");
 		bool dup = false;
 		for (int s = 0; s < nothers; s++) {
 			if (!others[s].on)
@@ -242,7 +243,7 @@ bool bl_plan_lay(const struct bl_world *w, int plan, int rot, int x, int y, int 
 					if (joins && others[s].c[k].block == c.block)
 						dup = true;
 					else if (!err)
-						err = "Another building is planned there";
+						err = tr("Another building is planned there");
 				}
 		}
 		if (!dup)
@@ -254,10 +255,10 @@ bool bl_plan_lay(const struct bl_world *w, int plan, int rot, int x, int y, int 
 		for (int cz = lo[2]; cz <= hi[2] && !err; cz++)
 			for (int cx = lo[0]; cx <= hi[0] && !err; cx++) {
 				if (!bl_solid(bl_get(w, cx, y - 1, cz)))
-					err = "The ground is not flat there";
+					err = tr("The ground is not flat there");
 				for (int cy = y; cy <= hi[1] && !err; cy++)
 					if (bl_get(w, cx, cy, cz) != BL_AIR)
-						err = "Something is in the way";
+						err = tr("Something is in the way");
 			}
 		for (int s = 0; s < nothers && !err; s++) {
 			if (!others[s].on)
@@ -265,11 +266,11 @@ bool bl_plan_lay(const struct bl_world *w, int plan, int rot, int x, int y, int 
 			int olo[3], ohi[3];
 			bl_site_box(&others[s], olo, ohi);
 			if (olo[0] <= hi[0] && ohi[0] >= lo[0] && olo[2] <= hi[2] && ohi[2] >= lo[2])
-				err = "Another building is planned there";
+				err = tr("Another building is planned there");
 		}
 	}
 	if (!out->n && !err)
-		err = "It is there already";
+		err = tr("It is there already");
 	out->on = !err;
 	if (why)
 		*why = err;

@@ -1,5 +1,6 @@
 /* blocks.c - the world of blocks: generation, editing, picking, the player's physics, the save file. See blocks.h. */
 #include "blocks.h"
+#include "../src/lang.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -12,8 +13,8 @@
 const int8_t bl_face_n[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
 
 static const char *const k_names[BL_COUNT] = {
-	"air", "grass", "dirt", "stone", "sand", "log", "leaves", "planks", "glass", "water", "bedrock", "brick", "snow", "cobble", "torch", "lamp",
-	"flow1", "flow2", "flow3", "flow4", "flow5", "flow6", "flow7", "keep", "barracks", "gate", "watchpost", "redkeep", "gold", "smithy", "magetower", "infirmary", "mine", "keepflag", "redflag",
+	N_("air"), N_("grass"), N_("dirt"), N_("stone"), N_("sand"), N_("log"), N_("leaves"), N_("planks"), N_("glass"), N_("water"), N_("bedrock"), N_("brick"), N_("snow"), N_("cobble"), N_("torch"), N_("lamp"),
+	"flow1", "flow2", "flow3", "flow4", "flow5", "flow6", "flow7", N_("keep"), N_("barracks"), N_("gate"), N_("watchpost"), N_("redkeep"), N_("gold"), N_("smithy"), N_("magetower"), N_("infirmary"), N_("mine"), N_("keepflag"), N_("redflag"),
 };
 
 const char *bl_block_name(int block)
@@ -1161,14 +1162,14 @@ struct bl_world *bl_load_with(const char *path, char **note, const char **err)
 	FILE *f = fopen(path, "rb");
 	if (!f) {
 		if (err)
-			*err = "cannot open the file";
+			*err = tr("cannot open the file");
 		return NULL;
 	}
 	struct stat st;
 	if (fstat(fileno(f), &st) != 0 || st.st_size < (off_t)SAVE_HEADER || st.st_size > (off_t)(512u << 20)) {
 		fclose(f);
 		if (err)
-			*err = "not a world file";
+			*err = tr("not a world file");
 		return NULL;
 	}
 	size_t len = (size_t)st.st_size;
@@ -1177,37 +1178,37 @@ struct bl_world *bl_load_with(const char *path, char **note, const char **err)
 		free(data);
 		fclose(f);
 		if (err)
-			*err = "cannot read the file";
+			*err = tr("cannot read the file");
 		return NULL;
 	}
 	fclose(f);
 
 	if (memcmp(data, SAVE_MAGIC, 4) != 0) {
-		e = "not a world file";
+		e = tr("not a world file");
 		goto out;
 	}
 	if (rd32(data + 4) != SAVE_VERSION) {
-		e = "a world file of another version";
+		e = tr("a world file of another version");
 		goto out;
 	}
 	uint32_t kind = rd32(data + 8), seed = rd32(data + 12), W = rd32(data + 16), D = rd32(data + 20), H = rd32(data + 24);
 	uint32_t ground = rd32(data + 28), count = rd32(data + 32);
 	if (kind > 1 || W < BL_MIN_SIZE || W > BL_MAX_SIZE || D < BL_MIN_SIZE || D > BL_MAX_SIZE || H < BL_MIN_H || H > BL_MAX_H) {
-		e = "the size of the world is not valid";
+		e = tr("the size of the world is not valid");
 		goto out;
 	}
 	if (kind == 1 && (ground < 2 || ground > H - 8)) {
-		e = "the size of the world is not valid";
+		e = tr("the size of the world is not valid");
 		goto out;
 	}
 	size_t cells = (size_t)W * D * H;
 	if (count > cells || (size_t)count * 2 > len - SAVE_HEADER) {
-		e = "the file ends too early";
+		e = tr("the file ends too early");
 		goto out;
 	}
 	w = baseline((uint8_t)kind, seed, (int)W, (int)D, (int)H, (int)ground);
 	if (!w) {
-		e = "out of memory";
+		e = tr("out of memory");
 		goto out;
 	}
 	size_t pos = SAVE_HEADER, idx = 0;
@@ -1216,7 +1217,7 @@ struct bl_world *bl_load_with(const char *path, char **note, const char **err)
 		int shift = 0;
 		for (;;) {
 			if (pos >= len || shift > 28) {
-				e = "the file ends too early";
+				e = tr("the file ends too early");
 				goto out;
 			}
 			uint8_t c = data[pos++];
@@ -1226,21 +1227,21 @@ struct bl_world *bl_load_with(const char *path, char **note, const char **err)
 				break;
 		}
 		if (i > 0 && delta == 0) {
-			e = "the edits are out of order";
+			e = tr("the edits are out of order");
 			goto out;
 		}
 		idx = i == 0 ? (size_t)delta : idx + delta;
 		if (idx >= cells) {
-			e = "an edit is outside the world";
+			e = tr("an edit is outside the world");
 			goto out;
 		}
 		if (pos >= len) {
-			e = "the file ends too early";
+			e = tr("the file ends too early");
 			goto out;
 		}
 		uint8_t blk = data[pos++];
 		if (blk >= BL_COUNT) {
-			e = "a block that is none";
+			e = tr("a block that is none");
 			goto out;
 		}
 		w->b[idx] = blk;
@@ -1248,7 +1249,7 @@ struct bl_world *bl_load_with(const char *path, char **note, const char **err)
 	size_t nnote = 0;
 	if (pos != len) {                                               /* the caller's note, and nothing after it */
 		if (len - pos < 8 || memcmp(data + pos, SAVE_NOTE, 4) != 0 || rd32(data + pos + 4) != len - pos - 8 || len - pos - 8 > BL_NOTE_MAX) {
-			e = "there is more in the file than it says";
+			e = tr("there is more in the file than it says");
 			goto out;
 		}
 		nnote = len - pos - 8;
@@ -1257,7 +1258,7 @@ struct bl_world *bl_load_with(const char *path, char **note, const char **err)
 	if (note && nnote) {
 		*note = malloc(nnote + 1);
 		if (!*note) {
-			e = "out of memory";
+			e = tr("out of memory");
 			goto out;
 		}
 		memcpy(*note, data + pos, nnote);
@@ -1277,7 +1278,7 @@ out:
 	free(data);
 	bl_world_free(w);
 	if (!res && err)
-		*err = e ? e : "the file is damaged";
+		*err = e ? e : tr("the file is damaged");
 	return res;
 }
 

@@ -1,0 +1,10 @@
+# MellaGUI: eesti keel, cctvrec
+
+"ffmpeg stopped (is the disk full?)" = "ffmpeg peatus (kas ketas on täis?)"
+"ffmpeg or the disk cannot keep up" = "ffmpeg või ketas ei jõua järele"
+"cannot make a file in %.120s: %s" = "faili ei saa teha kaustas %.120s: %s"
+"Recording" = "Salvestamine"
+"no picture could be made" = "pilti ei saanud teha"
+"ffmpeg could not finish the file" = "ffmpeg ei saanud faili lõpetada"
+"the recording failed" = "salvestamine nurjus"
+"%s - trying again" = "%s - proovin uuesti"

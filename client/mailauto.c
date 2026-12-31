@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "mailauto.h"
+#include "../src/lang.h"
 
 #define XML_MAX (256 * 1024)
 
@@ -74,13 +75,13 @@ const char *mailauto_note(const char *s)
     if (at)
         s = at + 1;
     if (in_list(" gmail.com googlemail.com imap.gmail.com ", s))
-        return "Google needs an app password: myaccount.google.com/apppasswords";
+        return tr("Google needs an app password: myaccount.google.com/apppasswords");
     if (in_list(" outlook.com hotmail.com live.com msn.com outlook.office365.com ", s))
-        return "Microsoft wants a sign-in with its page: use the Outlook button of the Add card.";
+        return tr("Microsoft wants a sign-in with its page: use the Outlook button of the Add card.");
     if (in_list(" yahoo.com ymail.com imap.mail.yahoo.com ", s))
-        return "Yahoo needs an app password (Account security).";
+        return tr("Yahoo needs an app password (Account security).");
     if (in_list(" icloud.com me.com mac.com imap.mail.me.com ", s))
-        return "iCloud needs an app-specific password (account.apple.com).";
+        return tr("iCloud needs an app-specific password (account.apple.com).");
     return NULL;
 }
 

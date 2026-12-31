@@ -36,6 +36,7 @@
 #include "srvrules.h"
 #include "srvufw.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define BACKUPS "/var/backups/mellagui-server"
 #define IDLE_MS (15 * 60 * 1000)
@@ -183,7 +184,7 @@ static int run(const char *const *argv, char *out, size_t n)
 static bool resolve(const char *path, char *real, size_t n, bool *there, bool make)
 {
     if (!srv_path_ok(path)) {
-        reply("err", "%s is not one of the settings files this program may touch", path);
+        reply("err", tr("%s is not one of the settings files this program may touch"), path);
         return false;
     }
     char full[PATH_MAX];
@@ -198,7 +199,7 @@ static bool resolve(const char *path, char *real, size_t n, bool *there, bool ma
         free(rootr);
         struct stat st;
         if (!ok || stat(r, &st) < 0 || !S_ISREG(st.st_mode)) {
-            reply("err", "%s leads to %s, which this program may not touch", path, r);
+            reply("err", tr("%s leads to %s, which this program may not touch"), path, r);
             free(r);
             return false;
         }
@@ -235,7 +236,7 @@ static bool resolve(const char *path, char *real, size_t n, bool *there, bool ma
     }
     free(rd);
     if (!ok) {
-        reply("err", "%s: there is no such folder", path);
+        reply("err", tr("%s: there is no such folder"), path);
         return false;
     }
     *there = false;
@@ -370,7 +371,7 @@ static void wait_end(bool revert, const char *word, const char *why)
 {
     if (!g_wait.on)
         return;
-    const char *noun = g_wait.ufw ? "the old rules are" : "the old file is";
+    const char *noun = g_wait.ufw ? tr("the old rules are") : tr("the old file is");
     if (revert && g_wait.ufw) {
         ufw_restore();
     } else if (revert) {
@@ -398,7 +399,7 @@ static void wait_end(bool revert, const char *word, const char *why)
 static void change(const char *path, const char *basehash, const char *data, size_t n)
 {
     if (g_wait.on) {
-        reply("err", "Another change waits to be confirmed first");
+        reply("err", tr("Another change waits to be confirmed first"));
         return;
     }
     char real[PATH_MAX];
@@ -406,7 +407,7 @@ static void change(const char *path, const char *basehash, const char *data, siz
     if (!resolve(path, real, sizeof(real), &there, true))
         return;
     if (!there && !data) {
-        reply("err", "%s was changed by someone else meanwhile: it is not there", path);
+        reply("err", tr("%s was changed by someone else meanwhile: it is not there"), path);
         return;
     }
     char *old = NULL;
@@ -420,7 +421,7 @@ static void change(const char *path, const char *basehash, const char *data, siz
         if (there)
             srv_hash(old, oldlen, have);
         if (strcmp(have, basehash)) {
-            reply("err", "%s was changed by someone else meanwhile: nothing was written. Open it again.", path);
+            reply("err", tr("%s was changed by someone else meanwhile: nothing was written. Open it again."), path);
             free(old);
             return;
         }
@@ -429,12 +430,12 @@ static void change(const char *path, const char *basehash, const char *data, siz
     srv_rule(path, &r);
     char kept[PATH_MAX] = "";
     if (there && !backup(path, old, oldlen, kept)) {
-        reply("err", "No backup could be made (%s): nothing was written", strerror(errno));
+        reply("err", tr("No backup could be made (%s): nothing was written"), strerror(errno));
         free(old);
         return;
     }
     if (data ? !put_file(real, data, n) : unlink(real) < 0) {
-        reply("err", "%s could not be written: %s", path, strerror(errno));
+        reply("err", tr("%s could not be written: %s"), path, strerror(errno));
         free(old);
         return;
     }
@@ -447,7 +448,7 @@ static void change(const char *path, const char *basehash, const char *data, siz
             else
                 unlink(real);
             unlink(kept);
-            reply("err", "The check refused it, the old file is back:\n%s", out);
+            reply("err", tr("The check refused it, the old file is back:\n%s"), out);
             free(old);
             return;
         }
@@ -455,7 +456,7 @@ static void change(const char *path, const char *basehash, const char *data, siz
     if (!apply(&r, out, sizeof(out))) {
         put_back(path, real, old, oldlen);
         unlink(kept);
-        reply("err", "It could not be taken into use, the old file is back:\n%s", out);
+        reply("err", tr("It could not be taken into use, the old file is back:\n%s"), out);
         free(old);
         return;
     }
@@ -470,14 +471,14 @@ static void change(const char *path, const char *basehash, const char *data, siz
         return;
     }
     free(old);
-    reply("ok", "%s is %s%s%s", path, data ? "saved" : "removed", r.check[0] ? ", checked" : " (there is no check for it)", r.apply[0][0] ? " and in use" : "");
+    reply("ok", tr("%s is %s%s%s"), path, data ? tr("saved") : tr("removed"), r.check[0] ? tr(", checked") : tr(" (there is no check for it)"), r.apply[0][0] ? tr(" and in use") : "");
 }
 
 /* The newest backup of a file: what was there before what is there now. */
 static void previous(const char *path)
 {
     if (!srv_path_ok(path)) {
-        reply("err", "%s is not one of the settings files this program may touch", path);
+        reply("err", tr("%s is not one of the settings files this program may touch"), path);
         return;
     }
     char pre[PATH_MAX], dir[PATH_MAX], best[300] = "";
@@ -491,7 +492,7 @@ static void previous(const char *path)
     if (d)
         closedir(d);
     if (!best[0]) {
-        reply("err", "There is no backup of %s", path);
+        reply("err", tr("There is no backup of %s"), path);
         return;
     }
     char file[PATH_MAX + 320];
@@ -499,7 +500,7 @@ static void previous(const char *path)
     size_t n = 0;
     char *data = slurp(file, &n);
     if (!data) {
-        reply("err", "The backup cannot be read: %s", strerror(errno));
+        reply("err", tr("The backup cannot be read: %s"), strerror(errno));
         return;
     }
     reply_data("ok", data, n);
@@ -514,14 +515,14 @@ static void state_cmd(char *args)
     for (char *u = strtok_r(args, " ", &save); u; u = strtok_r(NULL, " ", &save)) {
         char *w = strtok_r(NULL, " ", &save);
         if (n >= 4 || !srv_unit_ok(u) || !w || strlen(w) != 2 || !strchr("01-", w[0]) || !strchr("01-", w[1])) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         unit[n] = u;
         want[n++] = w;
     }
     if (!n) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     for (int pass = 0; pass < 2; pass++)
@@ -532,7 +533,7 @@ static void state_cmd(char *args)
             const char *argv[] = { "systemctl", pass ? yes ? "start" : "stop" : yes ? "enable" : "disable", unit[i], NULL };
             char out[2000];
             if (run(argv, out, sizeof(out)) != 0) {
-                reply("err", "%s %s: %s", argv[1], unit[i], out[0] ? out : "systemctl failed");
+                reply("err", "%s %s: %s", argv[1], unit[i], out[0] ? out : tr("systemctl failed"));
                 return;
             }
         }
@@ -546,7 +547,7 @@ static void unit_cmd(char *args)
     if (!verb || !u1 || strtok_r(NULL, " ", &save) || !(srv_unit_ok(u1) || timer) || (u2 && !srv_unit_ok(u2)) ||
         (timer && (u2 || (strcmp(verb, "enable") && strcmp(verb, "disable")))) ||
         (strcmp(verb, "enable") && strcmp(verb, "disable") && strcmp(verb, "restart") && strcmp(verb, "reload"))) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     const char *argv[8];
@@ -564,7 +565,7 @@ static void unit_cmd(char *args)
     if (rc == 0)
         reply("ok", "done");
     else
-        reply("err", "%s", out[0] ? out : "systemctl failed");
+        reply("err", "%s", out[0] ? out : tr("systemctl failed"));
 }
 
 static void read_cmd(const char *path)
@@ -574,7 +575,7 @@ static void read_cmd(const char *path)
     if (!resolve(path, real, sizeof(real), &there, false))
         return;
     if (!there) {
-        reply("err", "%s does not exist", path);
+        reply("err", tr("%s does not exist"), path);
         return;
     }
     size_t n = 0;
@@ -676,12 +677,12 @@ static bool person(const char *name, unsigned *gid)
 {
     char f[7][160];
     if (!db_find("/etc/passwd", name, f, 7)) {
-        reply("err", "There is nobody called %s", name);
+        reply("err", tr("There is nobody called %s"), name);
         return false;
     }
     unsigned long uid = strtoul(f[2], NULL, 10);
     if (uid < SRV_UID_MIN || uid > SRV_UID_MAX) {
-        reply("err", "%s belongs to the system: this program leaves it alone", name);
+        reply("err", tr("%s belongs to the system: this program leaves it alone"), name);
         return false;
     }
     if (gid)
@@ -723,7 +724,7 @@ static void done(int rc, const char *out, const char *ok_text)
     if (rc == 0)
         reply("ok", "%s", ok_text);
     else
-        reply("err", "%s", out[0] ? out : "The program failed");
+        reply("err", "%s", out[0] ? out : tr("The program failed"));
 }
 
 /* How many bytes follow the line of an account request (0 for most); false when the line is not right (and nothing can be trusted after it). */
@@ -748,7 +749,7 @@ static void account_cmd(const char *line, const char *data, size_t n)
     snprintf(buf, sizeof(buf), "%s", line + 8);
     char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
     if (!verb || !name || !srv_name_ok(name)) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     char f[7][160];
@@ -759,11 +760,11 @@ static void account_cmd(const char *line, const char *data, size_t n)
         while (*full == ' ')
             full++;
         if (!srv_gecos_ok(full) || (n && !password_ok(data, n))) {
-            reply("err", "The name or the password is not one this program takes");
+            reply("err", tr("The name or the password is not one this program takes"));
             return;
         }
         if (db_find("/etc/passwd", name, f, 7) || db_find("/etc/group", name, f, 4)) {
-            reply("err", "There is a person or a group called %s already", name);
+            reply("err", tr("There is a person or a group called %s already"), name);
             return;
         }
         const char *argv[] = { "useradd", "-m", "-s", "/bin/bash", "-c", full, "--", name, NULL };
@@ -772,7 +773,7 @@ static void account_cmd(const char *line, const char *data, size_t n)
             char gone[400];
             const char *undo[] = { "userdel", "-r", name, NULL };
             run(undo, gone, sizeof(gone));
-            reply("err", "The password was not accepted, nobody was added:\n%s", out);
+            reply("err", tr("The password was not accepted, nobody was added:\n%s"), out);
             return;
         }
         done(rc, out, "added");
@@ -780,25 +781,25 @@ static void account_cmd(const char *line, const char *data, size_t n)
         if (!person(name, NULL))
             return;
         if (!password_ok(data, n)) {
-            reply("err", "That is not a password this program takes");
+            reply("err", tr("That is not a password this program takes"));
             return;
         }
         done(set_password(name, data, n, out, sizeof(out)), out, "changed");
     } else if (!strcmp(verb, "del")) {
         char *home = strtok_r(NULL, " ", &sv);
         if (!home || (strcmp(home, "0") && strcmp(home, "1"))) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         if (!person(name, &gid))
             return;
         if (is_self(name)) {
-            reply("err", "%s is the one who is logged in: nobody deletes themselves here", name);
+            reply("err", tr("%s is the one who is logged in: nobody deletes themselves here"), name);
             return;
         }
         char ag[32], am[400];
         if (admin_group(ag, am, sizeof(am)) && member_of(am, name) && count_members(am) < 2) {
-            reply("err", "%s is the last administrator", name);
+            reply("err", tr("%s is the last administrator"), name);
             return;
         }
         const char *argv[] = { "userdel", home[0] == '1' ? "-r" : "--", name, NULL };
@@ -807,27 +808,27 @@ static void account_cmd(const char *line, const char *data, size_t n)
         char *on = strtok_r(NULL, " ", &sv);
         char ag[32], am[400];
         if (!on || (strcmp(on, "0") && strcmp(on, "1"))) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         if (!person(name, NULL))
             return;
         if (!admin_group(ag, am, sizeof(am))) {
-            reply("err", "This machine has no sudo, admin or wheel group");
+            reply("err", tr("This machine has no sudo, admin or wheel group"));
             return;
         }
         if (on[0] == '0' && is_self(name)) {
-            reply("err", "%s is the one who is logged in: take someone else out of the administrators", name);
+            reply("err", tr("%s is the one who is logged in: take someone else out of the administrators"), name);
             return;
         }
         if (on[0] == '0' && member_of(am, name) && count_members(am) < 2) {
-            reply("err", "%s is the last administrator", name);
+            reply("err", tr("%s is the last administrator"), name);
             return;
         }
         const char *argv[] = { "gpasswd", on[0] == '1' ? "-a" : "-d", name, ag, NULL };
-        done(run(argv, out, sizeof(out)), out, on[0] == '1' ? "is an administrator" : "is no administrator");
+        done(run(argv, out, sizeof(out)), out, on[0] == '1' ? tr("is an administrator") : tr("is no administrator"));
     } else {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
     }
 }
 
@@ -857,7 +858,7 @@ static void smbuser_cmd(const char *line, const char *data, size_t n)
         const char *argv[] = { "pdbedit", "-L", NULL };
         int rc = run(argv, out, sizeof(out));
         if (rc != 0) {
-            reply("err", "%s", out[0] ? out : "pdbedit failed");
+            reply("err", "%s", out[0] ? out : tr("pdbedit failed"));
             return;
         }
         char names[2000];
@@ -877,7 +878,7 @@ static void smbuser_cmd(const char *line, const char *data, size_t n)
         return;
     }
     if (!verb || !name || !srv_name_ok(name) || (strcmp(verb, "set") && strcmp(verb, "del"))) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     if (!person(name, NULL))
@@ -888,7 +889,7 @@ static void smbuser_cmd(const char *line, const char *data, size_t n)
         return;
     }
     if (!password_ok(data, n)) {
-        reply("err", "That is not a password this program takes");
+        reply("err", tr("That is not a password this program takes"));
         return;
     }
     char in[2 * SRV_PW_MAX + 4];                                        /* smbpasswd -s reads the password and the same once more */
@@ -927,7 +928,7 @@ static void mounted_at(const char *dev, char *out, size_t n)
 /* What a device holds that this program does not wipe quietly (a volume of LVM or RAID, an encrypted or a ZFS one, swap ...): the name of it, or NULL. */
 static const char *keeps_type(const char *dev)
 {
-    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", "BitLocker", NULL };
+    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", N_("BitLocker"), NULL };
     char out[4000];
     const char *probe[] = { "blkid", "-o", "value", "-s", "TYPE", dev, NULL };
     run(probe, out, sizeof(out));
@@ -958,15 +959,15 @@ static void disk_busy(const char *disk, char *why, size_t n)
         snprintf(dev, sizeof(dev), "/dev/%.50s", name);
         mounted_at(dev, at, sizeof(at));
         if (at[0])
-            snprintf(why, n, "%s is mounted (at %.*s): let go of everything on %s first", name, (int)strcspn(at, "\n"), at, disk);
+            snprintf(why, n, tr("%s is mounted (at %.*s): let go of everything on %s first"), name, (int)strcspn(at, "\n"), at, disk);
         else if (swaps && strstr(swaps, dev))
-            snprintf(why, n, "%s is used as swap: turn that off first", name);
+            snprintf(why, n, tr("%s is used as swap: turn that off first"), name);
         else {
             snprintf(sub, sizeof(sub), "%s/sys/class/block/%.200s/holders", g_root, name);
             DIR *h = opendir(sub);
             for (struct dirent *he = h ? readdir(h) : NULL; h && he; he = readdir(h))
                 if (he->d_name[0] != '.')
-                    snprintf(why, n, "%s is used by %.60s: this program leaves it alone", name, he->d_name);
+                    snprintf(why, n, tr("%s is used by %.60s: this program leaves it alone"), name, he->d_name);
             if (h)
                 closedir(h);
         }
@@ -977,9 +978,9 @@ static void disk_busy(const char *disk, char *why, size_t n)
         snprintf(dev, sizeof(dev), "/dev/%s", disk);
         mounted_at(dev, at, sizeof(at));
         if (at[0])
-            snprintf(why, n, "%s is mounted (at %.*s)", disk, (int)strcspn(at, "\n"), at);
+            snprintf(why, n, tr("%s is mounted (at %.*s)"), disk, (int)strcspn(at, "\n"), at);
         else if (swaps && strstr(swaps, dev))
-            snprintf(why, n, "%s is used as swap", disk);
+            snprintf(why, n, tr("%s is used as swap"), disk);
     }
     free(swaps);
 }
@@ -1014,7 +1015,7 @@ static void table_cmd(const char *line)
     char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv), *size = strtok_r(NULL, " ", &sv);
     bool newtable = !strcmp(verb, "newtable"), newpart = !strcmp(verb, "newpart");
     if (!name || !srv_disk_name_ok(name) || (newpart != (size != NULL)) || strtok_r(NULL, " ", &sv) || (newpart && !srv_part_size_ok(size))) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     int number = 0;
@@ -1022,12 +1023,12 @@ static void table_cmd(const char *line)
         snprintf(disk, sizeof(disk), "%s", name);
         snprintf(path, sizeof(path), "%s/sys/block/%s", g_root, disk);
         if (access(path, F_OK) != 0) {
-            reply("err", "There is no disk called %s", disk);
+            reply("err", tr("There is no disk called %s"), disk);
             return;
         }
         snprintf(path, sizeof(path), "%s/sys/class/block/%s/partition", g_root, disk);
         if (access(path, F_OK) == 0) {
-            reply("err", "%s is a partition: this works on whole disks", disk);
+            reply("err", tr("%s is a partition: this works on whole disks"), disk);
             return;
         }
     } else {
@@ -1038,7 +1039,7 @@ static void table_cmd(const char *line)
         free(num);
         disk_of(name, disk, sizeof(disk));
         if (number < 1 || !disk[0]) {
-            reply("err", "%s is not a partition: this program takes partitions out of a table only", name);
+            reply("err", tr("%s is not a partition: this program takes partitions out of a table only"), name);
             return;
         }
     }
@@ -1053,7 +1054,7 @@ static void table_cmd(const char *line)
         snprintf(pdev, sizeof(pdev), "/dev/%s", name);
         const char *k = keeps_type(pdev);
         if (k) {
-            reply("err", "%s holds %s: this program leaves it alone", name, k);
+            reply("err", tr("%s holds %s: this program leaves it alone"), name, k);
             return;
         }
         char num[16];
@@ -1061,9 +1062,9 @@ static void table_cmd(const char *line)
         const char *argv[] = { "sfdisk", "--delete", dev, num, NULL };
         int rc = run(argv, out, sizeof(out));
         if (rc == 127 || rc == -1)
-            reply("err", "sfdisk is not installed here");
+            reply("err", tr("sfdisk is not installed here"));
         else
-            done(rc, out, "taken out of the table");
+            done(rc, out, tr("taken out of the table"));
         return;
     }
     if (newtable) {
@@ -1074,7 +1075,7 @@ static void table_cmd(const char *line)
             snprintf(sub, sizeof(sub), "%s/sys/class/block/%.200s/partition", g_root, e->d_name);
             if (e->d_name[0] != '.' && access(sub, F_OK) == 0) {
                 closedir(d);
-                reply("err", "%s has partitions: take them out of the table first", disk);
+                reply("err", tr("%s has partitions: take them out of the table first"), disk);
                 return;
             }
         }
@@ -1084,32 +1085,32 @@ static void table_cmd(const char *line)
         const char *probe[] = { "blkid", "-o", "value", "-s", "TYPE", dev, NULL };
         bool has_fs = run(probe, out, sizeof(out)) == 0 && out[0] && out[0] != '\n';     /* (blkid says nothing and fails for a disk with no signature) */
         if (k || has_fs) {
-            reply("err", "%s holds %s itself: this program leaves it alone", disk, k ? k : "a file system");
+            reply("err", tr("%s holds %s itself: this program leaves it alone"), disk, k ? k : tr("a file system"));
             return;
         }
         const char *argv[] = { "sfdisk", dev, NULL };
         int rc = run_in(argv, out, sizeof(out), "label: gpt\n", 11);
         if (rc == 127 || rc == -1)
-            reply("err", "sfdisk is not installed here");
+            reply("err", tr("sfdisk is not installed here"));
         else
-            done(rc, out, "a new table is on it");
+            done(rc, out, tr("a new table is on it"));
         return;
     }
     const char *dump[] = { "sfdisk", "-d", dev, NULL };                 /* newpart: there must be a table to put it in */
     int rc = run(dump, out, sizeof(out));
     if (rc == 127 || rc == -1) {
-        reply("err", "sfdisk is not installed here");
+        reply("err", tr("sfdisk is not installed here"));
         return;
     }
     if (rc != 0 || !strstr(out, "label:")) {
-        reply("err", "%s has no partition table: make a new table first", disk);
+        reply("err", tr("%s has no partition table: make a new table first"), disk);
         return;
     }
     char script[40];
     int sl = snprintf(script, sizeof(script), ",%s%s\n", strcmp(size, "max") ? " " : "", strcmp(size, "max") ? size : "");
     const char *argv[] = { "sfdisk", "--append", dev, NULL };
     rc = run_in(argv, out, sizeof(out), script, (size_t)sl);
-    done(rc, out, "a new partition is there");
+    done(rc, out, tr("a new partition is there"));
 }
 
 /* `disk format NAME FS [LABEL]` - a NEW file system (ext4, xfs or vfat) on a PARTITION: everything on it is gone. Refused: a device that is not a partition, one
@@ -1122,7 +1123,7 @@ static void format_cmd(const char *line)
     char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv), *fs = strtok_r(NULL, " ", &sv), *label = strtok_r(NULL, " ", &sv);
     (void)verb;
     if (!name || !fs || !srv_disk_name_ok(name) || strtok_r(NULL, " ", &sv) || (strcmp(fs, "ext4") && strcmp(fs, "xfs") && strcmp(fs, "vfat"))) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     if (label) {
@@ -1131,20 +1132,20 @@ static void format_cmd(const char *line)
         for (const char *c = label; ok && *c; c++)
             ok = isalnum((unsigned char)*c) || *c == '_' || *c == '-';
         if (!ok) {
-            reply("err", "A label: letters, digits, _ and -, 16 at most");
+            reply("err", tr("A label: letters, digits, _ and -, 16 at most"));
             return;
         }
     }
     snprintf(path, sizeof(path), "%s/sys/class/block/%s/partition", g_root, name);
     if (access(path, F_OK) != 0) {
-        reply("err", "%s is not a partition: this program formats partitions only", name);
+        reply("err", tr("%s is not a partition: this program formats partitions only"), name);
         return;
     }
     snprintf(dev, sizeof(dev), "/dev/%s", name);
     char at[1000];
     mounted_at(dev, at, sizeof(at));
     if (at[0]) {
-        reply("err", "%s is mounted (at %.*s): let go of it first", name, (int)strcspn(at, "\n"), at);
+        reply("err", tr("%s is mounted (at %.*s): let go of it first"), name, (int)strcspn(at, "\n"), at);
         return;
     }
     snprintf(path, sizeof(path), "%s/proc/swaps", g_root);
@@ -1153,12 +1154,12 @@ static void format_cmd(const char *line)
     bool swapping = swaps && strstr(swaps, dev);
     free(swaps);
     if (swapping) {
-        reply("err", "%s is used as swap: turn that off first", name);
+        reply("err", tr("%s is used as swap: turn that off first"), name);
         return;
     }
     const char *keep = keeps_type(dev);
     if (keep) {
-        reply("err", "%s holds %s: this program leaves it alone", name, keep);
+        reply("err", tr("%s holds %s: this program leaves it alone"), name, keep);
         return;
     }
     char mk[24];
@@ -1187,7 +1188,7 @@ static void format_cmd(const char *line)
     argv[n] = NULL;
     int rc = run(argv, out, sizeof(out));
     if (rc == 127 || rc == -1)
-        reply("err", "%s is not installed here", mk);
+        reply("err", tr("%s is not installed here"), mk);
     else
         done(rc, out, "formatted");
 }
@@ -1213,12 +1214,12 @@ static void disk_cmd(const char *line)
         return;
     }
     if (!name || !srv_disk_name_ok(name) || !(smart || selftest || mount || umount) || (mount != (dir != NULL)) || strtok_r(NULL, " ", &sv)) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     snprintf(path, sizeof(path), "%s/sys/%s/%s", g_root, smart || selftest ? "block" : "class/block", name);        /* smart: a whole disk, not a partition */
     if (access(path, F_OK) != 0) {
-        reply("err", "There is no %s called %s", smart || selftest ? "disk" : "device", name);
+        reply("err", tr("There is no %s called %s"), smart || selftest ? "disk" : "device", name);
         return;
     }
     snprintf(dev, sizeof(dev), "/dev/%s", name);
@@ -1228,7 +1229,7 @@ static void disk_cmd(const char *line)
         if (strstr(out, "SMART") || strstr(out, "Model") || strstr(out, "Device"))
             reply_data("ok", out, strlen(out));
         else if (rc == 127 || !out[0])
-            reply("err", "smartctl is not installed here (the package smartmontools)");
+            reply("err", tr("smartctl is not installed here (the package smartmontools)"));
         else
             reply_data("err", out, strlen(out));
         return;
@@ -1240,7 +1241,7 @@ static void disk_cmd(const char *line)
         if (rc == 0 && strstr(out, "begun"))
             reply("ok", "started%s%.*s", w ? ", about " : "", w ? (int)strcspn(w + 12, "\n") : 0, w ? w + 12 : "");
         else if (rc == 127 || !out[0])
-            reply("err", "smartctl is not installed here (the package smartmontools)");
+            reply("err", tr("smartctl is not installed here (the package smartmontools)"));
         else
             reply("err", "%.1500s", out);
         return;
@@ -1249,23 +1250,23 @@ static void disk_cmd(const char *line)
     mounted_at(dev, at, sizeof(at));
     if (mount) {
         if (!srv_mount_dir_ok(dir)) {
-            reply("err", "%s is not a place this program mounts at (below /mnt, /media, /srv, /disks or /data)", dir);
+            reply("err", tr("%s is not a place this program mounts at (below /mnt, /media, /srv, /disks or /data)"), dir);
             return;
         }
         if (at[0]) {
-            reply("err", "%s is mounted already (at %.*s)", name, (int)strcspn(at, "\n"), at);
+            reply("err", tr("%s is mounted already (at %.*s)"), name, (int)strcspn(at, "\n"), at);
             return;
         }
         char other[400];
         const char *probe[] = { "findmnt", "-rn", "-o", "SOURCE", "-M", dir, NULL };
         if (run(probe, other, sizeof(other)) == 0 && other[0]) {
-            reply("err", "Something is mounted at %s already", dir);
+            reply("err", tr("Something is mounted at %s already"), dir);
             return;
         }
         snprintf(path, sizeof(path), "%s%s", g_root, dir);
         struct stat lst;
         if (lstat(path, &lst) == 0 && !S_ISDIR(lst.st_mode)) {
-            reply("err", "%s is not a folder", dir);
+            reply("err", tr("%s is not a folder"), dir);
             return;
         }
         make_dirs(dir);
@@ -1274,7 +1275,7 @@ static void disk_cmd(const char *line)
         return;
     }
     if (!at[0]) {
-        reply("err", "%s is not mounted", name);
+        reply("err", tr("%s is not mounted"), name);
         return;
     }
     int n = 0;
@@ -1285,12 +1286,12 @@ static void disk_cmd(const char *line)
             break;
         n++;
         if (srv_mount_protected(target)) {
-            reply("err", "%s holds the system (%s): this program leaves it alone", name, target);
+            reply("err", tr("%s holds the system (%s): this program leaves it alone"), name, target);
             return;
         }
     }
     if (n > 1) {
-        reply("err", "%s is mounted in %d places: this program leaves it alone", name, n);
+        reply("err", tr("%s is mounted in %d places: this program leaves it alone"), name, n);
         return;
     }
     const char *argv[] = { "umount", dev, NULL };
@@ -1326,7 +1327,7 @@ static void ctr_cmd(const char *line)
                 for (char *p = out; *p; p++)
                     if (*p == '\n')
                         *p = ' ';
-                at += (size_t)snprintf(all + at, sizeof(all) - at, "!%.200s\n", rc == -2 ? "Docker did not answer" : rc == 127 || rc == -1 ? "not installed here" : out[0] ? out : "it did not answer");
+                at += (size_t)snprintf(all + at, sizeof(all) - at, "!%.200s\n", rc == -2 ? tr("Docker did not answer") : rc == 127 || rc == -1 ? tr("not installed here") : out[0] ? out : tr("it did not answer"));
             }
         }
         reply_data("ok", all, at < sizeof(all) ? at : sizeof(all) - 1);
@@ -1335,7 +1336,7 @@ static void ctr_cmd(const char *line)
     if (verb && (!strcmp(verb, "rmi") || !strcmp(verb, "rmv")) && engine && !name) {      /* one image (by its id) or one volume, never forced: Docker itself refuses what is in use */
         bool image = !strcmp(verb, "rmi");
         if (image ? !srv_ctr_id_ok(engine) : !srv_ctr_volume_ok(engine)) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         const char *ri[] = { "docker", "rmi", engine, NULL }, *rv[] = { "docker", "volume", "rm", engine, NULL };
@@ -1344,7 +1345,7 @@ static void ctr_cmd(const char *line)
     }
     bool ok = verb && (!strcmp(verb, "start") || !strcmp(verb, "stop") || !strcmp(verb, "restart") || !strcmp(verb, "rm") || !strcmp(verb, "logs"));
     if (!ok || !engine || !name || strtok_r(NULL, " ", &sv) || !srv_ctr_engine_ok(engine) || !srv_ctr_name_ok(name)) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     bool docker = !strcmp(engine, "docker");
@@ -1354,7 +1355,7 @@ static void ctr_cmd(const char *line)
         if (rc == 0)
             reply_data("ok", out, strlen(out));
         else
-            reply("err", "%.1500s", out[0] ? out : "It did not answer");
+            reply("err", "%.1500s", out[0] ? out : tr("It did not answer"));
         return;
     }
     if (!strcmp(verb, "rm")) {                                          /* only one that is not running: no --force, so the program itself refuses a running one */
@@ -1442,7 +1443,7 @@ static void crontab_cmd(const char *line)
         snprintf(when, sizeof(when), "%.*s", (int)(wl < sizeof(when) - 1 ? wl : sizeof(when) - 1), rest);
         snprintf(user, sizeof(user), "%s", u ? u : "");
         if (!u || !srv_cron_user_ok(user) || wl >= sizeof(when) || !srv_cron_when_ok(when) || !srv_cron_cmd_ok(cmd)) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         char pw[PATH_MAX];
@@ -1458,7 +1459,7 @@ static void crontab_cmd(const char *line)
         }
         free(passwd);
         if (!known) {
-            reply("err", "There is no person called %s", user);
+            reply("err", tr("There is no person called %s"), user);
             return;
         }
         snprintf(path, sizeof(path), "%s" CRON_SPOOL "/%s", g_root, user);
@@ -1467,7 +1468,7 @@ static void crontab_cmd(const char *line)
         static char all[4200];
         if (n + strlen(when) + strlen(cmd) + 4 > 4000) {
             free(t);
-            reply("err", "That crontab is too long for this program to rewrite: edit it by hand");
+            reply("err", tr("That crontab is too long for this program to rewrite: edit it by hand"));
             return;
         }
         size_t at = 0;
@@ -1488,14 +1489,14 @@ static void crontab_cmd(const char *line)
     int lineno;
     unsigned hash;
     if (sscanf(line, "crontab del %31s %d %x %7s", user, &lineno, &hash, extra) != 3 || !srv_cron_user_ok(user) || lineno < 1) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     snprintf(path, sizeof(path), "%s" CRON_SPOOL "/%s", g_root, user);
     size_t n = 0;
     char *t = slurp(path, &n);
     if (!t) {
-        reply("err", "%s has no crontab", user);
+        reply("err", tr("%s has no crontab"), user);
         return;
     }
     static char keep[4200];
@@ -1516,7 +1517,7 @@ static void crontab_cmd(const char *line)
         } else {
             if (kn + used + 1 >= sizeof(keep)) {
                 free(t);
-                reply("err", "That crontab is too long for this program to rewrite: edit it by hand");
+                reply("err", tr("That crontab is too long for this program to rewrite: edit it by hand"));
                 return;
             }
             memcpy(keep + kn, t + pos, len);
@@ -1527,7 +1528,7 @@ static void crontab_cmd(const char *line)
     }
     free(t);
     if (!found) {
-        reply("err", "That line is not there any more (the crontab changed): look again");
+        reply("err", tr("That line is not there any more (the crontab changed): look again"));
         return;
     }
     char out[600];
@@ -1544,7 +1545,7 @@ static void backup_cmd(const char *line)
     snprintf(buf, sizeof(buf), "%.110s", line + 7);
     char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
     if (!verb || !name || strtok_r(NULL, " ", &sv) || !srv_backup_name_ok(name) || (strcmp(verb, "run") && strcmp(verb, "del"))) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     snprintf(path, sizeof(path), "%s" SRV_BACKUP_FILE_FMT, g_root, name);
@@ -1554,7 +1555,7 @@ static void backup_cmd(const char *line)
     bool ok = text && srv_backup_parse(text, n, &b) && !strcmp(b.name, name);
     free(text);
     if (!ok) {
-        reply("err", "There is no backup called %s (or its file is not one this program made)", name);
+        reply("err", tr("There is no backup called %s (or its file is not one this program made)"), name);
         return;
     }
     if (!strcmp(verb, "del")) {
@@ -1567,7 +1568,7 @@ static void backup_cmd(const char *line)
     snprintf(path, sizeof(path), "%s%s", g_root, b.src);
     struct stat st;
     if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        reply("err", "%s is not a folder (any more)", b.src);
+        reply("err", tr("%s is not a folder (any more)"), b.src);
         return;
     }
     char cmd[1200], wrapped[1300], out[2000];
@@ -1590,12 +1591,12 @@ static void mail_cmd(const char *line)
         if (rc == 0 || (rc == 1 && strstr(out, "queue is empty")))
             reply_data("ok", rc == 0 ? out : "", rc == 0 ? strlen(out) : 0);
         else
-            reply("err", "%.1500s", rc == 127 || rc == -1 ? "postqueue is not installed here (Postfix)" : out[0] ? out : "postqueue did not answer");
+            reply("err", "%.1500s", rc == 127 || rc == -1 ? tr("postqueue is not installed here (Postfix)") : out[0] ? out : tr("postqueue did not answer"));
         return;
     }
     if (verb && !strcmp(verb, "flush") && !id) {
         const char *argv[] = { "postqueue", "-f", NULL };
-        done(run(argv, out, sizeof(out)), out, "The queue is being sent");
+        done(run(argv, out, sizeof(out)), out, tr("The queue is being sent"));
         return;
     }
     if (verb && !strcmp(verb, "del") && id && !strtok_r(NULL, " ", &sv) && srv_mail_id_ok(id) && strcmp(id, "ALL")) {
@@ -1604,10 +1605,10 @@ static void mail_cmd(const char *line)
         if (rc == 0 && strstr(out, "removed"))
             reply("ok", "removed");
         else
-            reply("err", "%.1500s", out[0] ? out : "That letter is not in the queue");
+            reply("err", "%.1500s", out[0] ? out : tr("That letter is not in the queue"));
         return;
     }
-    reply("err", "Not something this program does");
+    reply("err", tr("Not something this program does"));
 }
 
 static void group_cmd(const char *line)
@@ -1617,12 +1618,12 @@ static void group_cmd(const char *line)
     char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
     char f[7][160];
     if (!verb || !name || !srv_name_ok(name)) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     if (!strcmp(verb, "add")) {
         if (db_find("/etc/group", name, f, 4) || db_find("/etc/passwd", name, f, 7)) {
-            reply("err", "There is a group or a person called %s already", name);
+            reply("err", tr("There is a group or a person called %s already"), name);
             return;
         }
         const char *argv[] = { "groupadd", "--", name, NULL };
@@ -1630,14 +1631,14 @@ static void group_cmd(const char *line)
         return;
     }
     if (!db_find("/etc/group", name, f, 4)) {
-        reply("err", "There is no group called %s", name);
+        reply("err", tr("There is no group called %s"), name);
         return;
     }
     unsigned long g = strtoul(f[2], NULL, 10);
     bool own = g >= SRV_UID_MIN && g <= SRV_UID_MAX;
     if (!strcmp(verb, "del")) {
         if (!own) {
-            reply("err", "%s belongs to the system: this program leaves it alone", name);
+            reply("err", tr("%s belongs to the system: this program leaves it alone"), name);
             return;
         }
         const char *argv[] = { "groupdel", "--", name, NULL };
@@ -1649,29 +1650,29 @@ static void group_cmd(const char *line)
             listed |= !strcmp(SRV_GROUPS[i], name);
         unsigned pg;
         if (!who || !srv_name_ok(who) || !on || (strcmp(on, "0") && strcmp(on, "1"))) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         if (!person(who, &pg))
             return;
         if (!listed) {
-            reply("err", "%s belongs to the system: this program leaves its members alone", name);
+            reply("err", tr("%s belongs to the system: this program leaves its members alone"), name);
             return;
         }
         if (pg == g) {
-            reply("err", "%s's own group: the group stays with the person", who);
+            reply("err", tr("%s's own group: the group stays with the person"), who);
             return;
         }
         char ag[32], am[400];
         if (on[0] == '0' && admin_group(ag, am, sizeof(am)) && !strcmp(ag, name) && member_of(am, who) && (is_self(who) || count_members(am) < 2)) {
-            reply("err", is_self(who) ? "%s is the one who is logged in: take someone else out of the administrators"
-                                      : "%s is the last administrator", who);
+            reply("err", is_self(who) ? tr("%s is the one who is logged in: take someone else out of the administrators")
+                                      : tr("%s is the last administrator"), who);
             return;
         }
         const char *argv[] = { "gpasswd", on[0] == '1' ? "-a" : "-d", who, name, NULL };
-        done(run(argv, out, sizeof(out)), out, on[0] == '1' ? "is a member" : "is no member");
+        done(run(argv, out, sizeof(out)), out, on[0] == '1' ? tr("is a member") : tr("is no member"));
     } else {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
     }
 }
 
@@ -1697,25 +1698,25 @@ static void apache_cmd(const char *line)
     bool site = kind && !strcmp(kind, "site");
     if (!kind || (!site && strcmp(kind, "mod")) || !verb || (strcmp(verb, "enable") && strcmp(verb, "disable")) || !name || strtok_r(NULL, " ", &sv) ||
         !apache_name_ok(name)) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     if (!site && !strncmp(name, "mpm_", 4)) {
-        reply("err", "The multi-processing module is changed by hand: this program leaves it alone");
+        reply("err", tr("The multi-processing module is changed by hand: this program leaves it alone"));
         return;
     }
     char file[PATH_MAX];
     snprintf(file, sizeof(file), "%s/etc/apache2/%s/%s.%s", g_root, site ? "sites-available" : "mods-available", name, site ? "conf" : "load");
     struct stat st;
     if (stat(file, &st) < 0 || !S_ISREG(st.st_mode)) {
-        reply("err", "There is no %s called %s", site ? "site" : "module", name);
+        reply("err", tr("There is no %s called %s"), site ? "site" : "module", name);
         return;
     }
     bool on = !strcmp(verb, "enable");
     const char *prog[2] = { site ? "a2dissite" : "a2dismod", site ? "a2ensite" : "a2enmod" };
     const char *argv[] = { prog[on], "-q", name, NULL };
     if (run(argv, out, sizeof(out)) != 0) {
-        reply("err", "%s", out[0] ? out : "It failed");
+        reply("err", "%s", out[0] ? out : tr("It failed"));
         return;
     }
     char again[1000];
@@ -1726,7 +1727,7 @@ static void apache_cmd(const char *line)
         char tmp[1000];
         run(back, tmp, sizeof(tmp));
         run(reload, tmp, sizeof(tmp));
-        reply("err", "Apache would not take it, it is as it was:\n%s", out[0] && strstr(out, "Syntax") ? out : again[0] ? again : out);
+        reply("err", tr("Apache would not take it, it is as it was:\n%s"), out[0] && strstr(out, "Syntax") ? out : again[0] ? again : out);
         return;
     }
     reply("ok", "done");
@@ -1770,7 +1771,7 @@ static void ufw_change(const char *const *argv, bool guard, const char *ok_text)
 {
     char out[3000];
     if (g_wait.on) {
-        reply("err", "Another change waits to be confirmed first");
+        reply("err", tr("Another change waits to be confirmed first"));
         return;
     }
     if (guard)
@@ -1781,7 +1782,7 @@ static void ufw_change(const char *const *argv, bool guard, const char *ok_text)
             free(g_wait.snap[i]);
             g_wait.snap[i] = NULL;
         }
-        reply("err", "%s", out[0] ? out : "ufw failed");
+        reply("err", "%s", out[0] ? out : tr("ufw failed"));
         return;
     }
     if (!guard) {
@@ -1789,7 +1790,7 @@ static void ufw_change(const char *const *argv, bool guard, const char *ok_text)
         return;
     }
     g_wait.on = g_wait.ufw = true;
-    snprintf(g_wait.path, sizeof(g_wait.path), "the firewall");
+    snprintf(g_wait.path, sizeof(g_wait.path), tr("the firewall"));
     g_wait.until = lm_mono_ms() + g_guard_s * 1000LL;
     reply("guard", "%d", g_guard_s);
 }
@@ -1810,7 +1811,7 @@ static void ufw_cmd(const char *line)
     snprintf(buf, sizeof(buf), "%s", line + 4);
     char *sub = strtok_r(buf, " ", &sv);
     if (!sub) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     if (!strcmp(sub, "status")) {
@@ -1827,7 +1828,7 @@ static void ufw_cmd(const char *line)
         char *pol = strtok_r(NULL, " ", &sv), *dir = strtok_r(NULL, " ", &sv);
         if (!pol || !dir || strtok_r(NULL, " ", &sv) || (strcmp(pol, "allow") && strcmp(pol, "deny") && strcmp(pol, "reject")) ||
             (strcmp(dir, "incoming") && strcmp(dir, "outgoing"))) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         const char *argv[] = { "ufw", "default", pol, dir, NULL };
@@ -1835,7 +1836,7 @@ static void ufw_cmd(const char *line)
     } else if (!strcmp(sub, "add") || !strcmp(sub, "del")) {
         char *verb = strtok_r(NULL, " ", &sv), *proto = strtok_r(NULL, " ", &sv), *port = strtok_r(NULL, " ", &sv), *from = strtok_r(NULL, " ", &sv);
         if (!verb || !proto || !port || !from || strtok_r(NULL, " ", &sv) || !srv_ufw_verb_ok(verb) || !srv_ufw_port_ok(port, proto) || !srv_ufw_src_ok(from)) {
-            reply("err", "That is not a rule this program takes");
+            reply("err", tr("That is not a rule this program takes"));
             return;
         }
         bool del = !strcmp(sub, "del");
@@ -1865,7 +1866,7 @@ static void ufw_cmd(const char *line)
         int want = num ? atoi(num) : 0;
         struct srv_ufw u;
         if (want < 1 || !expect || !*expect) {
-            reply("err", "Not something this program does");
+            reply("err", tr("Not something this program does"));
             return;
         }
         if (!ufw_numbered(&u, out, sizeof(out))) {
@@ -1880,7 +1881,7 @@ static void ufw_cmd(const char *line)
                 hit = i;
         }
         if (hit < 0) {
-            reply("err", "The rules changed meanwhile: look at the list again");
+            reply("err", tr("The rules changed meanwhile: look at the list again"));
             return;
         }
         int twin = -1;                                                  /* the rule of the other address family, if it is the same one */
@@ -1893,7 +1894,7 @@ static void ufw_cmd(const char *line)
                     twin = i;
             }
         if (g_wait.on) {
-            reply("err", "Another change waits to be confirmed first");
+            reply("err", tr("Another change waits to be confirmed first"));
             return;
         }
         ufw_snapshot();
@@ -1908,16 +1909,16 @@ static void ufw_cmd(const char *line)
                     free(g_wait.snap[i]);
                     g_wait.snap[i] = NULL;
                 }
-                reply("err", "%s", out[0] ? out : "ufw failed");
+                reply("err", "%s", out[0] ? out : tr("ufw failed"));
                 return;
             }
         }
         g_wait.on = g_wait.ufw = true;
-        snprintf(g_wait.path, sizeof(g_wait.path), "the firewall");
+        snprintf(g_wait.path, sizeof(g_wait.path), tr("the firewall"));
         g_wait.until = lm_mono_ms() + g_guard_s * 1000LL;
         reply("guard", "%d", g_guard_s);
     } else {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
     }
 }
 
@@ -1965,7 +1966,7 @@ static void apt_cmd(const char *line)
 {
     char verb[24], extra[8];
     if (sscanf(line + 4, "%23s %7s", verb, extra) != 1) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     static const char *const O = "Dpkg::Options::=--force-confdef", *const N = "Dpkg::Options::=--force-confold";
@@ -1988,27 +1989,27 @@ static void apt_cmd(const char *line)
         argv[n++] = "-q";
         argv[n++] = "autoremove";
     } else {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     argv[n] = NULL;
     apt_reap();
     if (g_apt.pid > 0) {
-        reply("err", "Another apt job is still running");
+        reply("err", tr("Another apt job is still running"));
         return;
     }
     char path[PATH_MAX + 32];
     snprintf(path, sizeof(path), "%s%s", g_root, APT_LOG);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (fd < 0) {
-        reply("err", "The log cannot be written: %s", strerror(errno));
+        reply("err", tr("The log cannot be written: %s"), strerror(errno));
         return;
     }
     fchmod(fd, 0644);
     pid_t pid = fork();
     if (pid < 0) {
         close(fd);
-        reply("err", "Cannot start it: %s", strerror(errno));
+        reply("err", tr("Cannot start it: %s"), strerror(errno));
         return;
     }
     if (pid == 0) {
@@ -2044,21 +2045,21 @@ static void power_cmd(const char *line)
 {
     char verb[16], extra[8];
     if (sscanf(line + 6, "%15s %7s", verb, extra) != 1 || strcmp(verb, "restart")) {
-        reply("err", "Not something this program does");
+        reply("err", tr("Not something this program does"));
         return;
     }
     apt_reap();
     if (g_apt.pid > 0) {
-        reply("err", "An apt job is still running: restart when it is over");
+        reply("err", tr("An apt job is still running: restart when it is over"));
         return;
     }
     char out[512];
     const char *const argv[] = { "systemctl", "--no-ask-password", "reboot", NULL };
     int rc = run(argv, out, sizeof(out));
     if (rc == 0)
-        reply("ok", "The machine is restarting");
+        reply("ok", tr("The machine is restarting"));
     else
-        reply("err", "%s", out[0] ? out : "The restart was refused");
+        reply("err", "%s", out[0] ? out : tr("The restart was refused"));
 }
 
 static void on_signal(int sig)
@@ -2067,8 +2068,11 @@ static void on_signal(int sig)
     g_stop = 1;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    /* The language of the window that started this (sudo drops the environment, so it comes as an argument): a short code only. */
+    if (argc > 1 && strlen(argv[1]) >= 2 && strlen(argv[1]) < LM_LANG_CODE_MAX && strspn(argv[1], "abcdefghijklmnopqrstuvwxyz") == strlen(argv[1]))
+        lm_lang_set(argv[1]);
     if (geteuid() != 0) {
         const char *e;
         if ((e = getenv("MELLAGUI_HELPER_ROOT")))
@@ -2207,7 +2211,7 @@ int main(void)
                 if (sscanf(cmd + 7, "%511s %79s", path, hash) == 2)
                     change(path, hash, NULL, 0);
                 else
-                    reply("err", "Not something this program does");
+                    reply("err", tr("Not something this program does"));
             } else if (!strcmp(cmd, "sshd")) {
                 sshd_cmd();
             } else if (!strcmp(cmd, "confirm")) {
@@ -2223,7 +2227,7 @@ int main(void)
             } else if (!strcmp(cmd, "quit")) {
                 g_stop = 1;
             } else {
-                reply("err", "Not something this program does");
+                reply("err", tr("Not something this program does"));
             }
             memmove(in, in + used, len - used);
             explicit_bzero(in + len - used, used);

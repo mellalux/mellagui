@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "dvrip.h"
+#include "../src/lang.h"
 
 #define LINE_CAP 512
 
@@ -52,7 +53,7 @@ int cctvconf_load(const char *path, struct cctv_entry *e, char *note, size_t cap
     note[0] = 0;
     FILE *f = fopen(path, "r");
     if (!f) {
-        snprintf(note, cap, "%s", errno == ENOENT ? "There is no list of cameras yet." : strerror(errno));
+        snprintf(note, cap, "%s", errno == ENOENT ? tr("There is no list of cameras yet.") : strerror(errno));
         return 0;
     }
     struct stat st;
@@ -73,7 +74,7 @@ int cctvconf_load(const char *path, struct cctv_entry *e, char *note, size_t cap
     }
     fclose(f);
     if (!n)
-        snprintf(note, cap, "The list of cameras is empty.");
+        snprintf(note, cap, tr("The list of cameras is empty."));
     return n;
 }
 
@@ -100,40 +101,40 @@ const char *cctvconf_check(const struct cctv_entry *e, const struct cctv_entry *
 {
     if (!login_only) {
         if (!e->name[0])
-            return "Give the camera a name";
+            return tr("Give the camera a name");
         if (has_blank(e->name))
-            return "The name cannot have spaces";
+            return tr("The name cannot have spaces");
         if (e->name[0] == '#')
-            return "The name cannot begin with #";
+            return tr("The name cannot begin with #");
         for (int i = 0; i < n; i++)
             if (i != skip && !strcmp(others[i].name, e->name))
-                return "Another camera has that name";
+                return tr("Another camera has that name");
         if (skip < 0 && n >= CCTV_MAX)
-            return "The list is full: 8 cameras at most";
+            return tr("The list is full: 8 cameras at most");
     }
     if (!e->host[0])
-        return "The address is missing";
+        return tr("The address is missing");
     if (has_blank(e->host))
-        return "The address cannot have spaces";
+        return tr("The address cannot have spaces");
     const char *colon = strchr(e->host, ':');
     if (colon && colon == strrchr(e->host, ':'))
-        return "The port goes into its own field";
+        return tr("The port goes into its own field");
     if (e->port < 1 || e->port > 65535)
-        return "The port is a number from 1 to 65535";
+        return tr("The port is a number from 1 to 65535");
     if (colon && e->port != DV_PORT)
-        return "An IPv6 address cannot have another port here";
+        return tr("An IPv6 address cannot have another port here");
     if (!e->user[0] || !strcmp(e->user, "-"))
-        return "A user name is needed (often admin)";
+        return tr("A user name is needed (often admin)");
     if (has_blank(e->user))
-        return "The user name cannot have spaces";
+        return tr("The user name cannot have spaces");
     if (!strcmp(e->pass, "-"))
-        return "A password that is only - cannot be kept in the list";
+        return tr("A password that is only - cannot be kept in the list");
     size_t len = strlen(e->pass);
     if (len && (e->pass[0] == ' ' || e->pass[len - 1] == ' '))
-        return "The password cannot begin or end with a space";
+        return tr("The password cannot begin or end with a space");
     for (size_t i = 0; i < len; i++)
         if ((unsigned char)e->pass[i] < 0x20 || e->pass[i] == 0x7f)
-            return "The password has a character that cannot be kept";
+            return tr("The password has a character that cannot be kept");
     return NULL;
 }
 
@@ -166,7 +167,7 @@ bool cctvconf_save(const char *path, const struct cctv_entry *from, const struct
         snprintf(real, sizeof(real), "%s", path);
     FILE *in = fopen(real, "r");
     if (!in && errno != ENOENT) {
-        snprintf(err, errsz, "The list cannot be read: %s", strerror(errno));
+        snprintf(err, errsz, tr("The list cannot be read: %s"), strerror(errno));
         return false;
     }
     make_folders(real);
@@ -175,7 +176,7 @@ bool cctvconf_save(const char *path, const struct cctv_entry *from, const struct
     int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     FILE *out = fd >= 0 ? fdopen(fd, "w") : NULL;
     if (!out) {
-        snprintf(err, errsz, "The list cannot be written: %s", strerror(errno));
+        snprintf(err, errsz, tr("The list cannot be written: %s"), strerror(errno));
         if (fd >= 0)
             close(fd);
         if (in)
@@ -217,10 +218,10 @@ bool cctvconf_save(const char *path, const struct cctv_entry *from, const struct
     bool ok = read_ok && !ferror(out) && fflush(out) == 0 && fsync(fileno(out)) == 0;
     ok = fclose(out) == 0 && ok;
     if ((from && !found) || taken) {
-        snprintf(err, errsz, "The list was changed meanwhile: close this window and open it again");
+        snprintf(err, errsz, tr("The list was changed meanwhile: close this window and open it again"));
         ok = false;
     } else if (!ok || rename(tmp, real) != 0) {
-        snprintf(err, errsz, "The list cannot be written: %s", strerror(errno));
+        snprintf(err, errsz, tr("The list cannot be written: %s"), strerror(errno));
         ok = false;
     }
     if (!ok)

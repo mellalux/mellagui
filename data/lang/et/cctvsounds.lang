@@ -1,0 +1,10 @@
+# MellaGUI: eesti keel, cctvsounds
+
+"Meow" = "Näu"
+"Kiss-kiss" = "Kiss-kiss"
+"Bell" = "Kelluke"
+"Whistle" = "Vile"
+"Siren" = "Sireen"
+"The sound could not be read" = "Heli ei saanud lugeda"
+"A sound file needs ffmpeg" = "Helifaili jaoks on vaja ffmpeg'i"
+"That file holds no sound that can be read" = "Selles failis pole loetavat heli"

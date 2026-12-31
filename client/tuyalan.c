@@ -18,6 +18,7 @@
 #include "sha256.h"
 #include "util.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -107,7 +108,7 @@ int tuyalan_scan(int ms, struct tuyalan_found *out, int max, int stats[2], char 
     struct pollfd pf[2] = { { .fd = open_port(6666), .events = POLLIN }, { .fd = open_port(6667), .events = POLLIN } };
     int n = 0;
     if (pf[0].fd < 0 && pf[1].fd < 0) {
-        snprintf(err, errsz, "The UDP ports 6666 / 6667 cannot be opened: %s", strerror(errno));
+        snprintf(err, errsz, tr("The UDP ports 6666 / 6667 cannot be opened: %s"), strerror(errno));
         return -1;
     }
     int64_t end = lm_mono_ms() + ms;
@@ -281,7 +282,7 @@ static int connect_to(const char *ip, int timeout_ms, char *err, size_t errsz)
     const char *pe = getenv("MELLAGUI_TUYA_LAN_PORT");
     struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons((uint16_t)(pe && atoi(pe) > 0 ? atoi(pe) : 6668)) };
     if (inet_pton(AF_INET, ip, &sa.sin_addr) != 1) {
-        snprintf(err, errsz, "'%s' is no address", ip);
+        snprintf(err, errsz, tr("'%s' is no address"), ip);
         return -1;
     }
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -295,7 +296,7 @@ static int connect_to(const char *ip, int timeout_ms, char *err, size_t errsz)
         socklen_t el = sizeof(e);
         if (e == EINPROGRESS && poll(&pf, 1, timeout_ms) > 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &el) == 0 && e == 0)
             return fd;
-        snprintf(err, errsz, "The device at %s does not answer in this network%s%s", ip, e && e != EINPROGRESS ? ": " : "", e && e != EINPROGRESS ? strerror(e) : "");
+        snprintf(err, errsz, tr("The device at %s does not answer in this network%s%s"), ip, e && e != EINPROGRESS ? ": " : "", e && e != EINPROGRESS ? strerror(e) : "");
         close(fd);
         return -1;
     }
@@ -306,7 +307,7 @@ static bool version_ok(const char *version, const char *local_key, bool *v34, ch
 {
     *v34 = !strcmp(version, "3.4");
     if ((!*v34 && strcmp(version, "3.3")) || strlen(local_key) != 16) {
-        snprintf(err, errsz, "Protocol %s is not spoken here", version);
+        snprintf(err, errsz, tr("Protocol %s is not spoken here"), version);
         return false;
     }
     return true;
@@ -323,7 +324,7 @@ static bool start_session(struct conn *c, const uint8_t key[16], uint8_t session
             mine[i] = (uint8_t)(rand() ^ (lm_mono_ms() >> i));
     size_t n = build_frame(out, (*seq)++, 3, enc, ecb_encrypt(key, mine, 16, enc), key);
     if (!send_all(c->fd, out, n) || read_frame(c, lm_mono_ms() + 2500, &cmd, &body, &blen, true) != 1 || cmd != 4) {
-        snprintf(err, errsz, "The device does not start a session (is another program connected to it?)");
+        snprintf(err, errsz, tr("The device does not start a session (is another program connected to it?)"));
         return false;
     }
     if (blen % 16 == 4) {                                       /* (a return code in front) */
@@ -333,14 +334,14 @@ static bool start_session(struct conn *c, const uint8_t key[16], uint8_t session
     long pl = ecb_decrypt(key, body, blen);
     lm_hmac_sha256(key, 16, mine, 16, mac);
     if (pl < 48 || !lm_ct_equal(mac, body + 16, 32)) {
-        snprintf(err, errsz, "The device does not accept the local key (was it paired again? log out and in to fetch the new one)");
+        snprintf(err, errsz, tr("The device does not accept the local key (was it paired again? log out and in to fetch the new one)"));
         return false;
     }
     memcpy(theirs, body, 16);
     lm_hmac_sha256(key, 16, theirs, 16, mac);
     n = build_frame(out, (*seq)++, 5, enc, ecb_encrypt(key, mac, 32, enc), key);
     if (!send_all(c->fd, out, n)) {
-        snprintf(err, errsz, "The connection to the device broke");
+        snprintf(err, errsz, tr("The connection to the device broke"));
         return false;
     }
     struct lm_aes128 a;
@@ -361,7 +362,7 @@ int tuyalan_set(const char *ip, const char *version, const char *dev_id, const c
     if (!version_ok(version, local_key, &v34, err, errsz))
         return 0;
     if (strlen(dps) + strlen(dev_id) * 2 + 120 > 1200) {
-        snprintf(err, errsz, "The value is too long");
+        snprintf(err, errsz, tr("The value is too long"));
         return 0;
     }
     memcpy(key, local_key, 16);
@@ -386,11 +387,11 @@ int tuyalan_set(const char *ip, const char *version, const char *dev_id, const c
         n = build_frame(out, seq++, sent_cmd, enc, 15 + ecb_encrypt(key, plain, (size_t)jl, enc + 15), NULL);
     }
     if (!send_all(c.fd, out, n)) {
-        snprintf(err, errsz, "The connection to the device broke");
+        snprintf(err, errsz, tr("The connection to the device broke"));
         goto done;
     }
     ret = -1;
-    snprintf(err, errsz, "The device did not confirm the command");
+    snprintf(err, errsz, tr("The device did not confirm the command"));
     int64_t deadline = lm_mono_ms() + 2500;
     while (read_frame(&c, deadline, &cmd, &body, &blen, v34) == 1) {
         uint32_t rc = 0;
@@ -413,7 +414,7 @@ int tuyalan_set(const char *ip, const char *version, const char *dev_id, const c
                 memcpy(text, body, blen);
                 text[blen] = 0;
             }
-            snprintf(err, errsz, "The device refused the command%s%s", text[0] ? ": " : "", text);
+            snprintf(err, errsz, tr("The device refused the command%s%s"), text[0] ? ": " : "", text);
         }
         break;
     }
@@ -467,7 +468,7 @@ bool tuyalan_get(const char *ip, const char *version, const char *dev_id, const 
     if (!version_ok(version, local_key, &v34, err, errsz))
         return false;
     if (strlen(dev_id) * 3 + (ask ? strlen(ask) : 0) + 120 > 1200) {
-        snprintf(err, errsz, "The question is too long");
+        snprintf(err, errsz, tr("The question is too long"));
         return false;
     }
     memcpy(key, local_key, 16);
@@ -481,10 +482,10 @@ bool tuyalan_get(const char *ip, const char *version, const char *dev_id, const 
     uint32_t sent_cmd = v34 ? 16 : 10;
     size_t n = build_frame(out, seq++, sent_cmd, enc, ecb_encrypt(v34 ? session : key, plain, (size_t)jl, enc), v34 ? session : NULL);
     if (!send_all(c.fd, out, n)) {
-        snprintf(err, errsz, "The connection to the device broke");
+        snprintf(err, errsz, tr("The connection to the device broke"));
         goto done;
     }
-    snprintf(err, errsz, "The device did not say its values");
+    snprintf(err, errsz, tr("The device did not say its values"));
     int64_t deadline = lm_mono_ms() + 2500;
     while (read_frame(&c, deadline, &cmd, &body, &blen, v34) == 1) {
         uint32_t rc;
@@ -495,7 +496,7 @@ bool tuyalan_get(const char *ip, const char *version, const char *dev_id, const 
                 snprintf(json, jn, "%s", text);
                 ok = true;
             } else {
-                snprintf(err, errsz, "The device's values do not fit");
+                snprintf(err, errsz, tr("The device's values do not fit"));
             }
             break;
         }
@@ -512,7 +513,7 @@ bool tuyalan_get(const char *ip, const char *version, const char *dev_id, const 
             continue;
         }
         if (cmd == sent_cmd && rc != 0) {
-            snprintf(err, errsz, "The device does not say its values%s%.80s", text[0] && text[0] != '{' ? ": " : "", text[0] != '{' ? text : "");
+            snprintf(err, errsz, tr("The device does not say its values%s%.80s"), text[0] && text[0] != '{' ? ": " : "", text[0] != '{' ? text : "");
             if (!(sent_cmd == 13))                              /* (after the second question a report may still follow the refusal) */
                 break;
         }

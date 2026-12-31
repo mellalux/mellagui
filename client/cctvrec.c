@@ -1,5 +1,6 @@
 #include "cctvrec.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -127,7 +128,7 @@ static void drain(struct cctv_job *j, int fd, struct buf *b)
         memmove(b->p, b->p + k, b->len - (size_t)k);
         b->len -= (size_t)k;
     } else if (k < 0 && errno != EAGAIN && errno != EINTR) {
-        snprintf(j->why, sizeof(j->why), "ffmpeg stopped (is the disk full?)");
+        snprintf(j->why, sizeof(j->why), tr("ffmpeg stopped (is the disk full?)"));
         j->broken = j->fatal = true;
         b->len = 0;
     }
@@ -161,7 +162,7 @@ static void on_frame(void *ud, const struct dv_frame *f)
             ok = add(&j->sound, f->data, f->len);
     }
     if (!ok) {
-        snprintf(j->why, sizeof(j->why), "ffmpeg or the disk cannot keep up");
+        snprintf(j->why, sizeof(j->why), tr("ffmpeg or the disk cannot keep up"));
         j->broken = j->fatal = true;
     }
 }
@@ -170,7 +171,7 @@ static void on_packet(void *ud, int msg, const uint8_t *body, size_t len)
 {
     struct cctv_job *j = ud;
     if (msg == DV_MSG_STREAM && !dv_demux_feed(&j->demux, body, len, on_frame, j)) {
-        snprintf(j->why, sizeof(j->why), "out of memory");
+        snprintf(j->why, sizeof(j->why), tr("out of memory"));
         j->broken = j->fatal = true;
     }
 }
@@ -188,7 +189,7 @@ static bool encoder_start(struct cctv_job *j)
     char path[sizeof(j->st.file)];
     int fd = new_file(j, rec ? "mp4" : "jpg", path, sizeof(path));
     if (fd < 0) {
-        snprintf(j->why, sizeof(j->why), "cannot make a file in %.120s: %s", j->dir, strerror(errno));
+        snprintf(j->why, sizeof(j->why), tr("cannot make a file in %.120s: %s"), j->dir, strerror(errno));
         return false;
     }
     if (!pipes(v) || (rec && j->has_sound && !pipes(a)) || (!rec && !pipes(o)))
@@ -260,7 +261,7 @@ static bool encoder_start(struct cctv_job *j)
     pthread_mutex_unlock(&j->lock);
     return true;
 fail:
-    snprintf(j->why, sizeof(j->why), "ffmpeg cannot be started");
+    snprintf(j->why, sizeof(j->why), tr("ffmpeg cannot be started"));
     for (int i = 0; i < 2; i++) {
         if (v[i] >= 0) close(v[i]);
         if (a[i] >= 0) close(a[i]);
@@ -372,18 +373,18 @@ static void take(struct cctv_job *j)
             ssize_t k = recv(j->s.data, b, 65536, 0);
             if (k > 0) {
                 if (!dv_packets_feed(&j->packets, b, (size_t)k, on_packet, j)) {
-                    snprintf(j->why, sizeof(j->why), "the camera sent something that is not understood");
+                    snprintf(j->why, sizeof(j->why), tr("the camera sent something that is not understood"));
                     break;
                 }
             } else if (!(k < 0 && (errno == EAGAIN || errno == EINTR))) {
-                snprintf(j->why, sizeof(j->why), "the connection was lost");
+                snprintf(j->why, sizeof(j->why), tr("the connection was lost"));
                 break;
             }
         }
         if (p[2].revents) {
             ssize_t k = recv(j->s.ctl, b, 65536, 0);
             if (k == 0 || (k < 0 && errno != EAGAIN && errno != EINTR)) {
-                snprintf(j->why, sizeof(j->why), "the connection was lost");
+                snprintf(j->why, sizeof(j->why), tr("the connection was lost"));
                 break;
             }
         }
@@ -395,7 +396,7 @@ static void take(struct cctv_job *j)
                 j->broken = j->fatal = true;
                 break;
             }
-            tell(j, CCTV_RECORDING, "Recording");
+            tell(j, CCTV_RECORDING, tr("Recording"));
         }
         if (j->pid) {
             drain(j, j->vin, &j->video);
@@ -404,12 +405,12 @@ static void take(struct cctv_job *j)
         if (now >= next_alive) {
             next_alive = now + j->s.alive_s * 500;
             if (dv_keepalive(&j->s) < 0) {
-                snprintf(j->why, sizeof(j->why), "the connection was lost");
+                snprintf(j->why, sizeof(j->why), tr("the connection was lost"));
                 break;
             }
         }
         if (now - j->last_ms > (j->kind == CCTV_SNAPSHOT ? 10000 : SILENT_MS)) {
-            snprintf(j->why, sizeof(j->why), "no picture arrives");
+            snprintf(j->why, sizeof(j->why), tr("no picture arrives"));
             break;
         }
     }
@@ -438,9 +439,9 @@ static void *job_thread(void *ud)
             if (j->video.len && encoder_start(j))        /* (a picture that has come is saved also when the program is closing) */
                 made = encoder_finish(j);
             if (made)
-                tell(j, CCTV_DONE, "Saved");
+                tell(j, CCTV_DONE, tr("Saved"));
             else
-                tell(j, CCTV_FAILED, j->why[0] ? j->why : "no picture could be made");
+                tell(j, CCTV_FAILED, j->why[0] ? j->why : tr("no picture could be made"));
             goto out;
         }
         if (!j->pid && j->codec && !j->fatal && stopping(j) && !encoder_start(j))
@@ -448,25 +449,25 @@ static void *job_thread(void *ud)
         if (j->pid) {
             bool good = encoder_finish(j);
             if (!good && !j->fatal) {
-                snprintf(j->why, sizeof(j->why), "ffmpeg could not finish the file");
+                snprintf(j->why, sizeof(j->why), tr("ffmpeg could not finish the file"));
                 j->fatal = true;
             }
             backoff = 0;
         }
         if (j->fatal) {
-            tell(j, CCTV_FAILED, j->why[0] ? j->why : "the recording failed");
+            tell(j, CCTV_FAILED, j->why[0] ? j->why : tr("the recording failed"));
             goto out;
         }
         if (stopping(j))
             break;
         backoff = backoff ? (backoff * 2 > 30000 ? 30000 : backoff * 2) : 2000;
         char m[240];
-        snprintf(m, sizeof(m), "%s - trying again", j->why[0] ? j->why : "the connection failed");
+        snprintf(m, sizeof(m), tr("%s - trying again"), j->why[0] ? j->why : tr("the connection failed"));
         tell(j, CCTV_STARTING, m);
         struct pollfd p = { .fd = j->wake[0], .events = POLLIN };
         poll(&p, 1, backoff);
     }
-    tell(j, CCTV_DONE, "Saved");
+    tell(j, CCTV_DONE, tr("Saved"));
 out:
     dv_demux_free(&j->demux);
     dv_packets_free(&j->packets);
@@ -496,7 +497,7 @@ struct cctv_job *cctv_job_start(const struct cctv_target *t, int kind, const cha
         return NULL;
     }
     pthread_mutex_init(&j->lock, NULL);
-    snprintf(j->st.msg, sizeof(j->st.msg), "Connecting...");
+    snprintf(j->st.msg, sizeof(j->st.msg), tr("Connecting..."));
     if (pthread_create(&j->thread, NULL, job_thread, j) != 0) {
         close(j->wake[0]);
         close(j->wake[1]);

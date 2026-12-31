@@ -4669,7 +4669,7 @@ static int window_open(struct app *a, int w, int h)
     if (wlwin_connect(&a->win, "mellagui-music", &g_ops, a) < 0)
         return -1;
     wlclip_attach(&a->clip, &a->win);
-    if (wlwin_open(&a->win, tr("Music"), "mellagui.music", w, h, 640, 480) < 0)
+    if (wlwin_open(&a->win, N_("Music"), "mellagui.music", w, h, 640, 480) < 0)
         return -1;
     a->win.redraw = true;
     return 0;

@@ -134,6 +134,7 @@ struct wlwin {
     bool card_shown;                /* a card was painted since the last paint began (when not, the offset is forgotten: the next card opens in the middle) */
     bool card_drag;                 /* the card is being dragged by its title */
     const char *title_key;          /* see wlwin_open */
+    char title_own[128];            /* (the title given to wlwin_open, English: what title_key points at unless the program says otherwise) */
     double card_gx, card_gy;        /* where the pointer took hold of it, from the card's corner */
     uint32_t menu_ver;              /* the bound version of mellagui_menu_v1 (2: card windows can be placed) */
     char app_id[56];
@@ -156,8 +157,12 @@ int wlwin_connect(struct wlwin *w, const char *name, const struct wlwin_ops *ops
 
 /* Create the surface and the toplevel (title, app id, default and minimum size). Returns 0, or -1 with a message
  * when wl_compositor / wl_shm / xdg_wm_base are missing. */
-/* (`title` is shown translated; a program whose title stays puts its English text in w->title_key, so it follows a change of language.) */
+/* (`title` is shown translated and follows a change of language; a program that makes its title later uses wlwin_set_title.) */
 int wlwin_open(struct wlwin *w, const char *title, const char *app_id, int def_w, int def_h, int min_w, int min_h);
+
+/* A title the program made itself (with a file's name ...), shown as it is: after a change of language it is the program that
+ * makes it again, in its `look`. */
+void wlwin_set_title(struct wlwin *w, const char *title);
 
 /* One loop iteration: repaint if requested and possible, then wait up to timeout_ms (-1 = block) for events.
  * Returns false once the window should end (closed, or the connection died). */

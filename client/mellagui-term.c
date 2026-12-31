@@ -1068,6 +1068,7 @@ static void term_look(void)
     term_scheme = term_scheme_find(A.scheme);
     lm_theme_reset();
     lm_metrics_reset();
+    lm_lang_reset();                                     /* (the language too, which the file of the theme names) */
     lm_theme_load_env();
     A.dirty = true;
 }

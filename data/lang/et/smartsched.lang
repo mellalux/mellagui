@@ -1,0 +1,10 @@
+# MellaGUI: eesti keel, smartsched
+
+" in one go" = " ühes jupis"
+"every day" = "iga päev"
+"outside its hours" = "väljaspool oma tunde"
+"a cheap unit" = "odav ühik"
+"a dear unit" = "kallis ühik"
+"no prices: the window's first minutes" = "hindu pole: akna esimesed minutid"
+"The cheap hours' command (%s %s) did not go out: %s" = "Odavate tundide käsk (%s %s) ei läinud teele: %s"
+"The %s command (%s) did not go out (%02d:%02d): %s" = "Käsk %s (%s) ei läinud teele (%02d:%02d): %s"

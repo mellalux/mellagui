@@ -15,6 +15,7 @@
 #include "dvrip.h"
 #include "ffpipe.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define CHUNK 320                       /* samples of one message: 40 ms */
 #define CAMERA_RATE 8000
@@ -76,7 +77,7 @@ static bool open_talk(struct cctv_talk *t, struct dv_session *s)
         r = -1;
     if (r != 0) {
         dv_close(s);
-        finish(t, !quitting(t), err[0] ? err : "The camera did not answer");
+        finish(t, !quitting(t), err[0] ? err : tr("The camera did not answer"));
         return false;
     }
     pthread_mutex_lock(&t->lock);
@@ -122,7 +123,7 @@ static void *play_thread(void *ud)
         }
         if (!dv_talk_send(&s, out, CHUNK, t->wake[0])) {
             failed = !quitting(t);
-            why = "The sound could not be sent to the camera";
+            why = tr("The sound could not be sent to the camera");
             break;
         }
         pthread_mutex_lock(&t->lock);
@@ -150,7 +151,7 @@ static void *talk_thread(void *ud)
     char err[160] = "";
     struct audiocap *cap = audiocap_start(NULL, ffpipe_audio_source(true), err, sizeof(err));
     if (!cap) {
-        finish(t, true, !err[0] || !strcmp(err, "no sound source") ? "There is no microphone to use (the input is off in the settings?)" : err);
+        finish(t, true, !err[0] || !strcmp(err, "no sound source") ? tr("There is no microphone to use (the input is off in the settings?)") : err);
         return NULL;
     }
     struct dv_session s;
@@ -176,7 +177,7 @@ static void *talk_thread(void *ud)
             ssize_t k = recv(s.ctl, junk, sizeof(junk), MSG_DONTWAIT);
             if (k == 0) {
                 failed = true;
-                why = "The camera ended the connection";
+                why = tr("The camera ended the connection");
                 break;
             }
         }
@@ -197,7 +198,7 @@ static void *talk_thread(void *ud)
                 if (have == CHUNK) {
                     if (!dv_talk_send(&s, out, have, t->wake[0])) {
                         failed = !quitting(t);
-                        why = "The sound could not be sent to the camera";
+                        why = tr("The sound could not be sent to the camera");
                         break;
                     }
                     have = 0;
@@ -217,17 +218,17 @@ static void *talk_thread(void *ud)
             alive = now + s.alive_s * 500;
             if (dv_keepalive(&s) < 0) {
                 failed = true;
-                why = "The camera ended the connection";
+                why = tr("The camera ended the connection");
                 break;
             }
         }
         if (!heard && now - begin >= 3000) {                   /* a microphone gives sound all the time, a silent one's source gives none */
             failed = true;
-            why = "No sound comes from the microphone (is one connected and chosen as the input?)";
+            why = tr("No sound comes from the microphone (is one connected and chosen as the input?)");
             break;
         }
         if (now - begin >= CCTV_TALK_MAX_MS) {
-            why = "The microphone was switched off after 5 minutes";
+            why = tr("The microphone was switched off after 5 minutes");
             break;
         }
     }

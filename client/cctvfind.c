@@ -17,6 +17,7 @@
 
 #include "dvrip.h"
 #include "util.h"
+#include "../src/lang.h"
 
 /* ---- one try of a login ------------------------------------------------------------------------------------------------- */
 
@@ -40,7 +41,7 @@ static void *try_thread(void *ud)
     pthread_mutex_lock(&t->lock);
     t->done = true;
     t->good = r == 0;
-    snprintf(t->msg, sizeof(t->msg), "%s", r == 0 ? "It works: the camera let us in." : err[0] ? err : "The connection failed");
+    snprintf(t->msg, sizeof(t->msg), "%s", r == 0 ? tr("It works: the camera let us in.") : err[0] ? err : tr("The connection failed"));
     pthread_mutex_unlock(&t->lock);
     return NULL;
 }
@@ -133,7 +134,7 @@ static int ranges(struct range *r, int *port, char *msg, size_t cap)
         snprintf(text, sizeof(text), "%s", env);
         int k = sscanf(text, "%d.%d.%d.%d/%d:%d%c", &a, &b, &c, &d, &bits, &p, &junk);
         if ((k != 5 && k != 6) || (a | b | c | d) < 0 || a > 255 || b > 255 || c > 255 || d > 255 || bits < 24 || bits > 32 || p < 1 || p > 65535) {
-            snprintf(msg, cap, "MELLAGUI_CCTV_SCAN is not understood");
+            snprintf(msg, cap, tr("MELLAGUI_CCTV_SCAN is not understood"));
             return 0;
         }
         *port = p;
@@ -143,7 +144,7 @@ static int ranges(struct range *r, int *port, char *msg, size_t cap)
     struct ifaddrs *list = NULL;
     int n = 0;
     if (getifaddrs(&list) != 0) {
-        snprintf(msg, cap, "The network cannot be looked at: %s", strerror(errno));
+        snprintf(msg, cap, tr("The network cannot be looked at: %s"), strerror(errno));
         return 0;
     }
     for (struct ifaddrs *i = list; i && n < NETS; i = i->ifa_next) {
@@ -163,7 +164,7 @@ static int ranges(struct range *r, int *port, char *msg, size_t cap)
     }
     freeifaddrs(list);
     if (!n)
-        snprintf(msg, cap, "This computer is on no local network");
+        snprintf(msg, cap, tr("This computer is on no local network"));
     return n;
 }
 

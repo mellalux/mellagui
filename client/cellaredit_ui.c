@@ -15,6 +15,7 @@
 #include "uikit.h"
 #include "wlcard.h"
 #include "wltext.h"
+#include "../src/lang.h"
 
 #define CELL_W 62               /* a button with an icon on the tools card */
 #define CELL_H 50
@@ -32,33 +33,33 @@ enum { B_TOOL = 1, B_NEW, B_PREV, B_NEXT, B_SAVE, B_UNDO, B_PLAY, B_BACK, B_FLOO
        B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE, B_HOW, B_TAB, B_HROOF, B_WWIDE, B_WSILL, B_WHIGH, B_DELHOUSE, B_RADIUS, B_MODE, B_WIDTH, B_PIECE, B_SITEDEL, B_GROUP, B_MAT, B_HELP };
 enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE, D_PLANT, D_WINDOW, D_STROKE, D_PIECE, D_BRIDGE, D_TURN, D_HOUSE };
 
-static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Lift", "Stairs", "Thing", "Enemy", "Start", "Erase", "Land", "House", "Window", "Balcony", "Water", "Path", "Fence", "Pine", "Tree", "Bush", "Exit", "Wall", "Cellar", "Furnish", "Clean", "Bridge" };
+static const char *const k_tools[T_N] = { N_("Select"), N_("Room"), N_("Door"), N_("Lift"), N_("Stairs"), N_("Thing"), N_("Enemy"), N_("Start"), N_("Erase"), N_("Land"), N_("House"), N_("Window"), N_("Balcony"), N_("Water"), N_("Path"), N_("Fence"), N_("Pine"), N_("Tree"), N_("Bush"), N_("Exit"), N_("Wall"), N_("Cellar"), N_("Furnish"), N_("Clean"), N_("Bridge") };
 static const int k_icons[T_N] = { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_LIFT, CL_IC_STAIRS, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_YARD,
 	CL_IC_HOUSE, CL_IC_WINDOW, CL_IC_BALCONY, CL_IC_WATER, CL_IC_ROAD, CL_IC_FENCE, CL_IC_PINE, CL_IC_TREE, CL_IC_BUSH, CL_IC_EXIT, CL_IC_WALL, CL_IC_CELLAR, CL_IC_FURNISH, CL_IC_CLEAN, CL_IC_BRIDGE };
 /* the card's groups of tools; Select and Erase are in each */
 #define TABS 3
 #define TAB_TOOLS 12
-static const char *const k_tabs[TABS] = { "Land", "Building", "Things" };
+static const char *const k_tabs[TABS] = { N_("Land"), N_("Building"), N_("Things") };
 static const int k_group[TABS][TAB_TOOLS] = {
 	{ T_SELECT, T_ERASE, T_YARD, T_ROAD, T_WATER, T_BRIDGE, T_FENCE, T_PINE, T_TREE, T_BUSH, -1, -1 },
 	{ T_SELECT, T_ERASE, T_HOUSE, T_WALL, T_ROOM, T_DOOR, T_WINDOW, T_BALCONY, T_STAIRS, T_LIFT, T_CELLAR, -1 },
 	{ T_SELECT, T_ERASE, T_THING, T_FURN, T_ENEMY, T_START, T_EXIT, T_SITE, -1, -1, -1, -1 },
 };
-static const char *const k_styles[CL_ST_N] = { "Brick", "Stone", "Racks", "Coal", "Metal", "Earth", "Garden", "Path", "House", "Logs", "Deck", "Water", "Land", "Road", "Fence", "Wall", "Cobble path", "Gravel path", "Sand path", "Stone path", "Brick path", "Plank path" };
+static const char *const k_styles[CL_ST_N] = { N_("Brick"), N_("Stone"), N_("Racks"), N_("Coal"), N_("Metal"), N_("Earth"), N_("Garden"), N_("Path"), N_("House"), N_("Logs"), N_("Deck"), N_("Water"), N_("Land"), N_("Road"), N_("Fence"), N_("Wall"), N_("Cobble path"), N_("Gravel path"), N_("Sand path"), N_("Stone path"), N_("Brick path"), N_("Plank path") };
 static const uint32_t k_style_rgb[CL_ST_N] = { 0x8a4a38u, 0x6e6a62u, 0x2e5a40u, 0x34343cu, 0x7a6258u, 0x685038u, 0x4c7a34u, 0x8c887cu, 0xc4b290u, 0x96683eu, 0xa8804cu, 0x2e6a9au, 0x3f6a2cu, 0x9a8460u, 0x8a5a30u, 0x8c887cu, 0x8c8880u, 0xa8a49cu, 0xc4aa76u, 0x7c786eu, 0x8a4a38u, 0x96683eu };
 /* what a path or a bridge can be laid with */
 static const int k_roads[] = { CL_ST_ROAD, CL_ST_COBBLE_ROAD, CL_ST_GRAVEL_ROAD, CL_ST_SAND_ROAD, CL_ST_STONE_ROAD, CL_ST_BRICK_ROAD, CL_ST_PLANK_ROAD };
-static const char *const k_road_names[] = { "Earth", "Cobbles", "Gravel", "Sand", "Stone", "Brick", "Planks" };
+static const char *const k_road_names[] = { N_("Earth"), N_("Cobbles"), N_("Gravel"), N_("Sand"), N_("Stone"), N_("Brick"), N_("Planks") };
 #define N_ROADS ((int)(sizeof k_roads / sizeof k_roads[0]))
-static const char *const k_kinds[] = { "Room", "Door", "Lift", "Exit", "Window" };
-static const char *const k_keys[] = { "no key", "brass", "red" };
-static const char *const k_hows[] = { "opens: as fits", "swings", "slides", "rises" };
+static const char *const k_kinds[] = { N_("Room"), N_("Door"), N_("Lift"), N_("Exit"), N_("Window") };
+static const char *const k_keys[] = { N_("no key"), N_("brass"), N_("red") };
+static const char *const k_hows[] = { N_("opens: as fits"), "swings", "slides", "rises" };
 
 static int door_how(const struct cl_room *r) { return r->top == 1.0f || r->top == 2.0f || r->top == 3.0f ? (int)r->top : CL_DOOR_AUTO; }
-static const char *const k_foes[CL_F_N] = { "Mouse", "Rat", "Thrower", "Ghost" };
-static const char *const k_froms[CL_SKILLS] = { "Kitten up", "Cat up", "Tiger only" };
-static const char *const k_pieces[CL_P_N] = { "Bed", "Table and candle", "Table and jug", "Sofa and rug", "Cabinet", "Bookshelf", "Stove", "Crates",
-	"Chair", "Lamp", "Barrel", "Fireplace", "Bathtub", "Toilet", "Cooker" };
+static const char *const k_foes[CL_F_N] = { N_("Mouse"), N_("Rat"), N_("Thrower"), N_("Ghost") };
+static const char *const k_froms[CL_SKILLS] = { N_("Kitten up"), N_("Cat up"), N_("Tiger only") };
+static const char *const k_pieces[CL_P_N] = { N_("Bed"), N_("Table and candle"), N_("Table and jug"), N_("Sofa and rug"), N_("Cabinet"), N_("Bookshelf"), N_("Stove"), N_("Crates"),
+	N_("Chair"), N_("Lamp"), N_("Barrel"), N_("Fireplace"), N_("Bathtub"), N_("Toilet"), N_("Cooker") };
 static const uint32_t k_piece_rgb[CL_P_N] = { 0xc05048u, 0xb07838u, 0xb07838u, 0x60884cu, 0x885830u, 0x7c4c6cu, 0x707478u, 0xa89050u,
 	0x8a6038u, 0xc8a040u, 0x8c5830u, 0xa84830u, 0x6890b0u, 0x8890a0u, 0x808890u };
 /* what the Thing tool offers: a kind, and for a key which */
@@ -66,10 +67,10 @@ static const struct {
 	const char *name, *mark;
 	int kind, key;
 } k_things[] = {
-	{ "Brass key", "K", CL_IT_KEY, CL_KEY_BRASS }, { "Red key", "K", CL_IT_KEY, CL_KEY_RED }, { "Fish", "f", CL_IT_FISH, 0 },
-	{ "Milk", "M", CL_IT_MILK, 0 }, { "Corks", "c", CL_IT_CORKS, 0 }, { "Bottles", "b", CL_IT_BOTTLES, 0 }, { "Laser", "L", CL_IT_LASER, 0 },
-	{ "Champagne", "F", CL_IT_FIZZ, 0 }, { "Automatic", "A", CL_IT_AUTO, 0 },
-	{ "Minigun", "G", CL_IT_MINI, 0 },
+	{ N_("Brass key"), "K", CL_IT_KEY, CL_KEY_BRASS }, { N_("Red key"), "K", CL_IT_KEY, CL_KEY_RED }, { N_("Fish"), "f", CL_IT_FISH, 0 },
+	{ N_("Milk"), "M", CL_IT_MILK, 0 }, { N_("Corks"), "c", CL_IT_CORKS, 0 }, { N_("Bottles"), "b", CL_IT_BOTTLES, 0 }, { N_("Laser"), "L", CL_IT_LASER, 0 },
+	{ N_("Champagne"), "F", CL_IT_FIZZ, 0 }, { N_("Automatic"), "A", CL_IT_AUTO, 0 },
+	{ N_("Minigun"), "G", CL_IT_MINI, 0 },
 };
 #define N_THINGS ((int)(sizeof k_things / sizeof k_things[0]))
 
@@ -150,11 +151,11 @@ static void read_in(struct ced *e)
 	e->msg[0] = '\0';
 	if (access(e->path, F_OK) != 0) {
 		ce_meadow(&e->d);
-		snprintf(e->msg, sizeof e->msg, "A new level: a meadow. Put houses, paths, water and trees on it, then Play.");
+		snprintf(e->msg, sizeof e->msg, tr("A new level: a meadow. Put houses, paths, water and trees on it, then Play."));
 	} else if (!ce_load(&e->d, e->path, err, sizeof err)) {
 		ce_new(&e->d);
 		e->locked = true;
-		snprintf(e->msg, sizeof e->msg, "%s The file is left as it is.", err);
+		snprintf(e->msg, sizeof e->msg, tr("%s The file is left as it is."), err);
 	}
 	ce_centre(&e->d);                       /* (written only if something is changed) */
 }
@@ -204,7 +205,7 @@ bool ced_keep(struct ced *e)
 	if (!e->dirty)
 		return true;
 	if (e->locked) {
-		snprintf(e->msg, sizeof e->msg, "Not saved: the file could not be read and is left as it is. New makes another.");
+		snprintf(e->msg, sizeof e->msg, tr("Not saved: the file could not be read and is left as it is. New makes another."));
 		return false;
 	}
 	if (e->number >= 0)
@@ -282,7 +283,7 @@ static void undo_step(struct ced *e, bool again)
 	struct cl_design **from = again ? e->redo : e->undo, **to = again ? e->undo : e->redo;
 	int *nf = again ? &e->redos : &e->undos, *nt = again ? &e->undos : &e->redos;
 	if (!*nf) {
-		snprintf(e->msg, sizeof e->msg, again ? "Nothing to do again." : "Nothing to take back.");
+		snprintf(e->msg, sizeof e->msg, again ? tr("Nothing to do again.") : tr("Nothing to take back."));
 		return;
 	}
 	struct cl_design *d = from[--*nf];
@@ -592,7 +593,7 @@ static void paint_room(struct ced *e, struct wlwin *w, const struct cl_room *r, 
 		my += r->y[k] / (float)r->n;
 	}
 	if (r->kind == CL_EXIT)
-		snprintf(t, sizeof t, "EXIT");
+		snprintf(t, sizeof t, "%s", tr("EXIT"));
 	if (lm_font_text_width(t) + 8 < at_x(e, x1) - at_x(e, x0) && at_y(e, y1) - at_y(e, y0) > LM_FONT_H + 6 && r->kind != CL_DOOR && !(ce_outdoors(r) && r->kind == CL_PLAIN))
 		wlwin_text(w, at_x(e, r->x[0] + (mx - r->x[0]) * 0.25f), at_y(e, r->y[0] + (my - r->y[0]) * 0.25f) - LM_FONT_H / 2, t, 1, 0xf0e8d0u, 0);
 }
@@ -829,8 +830,23 @@ static void icon_at(struct wlwin *w, int x, int y, int size, int icon, uint32_t 
 }
 
 /* a row of words, a small icon before them when there is one */
+/* A label of the tables above as it is shown. Three of the words mean something else elsewhere in the desktop. */
+static const char *ed_tr(const char *s)
+{
+	if (!strcmp(s, "Exit"))
+		return trc("cellar", "Exit");
+	if (!strcmp(s, "Start"))
+		return trc("cellar", "Start");
+	if (!strcmp(s, "Logs"))
+		return trc("cellar", "Logs");
+	if (!strcmp(s, "Undo"))
+		return trc("cellar", "Undo");                  /* (the cell is narrow) */
+	return tr(s);
+}
+
 static void button(struct ced *e, struct wlwin *w, int x, int y, int bw, int id, int value, const char *label, int icon, bool on)
 {
+	label = ed_tr(label);
 	uint32_t fill = plate(e, w, x, y, bw, ROW_H, id, value, on);
 	int tw = wlcard_text_w(label), iw = icon >= 0 ? 20 : 0, tx = x + (bw - tw - iw) / 2;
 	if (icon >= 0)
@@ -841,6 +857,7 @@ static void button(struct ced *e, struct wlwin *w, int x, int y, int bw, int id,
 /* an icon with its name under it */
 static void cell(struct ced *e, struct wlwin *w, int x, int y, int id, int value, int icon, const char *label, bool on)
 {
+	label = ed_tr(label);
 	uint32_t fill = plate(e, w, x, y, CELL_W, CELL_H, id, value, on), ink = ink_on(fill);
 	if (icon < 0) {                                         /* a key, in its colour */
 		uint32_t rgb = cl_key_rgb(-icon);
@@ -867,14 +884,14 @@ static void stepper(struct ced *e, struct wlwin *w, int x, int y, int id, const 
 	button(e, w, x + bw - 34, y, 34, id, 1, "+", -1, false);
 }
 
-static const char *const k_help[] = { "Drag: room, wall or corner.", "F1: all of the editor's help.", "Right click a wall: a new", "corner; a corner: remove it.", "Shift: joined corners move.",
-	                              "Right drag: pan. Wheel, + -: zoom.", "PgUp PgDn: storey. Tab: tools." };
+static const char *const k_help[] = { N_("Drag: room, wall or corner."), N_("F1: all of the editor's help."), N_("Right click a wall: a new"), N_("corner; a corner: remove it."), N_("Shift: joined corners move."),
+	                              N_("Right drag: pan. Wheel, + -: zoom."), N_("PgUp PgDn: storey. Tab: tools.") };
 #define N_HELP ((int)(sizeof k_help / sizeof k_help[0]))
 
 /* what depends on the tool and the chosen room, from (x, y) down; returns its height. `draw` false: only measure. */
 static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw)
 {
-	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Fish", "Milk", "Corks", "Bottles", "Laser", "Fizz", "Auto", "Minigun" };
+	static const char *const thing_names[N_THINGS] = { N_("Brass"), N_("Red"), N_("Fish"), N_("Milk"), N_("Corks"), N_("Bottles"), N_("Laser"), N_("Fizz"), N_("Auto"), N_("Minigun") };
 	int bw = COLS * CELL_W, y0 = y;
 	if (e->tool == T_THING) {
 		for (int i = 0; draw && i < N_THINGS; i++)
@@ -883,18 +900,18 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		return (N_THINGS + COLS - 1) / COLS * CELL_H;
 	}
 	if (e->tool == T_FURN) {
-		static const char *const short_names[CL_P_N] = { "Bed", "Candle", "Jug", "Sofa", "Cabinet", "Shelf", "Stove", "Crates", "Chair", "Lamp", "Barrel", "Fire", "Bath", "WC", "Cooker" };
+		static const char *const short_names[CL_P_N] = { N_("Bed"), N_("Candle"), N_("Jug"), N_("Sofa"), N_("Cabinet"), N_("Shelf"), N_("Stove"), N_("Crates"), N_("Chair"), N_("Lamp"), N_("Barrel"), N_("Fire"), N_("Bath"), "WC", N_("Cooker") };
 		int rows = (CL_P_N + COLS - 1) / COLS;
 		for (int i = 0; draw && i < CL_P_N; i++)
 			cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, B_PIECE, i, CL_IC_PIECE + i, short_names[i], e->piece == i);
 		if (draw)
-			wlwin_text(w, x + 4, y + rows * CELL_H + 6, "Click a floor. R turns it.", 1, lm_theme.text_dim, bw - 4);
+			wlwin_text(w, x + 4, y + rows * CELL_H + 6, tr("Click a floor. R turns it."), 1, lm_theme.text_dim, bw - 4);
 		return rows * CELL_H + ROW_H;
 	}
 	if (e->tool == T_SITE) {
 		if (draw) {
-			wlwin_text(w, x + 4, y + 2, "Drag round the enemies of", 1, lm_theme.text_dim, bw - 4);
-			wlwin_text(w, x + 4, y + LM_FONT_H + 5, "a building to be cleared.", 1, lm_theme.text_dim, bw - 4);
+			wlwin_text(w, x + 4, y + 2, tr("Drag round the enemies of"), 1, lm_theme.text_dim, bw - 4);
+			wlwin_text(w, x + 4, y + LM_FONT_H + 5, tr("a building to be cleared."), 1, lm_theme.text_dim, bw - 4);
 			for (int i = 0; i < e->d.sites; i++) {
 				char t[CL_NAME + 16];
 				int left = 0;
@@ -916,16 +933,16 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 			static const char *const sign[4] = { "-5", "-", "+", "+5" };
 			for (int i = 0; i < 4; i++)
 				button(e, w, x + bw - 136 + i * 34, y, 34, B_HSTOREYS, by[i], sign[i], -1, false);
-			button(e, w, x, y + ROW_H + 2, bw, B_HSTYLE, 0, e->house_logs ? "Logs" : "Plaster", -1, false);
-			button(e, w, x, y + 2 * (ROW_H + 2), bw, B_HROOF, 0, e->flat ? "Flat roof" : "Pitched roof", -1, false);
+			button(e, w, x, y + ROW_H + 2, bw, B_HSTYLE, 0, e->house_logs ? N_("Logs") : N_("Plaster"), -1, false);
+			button(e, w, x, y + 2 * (ROW_H + 2), bw, B_HROOF, 0, e->flat ? tr("Flat roof") : tr("Pitched roof"), -1, false);
 		}
 		return 3 * ROW_H + 4;
 	}
 	if (e->tool == T_BRIDGE) {
 		if (draw) {
-			stepper(e, w, x, y, B_WIDTH, "Width", e->bridge_w);
+			stepper(e, w, x, y, B_WIDTH, tr("Width"), e->bridge_w);
 			button(e, w, x, y + ROW_H + 2, bw, B_MAT, 0, k_road_names[e->bridge_mat], -1, false);
-			wlwin_text(w, x + 4, y + 2 * ROW_H + 8, "Drag from bank to bank.", 1, lm_theme.text_dim, bw - 4);
+			wlwin_text(w, x + 4, y + 2 * ROW_H + 8, tr("Drag from bank to bank."), 1, lm_theme.text_dim, bw - 4);
 		}
 		return 3 * ROW_H;
 	}
@@ -933,31 +950,31 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		bool water = e->tool == T_WATER;
 		int mode = water ? e->water_mode : e->path_mode, rect = water ? 2 : 1;
 		if (draw) {
-			button(e, w, x, y, bw, B_MODE, 0, mode == rect ? "Rectangle" : water ? mode ? "Lake, by hand" : "River, by hand" : "By hand", -1, false);
+			button(e, w, x, y, bw, B_MODE, 0, mode == rect ? tr("Rectangle") : water ? mode ? tr("Lake, by hand") : tr("River, by hand") : tr("By hand"), -1, false);
 			if (mode == 0)
-				stepper(e, w, x, y + ROW_H + 2, B_WIDTH, "Width", water ? e->river_w : e->path_w);
+				stepper(e, w, x, y + ROW_H + 2, B_WIDTH, tr("Width"), water ? e->river_w : e->path_w);
 			if (!water)
 				button(e, w, x, y + (mode == 0 ? 2 : 1) * (ROW_H + 2), bw, B_MAT, 0, k_road_names[e->path_mat], -1, false);
-			wlwin_text(w, x + 4, y + (water ? 2 : 3) * ROW_H + 10, mode == rect ? "Drag corner to corner." : mode ? "Draw round its shore." : "Draw where it goes.", 1,
+			wlwin_text(w, x + 4, y + (water ? 2 : 3) * ROW_H + 10, mode == rect ? tr("Drag corner to corner.") : mode ? tr("Draw round its shore.") : tr("Draw where it goes."), 1,
 			           lm_theme.text_dim, bw - 4);
 		}
 		return (water ? 3 : 4) * ROW_H + 6;
 	}
 	if (e->rounding && e->tool == T_SELECT) {
 		if (draw) {
-			wlwin_text(w, x + 4, y + (ROW_H - LM_FONT_H) / 2, "Corner", 1, lm_theme.text_bright, bw - 4);
-			stepper(e, w, x, y + ROW_H, B_RADIUS, "Radius", ce_round_radius(&e->d, e->round_x, e->round_y, e->storey));
-			wlwin_text(w, x + 4, y + 2 * ROW_H + 4, "0: a sharp corner.", 1, lm_theme.text_dim, bw - 4);
+			wlwin_text(w, x + 4, y + (ROW_H - LM_FONT_H) / 2, tr("Corner"), 1, lm_theme.text_bright, bw - 4);
+			stepper(e, w, x, y + ROW_H, B_RADIUS, tr("Radius"), ce_round_radius(&e->d, e->round_x, e->round_y, e->storey));
+			wlwin_text(w, x + 4, y + 2 * ROW_H + 4, tr("0: a sharp corner."), 1, lm_theme.text_dim, bw - 4);
 		}
 		return 3 * ROW_H;
 	}
 	bool window = e->sel >= 0 && e->sel < e->d.rooms && e->d.room[e->sel].kind == CL_WINDOW;
 	if (e->tool == T_WINDOW && !window) {
 		if (draw) {
-			stepper(e, w, x, y, B_WWIDE, "Width", e->win_w);
-			stepper(e, w, x, y + ROW_H, B_WSILL, "Sill", e->win_sill);
-			stepper(e, w, x, y + 2 * ROW_H, B_WHIGH, "Height", e->win_h);
-			wlwin_text(w, x + 4, y + 3 * ROW_H + 4, "Click on a house wall.", 1, lm_theme.text_dim, bw - 4);
+			stepper(e, w, x, y, B_WWIDE, tr("Width"), e->win_w);
+			stepper(e, w, x, y + ROW_H, B_WSILL, tr("Sill"), e->win_sill);
+			stepper(e, w, x, y + 2 * ROW_H, B_WHIGH, tr("Height"), e->win_h);
+			wlwin_text(w, x + 4, y + 3 * ROW_H + 4, tr("Click on a house wall."), 1, lm_theme.text_dim, bw - 4);
 		}
 		return 4 * ROW_H;
 	}
@@ -966,13 +983,13 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		float wide, sill, high;
 		ce_window_size(r, &wide, &sill, &high);
 		if (draw) {
-			wlwin_text(w, x + 4, y + (ROW_H - LM_FONT_H) / 2, k_kinds[CL_WINDOW], 1, lm_theme.text_bright, bw - 4);
-			stepper(e, w, x, y + ROW_H, B_WWIDE, "Width", wide);
-			stepper(e, w, x, y + 2 * ROW_H, B_WSILL, "Sill", sill);
-			stepper(e, w, x, y + 3 * ROW_H, B_WHIGH, "Height", high);
-			stepper(e, w, x, y + 4 * ROW_H, B_LIGHT, "Light", r->light);
+			wlwin_text(w, x + 4, y + (ROW_H - LM_FONT_H) / 2, tr(k_kinds[CL_WINDOW]), 1, lm_theme.text_bright, bw - 4);
+			stepper(e, w, x, y + ROW_H, B_WWIDE, tr("Width"), wide);
+			stepper(e, w, x, y + 2 * ROW_H, B_WSILL, tr("Sill"), sill);
+			stepper(e, w, x, y + 3 * ROW_H, B_WHIGH, tr("Height"), high);
+			stepper(e, w, x, y + 4 * ROW_H, B_LIGHT, tr("Light"), r->light);
 			button(e, w, x, y + 5 * ROW_H + 2, bw, B_STYLE, 0, k_styles[r->style], -1, false);
-			button(e, w, x, y + 6 * ROW_H + 6, bw, B_DELETE, 0, "Delete window", CL_IC_DELETE, false);
+			button(e, w, x, y + 6 * ROW_H + 6, bw, B_DELETE, 0, tr("Delete window"), CL_IC_DELETE, false);
 		}
 		return 7 * ROW_H + 6;
 	}
@@ -984,7 +1001,7 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		if (!e->d.sites)
 			return CELL_H + 4 + ROW_H;
 		if (draw)
-			button(e, w, x, y + CELL_H + 6 + ROW_H, bw, B_GROUP, 0, e->group && e->group <= e->d.sites ? e->d.site[e->group - 1].name : "Of no building", -1,
+			button(e, w, x, y + CELL_H + 6 + ROW_H, bw, B_GROUP, 0, e->group && e->group <= e->d.sites ? e->d.site[e->group - 1].name : tr("Of no building"), -1,
 			       false);
 		return CELL_H + 6 + 2 * ROW_H;
 	}
@@ -994,8 +1011,8 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 			button(e, w, x, y, bw, B_KIND, 0, k_kinds[r->kind], -1, false);
 		y += ROW_H + 2;
 		const struct { const char *name; int id; float v; bool shown; } rows[] = {
-			{ "Floor", B_FLOOR, r->floor, true }, { "Height", B_HEIGHT, r->height, true }, { "Top", B_TOP, r->top, r->kind == CL_LIFT },
-			{ "Light", B_LIGHT, r->light, true },
+			{ N_("Floor"), B_FLOOR, r->floor, true }, { N_("Height"), B_HEIGHT, r->height, true }, { N_("Top"), B_TOP, r->top, r->kind == CL_LIFT },
+			{ N_("Light"), B_LIGHT, r->light, true },
 		};
 		for (int i = 0; i < 4; i++)
 			if (rows[i].shown) {
@@ -1016,26 +1033,26 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 			y += ROW_H;
 		}
 		if (draw)
-			button(e, w, x, y + 4, bw, B_DELETE, 0, "Delete room", CL_IC_DELETE, false);
+			button(e, w, x, y + 4, bw, B_DELETE, 0, tr("Delete room"), CL_IC_DELETE, false);
 		y += 4 + ROW_H;
 		float hx0, hy0, hx1, hy1, a, b, c, d;
 		ce_bounds(r, &a, &b, &c, &d);
 		if (e->storey >= 0 && ce_house_at(&e->d, (a + c) * 0.5f, (b + d) * 0.5f, &hx0, &hy0, &hx1, &hy1)) {
 			if (draw)
-				button(e, w, x, y + 4, bw, B_DELHOUSE, 0, "Delete house", CL_IC_DELETE, false);
+				button(e, w, x, y + 4, bw, B_DELHOUSE, 0, tr("Delete house"), CL_IC_DELETE, false);
 			y += 4 + ROW_H;
 		}
 		return y - y0;
 	}
 	if (draw) {
-		button(e, w, x, y, bw / 3, B_NAME, 0, "Name", CL_IC_NAME, e->naming);
+		button(e, w, x, y, bw / 3, B_NAME, 0, tr("Name"), CL_IC_NAME, e->naming);
 		if (e->number >= 0)
-			button(e, w, x + bw / 3, y, bw / 3, B_REMOVE, 0, e->sure ? "Really?" : "Delete", CL_IC_DELETE, e->sure);
-		button(e, w, x + bw - bw / 3, y, bw / 3, B_HELP, 0, "? Help", -1, false);
+			button(e, w, x + bw / 3, y, bw / 3, B_REMOVE, 0, e->sure ? tr("Really?") : tr("Delete"), CL_IC_DELETE, e->sure);
+		button(e, w, x + bw - bw / 3, y, bw / 3, B_HELP, 0, tr("? Help"), -1, false);
 	}
 	y += ROW_H + 6;
 	for (int i = 0; draw && i < N_HELP; i++)
-		wlwin_text(w, x + 4, y + i * (LM_FONT_H + 3), k_help[i], 1, lm_theme.text_dim, bw - 4);
+		wlwin_text(w, x + 4, y + i * (LM_FONT_H + 3), tr(k_help[i]), 1, lm_theme.text_dim, bw - 4);
 	return ROW_H + 6 + N_HELP * (LM_FONT_H + 3);
 }
 
@@ -1045,8 +1062,8 @@ static void paint_card(struct ced *e, struct wlwin *w)
 	static const struct {
 		const char *name;
 		int id, icon;
-	} files[] = { { "New", B_NEW, CL_IC_NEW }, { "Prev", B_PREV, CL_IC_PREV }, { "Next", B_NEXT, CL_IC_NEXT }, { "Save", B_SAVE, CL_IC_SAVE },
-		      { "Undo", B_UNDO, CL_IC_UNDO }, { "Redo", B_REDO, CL_IC_REDO }, { "Play", B_PLAY, CL_IC_PLAY }, { "Back", B_BACK, CL_IC_BACK } };
+	} files[] = { { N_("New"), B_NEW, CL_IC_NEW }, { N_("Prev"), B_PREV, CL_IC_PREV }, { N_("Next"), B_NEXT, CL_IC_NEXT }, { N_("Save"), B_SAVE, CL_IC_SAVE },
+		      { N_("Undo"), B_UNDO, CL_IC_UNDO }, { N_("Redo"), B_REDO, CL_IC_REDO }, { N_("Play"), B_PLAY, CL_IC_PLAY }, { N_("Back"), B_BACK, CL_IC_BACK } };
 	int tools_h = ROW_H + 4 + (TAB_TOOLS + COLS - 1) / COLS * CELL_H, files_h = 2 * CELL_H;
 	e->card_w = CARD_W;
 	e->card_h = TITLE_H + tools_h + 8 + files_h + 4 + 2 * ROW_H + 8 + paint_context(e, w, 0, 0, false) + CARD_PAD;
@@ -1058,7 +1075,7 @@ static void paint_card(struct ced *e, struct wlwin *w)
 	wlcard_pane(w, x, y, e->card_w, e->card_h, 15, lm_theme.accent, false);
 	wlwin_round_fill(w, x - 1, y - 1, e->card_w + 2, e->card_h + 2, 15, lm_theme.accent);
 	wlwin_round_fill(w, x, y, e->card_w, e->card_h, 14, lm_theme.background);
-	wlwin_text(w, x + CARD_PAD + 2, y + (TITLE_H - LM_FONT_H) / 2, "Tools", 1, lm_theme.text_bright, 0);
+	wlwin_text(w, x + CARD_PAD + 2, y + (TITLE_H - LM_FONT_H) / 2, tr("Tools"), 1, lm_theme.text_bright, 0);
 	for (int i = 0; i < 3; i++)                             /* (the grip) */
 		wlwin_round_fill(w, x + e->card_w - CARD_PAD - 26 + i * 9, y + TITLE_H / 2 - 2, 5, 5, 2, lm_theme.text_dim);
 	x += CARD_PAD;
@@ -1074,20 +1091,20 @@ static void paint_card(struct ced *e, struct wlwin *w)
 	for (int i = 0; i < 8; i++)
 		cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, files[i].id, 0, files[i].icon, files[i].name, false);
 	y += files_h + 4;
-	static const char *const zooms[3] = { "Zoom -", "Fit", "Zoom +" };
+	static const char *const zooms[3] = { N_("Zoom -"), N_("Fit"), N_("Zoom +") };
 	for (int i = 0; i < 3; i++)
 		button(e, w, x + i * (COLS * CELL_W) / 3, y, COLS * CELL_W / 3, B_ZOOM, i - 1, zooms[i], -1, false);
 	y += ROW_H;
 	char storey[32];
 	if (e->storey < 0)
-		snprintf(storey, sizeof storey, "Cellar %d", -e->storey);
+		snprintf(storey, sizeof storey, tr("Cellar %d"), -e->storey);
 	else if (e->storey == 0 || e->storey == CE_HIGH)
-		snprintf(storey, sizeof storey, "%s", e->storey ? "Roof" : "Ground");
+		snprintf(storey, sizeof storey, "%s", e->storey ? tr("Roof") : tr("Ground"));
 	else
-		snprintf(storey, sizeof storey, "Floor %d", e->storey + 1);
-	button(e, w, x, y, COLS * CELL_W / 4, B_STOREY, -1, "Down", -1, false);
+		snprintf(storey, sizeof storey, tr("Floor %d"), e->storey + 1);
+	button(e, w, x, y, COLS * CELL_W / 4, B_STOREY, -1, tr("Down"), -1, false);
 	button(e, w, x + COLS * CELL_W / 4, y, COLS * CELL_W / 2, B_STOREY, 0, storey, -1, true);
-	button(e, w, x + COLS * CELL_W * 3 / 4, y, COLS * CELL_W / 4, B_STOREY, 1, "Up", -1, false);
+	button(e, w, x + COLS * CELL_W * 3 / 4, y, COLS * CELL_W / 4, B_STOREY, 1, tr("Up"), -1, false);
 	y += ROW_H + 8;
 	paint_context(e, w, x, y, true);
 	wlwin_pane_end(w);
@@ -1144,17 +1161,18 @@ void ced_paint(struct ced *e, struct wlwin *w)
 		e->judged = true;
 	}
 	const char *wrong = e->wrong;
-	char name[24 + CL_NAME] = "file";
+	char name[24 + CL_NAME] = "";
+	snprintf(name, sizeof name, "%s", tr("file"));
 	if (e->number >= 0)
-		snprintf(name, sizeof name, "level %d", e->number);
+		snprintf(name, sizeof name, tr("level %d"), e->number);
 	if (e->d.name[0])
 		snprintf(name + strlen(name), sizeof name - strlen(name), " \"%s\"", e->d.name);
 	if (e->naming) {
-		wlwin_text(w, 6, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, "Name:", 1, 0xffd890u, 0);
-		int x = 12 + lm_font_text_width("Name:");
+		wlwin_text(w, 6, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, tr("Name:"), 1, 0xffd890u, 0);
+		int x = 12 + lm_font_text_width(tr("Name:"));
 		wltext_paint(w, x, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, w->bw - x - 8, e->name, true, 0xffffffu, lm_theme.accent, 0xffd890u);
 	} else {
-		snprintf(t, sizeof t, "%s%s: %s%s", name, e->dirty ? " *" : "", e->msg[0] ? e->msg : wrong ? wrong : "Ready to play.", e->hidden ? "  (Tab: tools)" : "");
+		snprintf(t, sizeof t, "%s%s: %s%s", name, e->dirty ? " *" : "", e->msg[0] ? e->msg : wrong ? wrong : tr("Ready to play."), e->hidden ? tr("  (Tab: tools)") : "");
 		wlwin_text(w, 6, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, t, 1, wrong && !e->msg[0] ? 0xffb060u : 0xd8d0c0u, w->bw - 12);
 	}
 	if (!e->hidden && !e->covered)          /* (the help's card and this one would be one card window, jumping to and fro) */
@@ -1246,7 +1264,7 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 		struct cl_design before = e->d;
 		float got = ce_round_set(&e->d, e->round_x, e->round_y, e->storey, want);
 		if (got < 0.0f || (value > 0 && got <= had + 0.001f))
-			snprintf(e->msg, sizeof e->msg, "There is no room for a rounder corner.");
+			snprintf(e->msg, sizeof e->msg, tr("There is no room for a rounder corner."));
 		if (got >= 0.0f && memcmp(&before, &e->d, sizeof before))
 			undo_push(e, &before);
 		return CED_STAY;
@@ -1316,7 +1334,7 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 		e->naming = true;
 		memcpy(e->name, e->d.name, sizeof e->name);
 		wltext_end(e->name);
-		snprintf(e->msg, sizeof e->msg, "Type it, then Enter.");
+		snprintf(e->msg, sizeof e->msg, tr("Type it, then Enter."));
 		e->msg[0] = '\0';
 		return CED_STAY;
 	case B_REMOVE: {
@@ -1324,12 +1342,12 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 			return CED_STAY;
 		if (!e->sure) {
 			e->sure = true;
-			snprintf(e->msg, sizeof e->msg, "Press it again to delete this level for good.");
+			snprintf(e->msg, sizeof e->msg, tr("Press it again to delete this level for good."));
 			return CED_STAY;
 		}
 		int gone = e->number;
 		if (unlink(e->path) != 0 && access(e->path, F_OK) == 0) {
-			snprintf(e->msg, sizeof e->msg, "Cannot delete it.");
+			snprintf(e->msg, sizeof e->msg, tr("Cannot delete it."));
 			return CED_STAY;
 		}
 		e->dirty = false;
@@ -1338,13 +1356,13 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 			if (there(i))
 				next = i;
 		open_number(e, next >= 0 ? next : gone);
-		snprintf(e->msg, sizeof e->msg, "Deleted level %d.", gone);
+		snprintf(e->msg, sizeof e->msg, tr("Deleted level %d."), gone);
 		return CED_STAY;
 	}
 	case B_SAVE:
 		e->dirty = true;
 		if (ced_keep(e))
-			snprintf(e->msg, sizeof e->msg, "Saved.");
+			snprintf(e->msg, sizeof e->msg, tr("Saved."));
 		return CED_STAY;
 	case B_PLAY:
 		return play(e);
@@ -1374,7 +1392,7 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 				ced_keep(e);
 			}
 		} else {
-			snprintf(e->msg, sizeof e->msg, id == B_NEW ? "No room for more levels." : "There is no other level. New makes one.");
+			snprintf(e->msg, sizeof e->msg, id == B_NEW ? tr("No room for more levels.") : tr("There is no other level. New makes one."));
 		}
 		return CED_STAY;
 	}
@@ -1490,7 +1508,7 @@ static bool corner_click(struct ced *e, float x, float y)
 	int k = corner_near(e, &r, x, y);
 	if (k >= 0) {
 		if (r.n <= 3) {
-			snprintf(e->msg, sizeof e->msg, "A room has at least three corners.");
+			snprintf(e->msg, sizeof e->msg, tr("A room has at least three corners."));
 			return true;
 		}
 		for (int i = k; i + 1 < r.n; i++) {
@@ -1503,7 +1521,7 @@ static bool corner_click(struct ced *e, float x, float y)
 		if (k < 0)
 			return false;
 		if (r.n >= CL_ROOM_CORNERS) {
-			snprintf(e->msg, sizeof e->msg, "No more corners for this room.");
+			snprintf(e->msg, sizeof e->msg, tr("No more corners for this room."));
 			return true;
 		}
 		for (int i = r.n; i > k + 1; i--) {
@@ -1515,7 +1533,7 @@ static bool corner_click(struct ced *e, float x, float y)
 		r.n++;
 	}
 	if (ce_room_bad(&r) || ce_overlaps(&e->d, &r, e->sel)) {
-		snprintf(e->msg, sizeof e->msg, "Not there: walls would cross or rooms overlap.");
+		snprintf(e->msg, sizeof e->msg, tr("Not there: walls would cross or rooms overlap."));
 		return true;
 	}
 	undo_push(e, &e->d);
@@ -1635,7 +1653,7 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	case T_ROAD:
 		if ((e->tool == T_WATER && e->water_mode != 2) || (e->tool == T_ROAD && e->path_mode != 1)) {
 			if (e->storey) {
-				snprintf(e->msg, sizeof e->msg, "Draw on the ground storey.");
+				snprintf(e->msg, sizeof e->msg, tr("Draw on the ground storey."));
 				break;
 			}
 			e->line = (struct cl_stroke){ .style = e->tool == T_WATER ? CL_ST_WATER : k_roads[e->path_mat], .lake = e->tool == T_WATER && e->water_mode == 1,
@@ -1667,7 +1685,7 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	case T_TREE:
 	case T_BUSH:
 		if (e->storey || !ce_plant(&e->d, x, y, e->tool == T_PINE ? CL_DECO_PINE : e->tool == T_TREE ? CL_DECO_TREE : CL_DECO_BUSH))
-			snprintf(e->msg, sizeof e->msg, "Trees grow on the land, a little apart.");
+			snprintf(e->msg, sizeof e->msg, tr("Trees grow on the land, a little apart."));
 		e->drag = D_PLANT;                      /* (dragged on: more of them) */
 		break;
 	case T_EXIT: {
@@ -1709,9 +1727,9 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	}
 	case T_THING:
 		if (room >= 0 && (e->d.room[room].style == CL_ST_WATER || e->d.room[room].style == CL_ST_FENCE || e->d.room[room].style == CL_ST_WALL))
-			snprintf(e->msg, sizeof e->msg, "Not in the water, on a fence or in a wall.");
+			snprintf(e->msg, sizeof e->msg, tr("Not in the water, on a fence or in a wall."));
 		else if (room < 0 || item >= 0 || e->d.items >= CL_ITEMS)
-			snprintf(e->msg, sizeof e->msg, room < 0 ? "Things go inside a room." : item >= 0 ? "Something lies there already." : "No more things.");
+			snprintf(e->msg, sizeof e->msg, room < 0 ? tr("Things go inside a room.") : item >= 0 ? tr("Something lies there already.") : tr("No more things."));
 		else {
 			undo_push(e, &e->d);
 			e->d.item[e->d.items++] = (struct cl_item){ .x = snap(x, 0.1f), .y = snap(y, 0.1f), .kind = k_things[e->thing].kind, .key = k_things[e->thing].key,
@@ -1720,9 +1738,9 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 		break;
 	case T_ENEMY:
 		if (room >= 0 && (e->d.room[room].style == CL_ST_WATER || e->d.room[room].style == CL_ST_FENCE || e->d.room[room].style == CL_ST_WALL))
-			snprintf(e->msg, sizeof e->msg, "Not in the water, on a fence or in a wall.");
+			snprintf(e->msg, sizeof e->msg, tr("Not in the water, on a fence or in a wall."));
 		else if (room < 0 || foe >= 0 || e->d.foes >= CL_FOES)
-			snprintf(e->msg, sizeof e->msg, room < 0 ? "Enemies go inside a room." : foe >= 0 ? "One stands there already." : "No more enemies.");
+			snprintf(e->msg, sizeof e->msg, room < 0 ? tr("Enemies go inside a room.") : foe >= 0 ? tr("One stands there already.") : tr("No more enemies."));
 		else {
 			undo_push(e, &e->d);
 			e->d.foe[e->d.foes++] = (struct cl_foe_at){ .x = snap(x, 0.1f), .y = snap(y, 0.1f), .type = e->foe, .from = e->from, .z = z,
@@ -1731,7 +1749,7 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 		break;
 	case T_START:
 		if (room < 0 || e->storey)
-			snprintf(e->msg, sizeof e->msg, "The start goes inside a room on the ground.");
+			snprintf(e->msg, sizeof e->msg, tr("The start goes inside a room on the ground."));
 		else {
 			undo_push(e, &e->d);
 			if (hypotf(x - e->d.start_x, y - e->d.start_y) < 0.4f)     /* on it again: he turns */
@@ -1744,7 +1762,7 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 		break;
 	case T_BRIDGE:
 		if (e->storey) {
-			snprintf(e->msg, sizeof e->msg, "Bridges are on the ground.");
+			snprintf(e->msg, sizeof e->msg, tr("Bridges are on the ground."));
 			break;
 		}
 		e->ax = e->bx = x, e->ay = e->by = y;
@@ -1767,13 +1785,13 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 			if (ce_house_delete(&e->d, x, y)) {
 				undo_push(e, &before);
 				e->sel = -1;
-				snprintf(e->msg, sizeof e->msg, "The house is gone. Undo brings it back.");
+				snprintf(e->msg, sizeof e->msg, tr("The house is gone. Undo brings it back."));
 			}
 		} else if (item < 0 && foe < 0 && !e->storey && (room < 0 || ce_outdoors(&e->d.room[room])) && ce_stroke_at(&e->d, x, y) >= 0) {
 			undo_push(e, &e->d);
 			ce_stroke_delete(&e->d, ce_stroke_at(&e->d, x, y));
 		} else if (item < 0 && foe < 0 && room >= 0 && e->d.room[room].style == CL_ST_LAND && e->d.room[room].kind == CL_PLAIN) {
-			snprintf(e->msg, sizeof e->msg, "That is the land itself.");
+			snprintf(e->msg, sizeof e->msg, tr("That is the land itself."));
 		} else if (item >= 0 || foe >= 0 || room >= 0) {
 			undo_push(e, &e->d);
 			if (item >= 0) {
@@ -1825,7 +1843,7 @@ void ced_motion(struct ced *e, struct wlwin *w, double px, double py)
 		angle = roundf(angle / step) * step;
 		const char *why = NULL;
 		if (ce_house_turn(&e->d, e->from_x, e->from_y, angle, &why))
-			snprintf(e->msg, sizeof e->msg, "Turned %d degrees (Shift: by one).", (int)lroundf(angle / 0.01745329f));
+			snprintf(e->msg, sizeof e->msg, tr("Turned %d degrees (Shift: by one)."), (int)lroundf(angle / 0.01745329f));
 		else
 			snprintf(e->msg, sizeof e->msg, "%s", why);
 		return;
@@ -1982,7 +2000,7 @@ void ced_release(struct ced *e)
 		struct cl_design before = e->d;
 		float x0 = fminf(e->ax, e->bx), y0 = fminf(e->ay, e->by), x1 = fmaxf(e->ax, e->bx), y1 = fmaxf(e->ay, e->by);
 		if (x1 - x0 < CE_GRID || y1 - y0 < CE_GRID) {
-			snprintf(e->msg, sizeof e->msg, "Drag from corner to corner.");
+			snprintf(e->msg, sizeof e->msg, tr("Drag from corner to corner."));
 			return;
 		}
 		int style = e->tool == T_WATER ? CL_ST_WATER : e->tool == T_ROAD ? k_roads[e->path_mat] : e->tool == T_FENCE ? CL_ST_FENCE : CL_ST_LAND;
@@ -2037,7 +2055,7 @@ void ced_release(struct ced *e)
 		e->sel = -1;
 		if (e->storey >= 0)
 			e->storey = -1;                 /* (to see what was dug) */
-		snprintf(e->msg, sizeof e->msg, "A cellar, and stairs up out of it.");
+		snprintf(e->msg, sizeof e->msg, tr("A cellar, and stairs up out of it."));
 		return;
 	}
 	if (drag == D_NEW && e->tool == T_STAIRS) {
@@ -2054,7 +2072,7 @@ void ced_release(struct ced *e)
 		}
 		undo_push(e, &before);
 		e->sel = e->d.rooms - 1;
-		snprintf(e->msg, sizeof e->msg, "%d steps, up to %.1f.", n, (double)e->d.room[e->sel].floor);
+		snprintf(e->msg, sizeof e->msg, tr("%d steps, up to %.1f."), n, (double)e->d.room[e->sel].floor);
 		return;
 	}
 	if (drag == D_NEW && (e->tool == T_ROOM || e->tool == T_DOOR || e->tool == T_LIFT)) {       /* inside a house: cut into it */
@@ -2085,7 +2103,7 @@ void ced_release(struct ced *e)
 		why = NULL;
 		int got = ce_slant_door(&e->d, e->rx, e->ry, to_x(e, e->px), to_y(e, e->py), 8.0f / e->zoom, &r, &why);
 		if (got < 0 || (got > 0 && e->d.rooms >= CL_SECTORS)) {
-			snprintf(e->msg, sizeof e->msg, "%s", got < 0 ? why : "No more rooms.");
+			snprintf(e->msg, sizeof e->msg, "%s", got < 0 ? why : tr("No more rooms."));
 			return;
 		}
 		if (got > 0) {
@@ -2111,7 +2129,7 @@ void ced_release(struct ced *e)
 		struct cl_room r = { .floor = CL_STOREY * (float)e->storey, .height = 2.5f, .light = 0.7f, .style = CL_ST_BRICK };
 		ce_rect(&r, x0, y0, x1, y1);
 		if (x1 - x0 < CE_GRID || y1 - y0 < CE_GRID) {
-			snprintf(e->msg, sizeof e->msg, "Drag from corner to corner.");
+			snprintf(e->msg, sizeof e->msg, tr("Drag from corner to corner."));
 			return;
 		}
 		if (e->tool == T_DOOR) {
@@ -2131,8 +2149,8 @@ void ced_release(struct ced *e)
 		}
 		if (e->d.rooms >= CL_SECTORS || ce_overlaps(&e->d, &r, -1)) {
 			int on = ce_room_on(&e->d, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, e->storey);
-			snprintf(e->msg, sizeof e->msg, e->d.rooms >= CL_SECTORS ? "No more rooms." :
-			         on >= 0 && ce_outdoors(&e->d.room[on]) ? "Out of doors draw a House first, then rooms in it." : "Rooms may touch, not lie on each other.");
+			snprintf(e->msg, sizeof e->msg, e->d.rooms >= CL_SECTORS ? tr("No more rooms.") :
+			         on >= 0 && ce_outdoors(&e->d.room[on]) ? tr("Out of doors draw a House first, then rooms in it.") : tr("Rooms may touch, not lie on each other."));
 			return;
 		}
 		if (e->tool == T_LIFT) {                        /* from the floor beside it, 1.2 m up */
@@ -2179,7 +2197,7 @@ static void turn_piece(struct ced *e, const struct wlwin *w)
 			snprintf(e->msg, sizeof e->msg, "%s", why);
 	} else if (e->tool == T_FURN) {
 		e->face = next[e->face];
-		snprintf(e->msg, sizeof e->msg, "Away from a wall it will face %s.", facing[e->face]);
+		snprintf(e->msg, sizeof e->msg, tr("Away from a wall it will face %s."), facing[e->face]);
 	}
 }
 

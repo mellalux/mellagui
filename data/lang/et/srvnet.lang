@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, srvnet
+
+"Choose a wired interface" = "Vali traadiga liides"
+"DNS servers: up to three IPv4 addresses, like 1.1.1.1, 9.9.9.9" = "DNS-serverid: kuni kolm IPv4-aadressi, näiteks 1.1.1.1, 9.9.9.9"
+"The address is written like 192.168.1.20/24" = "Aadress kirjutatakse nagu 192.168.1.20/24"
+"The gateway is written like 192.168.1.1" = "Lüüs kirjutatakse nagu 192.168.1.1"
+"The gateway must be another address in the same network as this machine" = "Lüüs peab olema teine aadress samas võrgus kui see masin"

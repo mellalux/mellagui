@@ -18,6 +18,7 @@
 
 #include "dvrip.h"
 #include "util.h"
+#include "../src/lang.h"
 
 static volatile sig_atomic_t g_quit;
 static void on_quit(int sig) { (void)sig; g_quit = 1; }
@@ -196,11 +197,11 @@ int cctv_lapse_run(const struct cctv_target *t, int every_s, const char *dir, co
     localtime_r(&clock, &tm);
     strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
     char title[96];
-    snprintf(title, sizeof(title), "Camera %s: timelapse", t->name);
+    snprintf(title, sizeof(title), tr("Camera %s: timelapse"), t->name);
     if ((mkdir(dir, 0700) < 0 && errno != EEXIST) || snprintf(frames, sizeof(frames), "%s/%s-lapse-%s.frames", dir, safe, stamp) >= (int)sizeof(frames) ||
         snprintf(video, sizeof(video), "%s/%s-lapse-%s.mp4", dir, safe, stamp) >= (int)sizeof(video) ||
         (l.out = open(frames, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0) {
-        notify(title, "No file can be made in the folder of the recordings");
+        notify(title, tr("No file can be made in the folder of the recordings"));
         close(l.lock);
         return 1;
     }
@@ -269,13 +270,13 @@ int cctv_lapse_run(const struct cctv_target *t, int every_s, const char *dir, co
     char text[PATH_MAX + 64];
     if (ok) {
         unlink(frames);
-        snprintf(text, sizeof(text), "Ready: %s (%d pictures)", strrchr(video, '/') + 1, l.kept);
+        snprintf(text, sizeof(text), tr("Ready: %s (%d pictures)"), strrchr(video, '/') + 1, l.kept);
     } else if (l.kept < 2) {
         unlink(frames);
-        snprintf(text, sizeof(text), "Stopped before there were two pictures: no video");
+        snprintf(text, sizeof(text), tr("Stopped before there were two pictures: no video"));
     } else {
         unlink(video);
-        snprintf(text, sizeof(text), "The video could not be made; the pictures are kept in %s", strrchr(frames, '/') + 1);
+        snprintf(text, sizeof(text), tr("The video could not be made; the pictures are kept in %s"), strrchr(frames, '/') + 1);
     }
     notify(title, text);
     close(l.lock);

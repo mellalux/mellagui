@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "../src/lang.h"
 
 static bool scene_path(char *out, size_t n)
 {
@@ -179,7 +180,7 @@ int scene_run(const struct scene *s, struct tuya_dev *dev, int ndev, scene_send_
                 d = &dev[k];
         if (!d) {
             failed++;
-            add(trouble, sizeof(trouble), "a device is gone from the account", "");
+            add(trouble, sizeof(trouble), tr("a device is gone from the account"), "");
             continue;
         }
         if (!d->online) {
@@ -189,7 +190,7 @@ int scene_run(const struct scene *s, struct tuya_dev *dev, int ndev, scene_send_
                 named = named || (told[k] && !strcmp(s->act[k].dev, c->dev));
             if (!named) {
                 told[i] = true;
-                add(trouble, sizeof(trouble), d->name, " is offline");
+                add(trouble, sizeof(trouble), d->name, tr(" is offline"));
             }
             continue;
         }
@@ -199,7 +200,7 @@ int scene_run(const struct scene *s, struct tuya_dev *dev, int ndev, scene_send_
         if (!strcmp(value, "toggle")) {                         /* the other way from what the device says now */
             if (!dp || !dp->has || dp->type != TUYA_BOOL) {
                 failed++;
-                add(trouble, sizeof(trouble), d->name, ": its state is not known");
+                add(trouble, sizeof(trouble), d->name, tr(": its state is not known"));
                 continue;
             }
             value = dp->b ? "false" : "true";
@@ -211,11 +212,11 @@ int scene_run(const struct scene *s, struct tuya_dev *dev, int ndev, scene_send_
                 dp->b = !strcmp(value, "true");                 /* (what the list says now, for the next toggle) */
         } else {
             failed++;
-            snprintf(why, sizeof(why), ": %.120s", err[0] ? err : "did not go out");
+            snprintf(why, sizeof(why), ": %.120s", err[0] ? err : tr("did not go out"));
             add(trouble, sizeof(trouble), d->name, why);
         }
     }
-    snprintf(summary, n, "%s: %d done%s", s->name, done, trouble);
+    snprintf(summary, n, tr("%s: %d done%s"), s->name, done, trouble);
     return failed;
 }
 
@@ -252,7 +253,7 @@ int scene_run_cloud(const struct scene *s, char *summary, size_t n)
     int ndev = 0;
     char err[200] = "";
     if (!tuya_session_load(&sess)) {
-        snprintf(summary, n, "%s: not logged in", s->name);
+        snprintf(summary, n, tr("%s: not logged in"), s->name);
         return -1;
     }
     if (!tuya_load_devices(&sess, dev, &ndev, err, sizeof(err))) {

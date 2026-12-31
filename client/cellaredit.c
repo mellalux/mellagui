@@ -1,5 +1,6 @@
 /* cellaredit.c - see cellaredit.h. */
 #include "cellaredit.h"
+#include "../src/lang.h"
 
 #include <errno.h>
 #include <math.h>
@@ -304,7 +305,7 @@ int ce_slant_door(const struct cl_design *d, float ax, float ay, float bx, float
 	}
 	float wide = s1 - s0;
 	if (len < 1.0f) {
-		*why = "That wall is too short for a door.";
+		*why = tr("That wall is too short for a door.");
 		return -1;
 	}
 	wide = wide > len ? len : wide;
@@ -327,7 +328,7 @@ int ce_slant_door(const struct cl_design *d, float ax, float ay, float bx, float
 		}
 	}
 	if (other >= 0 && gap < 0.05f) {
-		*why = "The rooms touch there: a door needs a gap between them.";
+		*why = tr("The rooms touch there: a door needs a gap between them.");
 		return -1;
 	}
 	struct cl_room r = { .floor = a->floor, .height = 2.0f, .light = a->light, .style = CL_ST_STONE, .kind = CL_DOOR, .n = 4 };
@@ -338,7 +339,7 @@ int ce_slant_door(const struct cl_design *d, float ax, float ay, float bx, float
 		for (int end = 0; end < 2; end++) {
 			float far, at;
 			if (!ray_hit(r.x[end], r.y[end], nx, ny, o->x[q0], o->y[q0], o->x[q1], o->y[q1], &far, &at) || at < -0.001f || at > 1.001f || far < 0.01f) {
-				*why = "The other wall ends there: drag nearer its middle.";
+				*why = tr("The other wall ends there: drag nearer its middle.");
 				return -1;
 			}
 			int c = end ? 2 : 3;
@@ -353,11 +354,11 @@ int ce_slant_door(const struct cl_design *d, float ax, float ay, float bx, float
 	}
 	for (int k = 0; k < 4; k++)
 		if (r.x[k] < CE_GRID || r.y[k] < CE_GRID || r.x[k] > CE_FAR || r.y[k] > CE_FAR) {
-			*why = "The door would reach over the edge of the plan.";
+			*why = tr("The door would reach over the edge of the plan.");
 			return -1;
 		}
 	if (ce_room_bad(&r) || ce_overlaps(d, &r, -1)) {
-		*why = "No room for a door there: rooms would lie on each other.";
+		*why = tr("No room for a door there: rooms would lie on each other.");
 		return -1;
 	}
 	*out = r;
@@ -371,7 +372,7 @@ int ce_stairs(struct cl_design *d, float ax, float ay, float bx, float by, const
 	float c0 = fminf(along_x ? ay : ax, along_x ? by : bx), c1 = fmaxf(along_x ? ay : ax, along_x ? by : bx), mid = (c0 + c1) * 0.5f;
 	int cells = (int)lroundf(fabsf(to - from) / CE_GRID);
 	if (cells < 2 || c1 - c0 < 2 * CE_GRID - 0.01f) {          /* (the cat does not fit a 0.5 m flight) */
-		*why = "Drag from the bottom to the top: at least 1 m long and 1 m wide.";
+		*why = tr("Drag from the bottom to the top: at least 1 m long and 1 m wide.");
 		return 0;
 	}
 	struct cl_room all = { .floor = -12.0f, .height = CL_SKY_H + 15.0f };     /* (old-style stairs take the whole height) */
@@ -380,7 +381,7 @@ int ce_stairs(struct cl_design *d, float ax, float ay, float bx, float by, const
 	else
 		ce_rect(&all, c0, fminf(from, to), c1, fmaxf(from, to));
 	if (ce_overlaps(d, &all, -1)) {
-		*why = "Rooms may touch, not lie on each other.";
+		*why = tr("Rooms may touch, not lie on each other.");
 		return 0;
 	}
 	float back = from - dir * 0.25f, ahead = to + dir * 0.25f;
@@ -393,7 +394,7 @@ int ce_stairs(struct cl_design *d, float ax, float ay, float bx, float by, const
 		n = n > cells ? cells : n;
 		rise = diff / (float)(n + 1);
 		if (fabsf(rise) > CL_STEP) {
-			*why = "Too short for that height: drag it longer.";
+			*why = tr("Too short for that height: drag it longer.");
 			return 0;
 		}
 	} else {
@@ -402,7 +403,7 @@ int ce_stairs(struct cl_design *d, float ax, float ay, float bx, float by, const
 		n = n > most ? most : n;
 	}
 	if (n < 1 || d->rooms + n > CL_SECTORS) {
-		*why = n < 1 ? "No higher than this: start lower." : "No more rooms.";
+		*why = n < 1 ? tr("No higher than this: start lower.") : tr("No more rooms.");
 		return 0;
 	}
 	for (int i = 0; i < n; i++) {
@@ -550,7 +551,7 @@ static bool cut(struct cl_design *d, float x0, float y0, float x1, float y1, flo
 {
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return false;
 	}
 	*was = *d;
@@ -566,11 +567,11 @@ static bool cut(struct cl_design *d, float x0, float y0, float x1, float y1, flo
 			if (ok)
 				d->room[d->rooms++] = *r;
 			else
-				*why = "No more rooms.";
+				*why = tr("No more rooms.");
 			continue;
 		}
 		if (!is_rect(r) || r->kind != CL_PLAIN || (may && !may(r))) {
-			*why = "Something is there that cannot be built over.";
+			*why = tr("Something is there that cannot be built over.");
 			ok = false;
 			break;
 		}
@@ -581,10 +582,10 @@ static bool cut(struct cl_design *d, float x0, float y0, float x1, float y1, flo
 			if (w < 0.01f || h < 0.01f)
 				continue;
 			if (w < 0.25f || h < 0.25f) {
-				*why = "Too near an edge: leave half a metre, or draw up to it.";
+				*why = tr("Too near an edge: leave half a metre, or draw up to it.");
 				ok = false;
 			} else if (d->rooms >= CL_SECTORS) {
-				*why = "No more rooms.";
+				*why = tr("No more rooms.");
 				ok = false;
 			} else {
 				struct cl_room left = *r;               /* (with its textures, if it has its own) */
@@ -605,12 +606,12 @@ static bool cut(struct cl_design *d, float x0, float y0, float x1, float y1, flo
 bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int storeys, int style, const char **why)
 {
 	if (x1 - x0 < HOUSE_MIN - 0.01f || y1 - y0 < HOUSE_MIN - 0.01f) {
-		*why = "A house is at least 1.5 m each way.";
+		*why = tr("A house is at least 1.5 m each way.");
 		return false;
 	}
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return false;
 	}
 	*was = *d;
@@ -635,7 +636,7 @@ bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 		if (ok)
 			d->room[d->rooms - 1].kind = CL_DOOR;
 		if (!ok) {
-			*why = "No more rooms.";
+			*why = tr("No more rooms.");
 			*d = *was;
 		}
 	}
@@ -647,7 +648,7 @@ bool ce_ground(struct cl_design *d, float x0, float y0, float x1, float y1, int 
 {
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return false;
 	}
 	*was = *d;
@@ -655,7 +656,7 @@ bool ce_ground(struct cl_design *d, float x0, float y0, float x1, float y1, int 
 	float z = style == CL_ST_WATER ? CL_WATER_Z : style == CL_ST_FENCE ? CL_FENCE_Z : style == CL_ST_WALL ? CL_WALL_Z : 0.0f;
 	bool ok = cut(d, x0, y0, x1, y1, 0.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
 	if (ok && !put(d, x0, y0, x1, y1, z, CL_SKY_H - z, 1.0f, style)) {
-		*why = "No more rooms.";
+		*why = tr("No more rooms.");
 		ok = false;
 	}
 	if (!ok)
@@ -718,12 +719,12 @@ int ce_exit(struct cl_design *d, float x, float y, int storey, const char **why)
 	x1 = x0 + 2.0f, y1 = y0 + 1.0f;
 	int at = ce_room_on(d, x, y, storey);
 	if (storey || (at >= 0 && !outdoors(&d->room[at]))) {
-		*why = "Put the Exit on the land or on a house's floor.";
+		*why = tr("Put the Exit on the land or on a house's floor.");
 		return -1;
 	}
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return -1;
 	}
 	*was = *d;
@@ -804,13 +805,13 @@ int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, flo
 {
 	float base = CL_STOREY * (float)storey;
 	if (storey < 0) {
-		*why = "There are no house walls under the ground.";
+		*why = tr("There are no house walls under the ground.");
 		return -1;
 	}
 	bool along_x;
 	int w = wall_at(d, x, y, base, &along_x);
 	if (w < 0) {
-		*why = "Click on the wall of a house.";
+		*why = tr("Click on the wall of a house.");
 		return -1;
 	}
 	if (door) {
@@ -821,15 +822,15 @@ int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, flo
 		ce_window_fit(&wide, &sill, &high);
 	struct cl_room o = { .floor = base + sill, .height = high, .light = 0.9f, .style = d->room[w].style, .kind = door ? CL_DOOR : CL_WINDOW };
 	if (!in_wall(d, w, along_x, along_x ? x : y, wide, &o)) {
-		*why = "That wall is too short.";
+		*why = tr("That wall is too short.");
 		return -1;
 	}
 	if (in_round(d, &o)) {
-		*why = "The corner is round there.";
+		*why = tr("The corner is round there.");
 		return -1;
 	}
 	if (d->rooms >= CL_SECTORS || ce_overlaps(d, &o, -1)) {
-		*why = d->rooms >= CL_SECTORS ? "No more rooms." : "Something is in the wall there already.";
+		*why = d->rooms >= CL_SECTORS ? tr("No more rooms.") : tr("Something is in the wall there already.");
 		return -1;
 	}
 	d->room[d->rooms] = o;
@@ -853,7 +854,7 @@ bool ce_window_set(struct cl_design *d, int i, float x, float y, float wide, flo
 	bool along_x;
 	int w = wall_at(d, (a + c) * 0.5f, (b + e) * 0.5f, base, &along_x);
 	if (w < 0) {
-		*why = "That window is in no house wall.";
+		*why = tr("That window is in no house wall.");
 		return false;
 	}
 	ce_window_fit(&wide, &sill, &high);
@@ -861,15 +862,15 @@ bool ce_window_set(struct cl_design *d, int i, float x, float y, float wide, flo
 	o.floor = base + sill;
 	o.height = high;
 	if (!in_wall(d, w, along_x, isnan(x) || isnan(y) ? (along_x ? a + c : b + e) * 0.5f : along_x ? x : y, wide, &o)) {
-		*why = "The wall is too short for that.";
+		*why = tr("The wall is too short for that.");
 		return false;
 	}
 	if (in_round(d, &o)) {
-		*why = "The corner is round there.";
+		*why = tr("The corner is round there.");
 		return false;
 	}
 	if (ce_overlaps(d, &o, i)) {
-		*why = "Something else is in the wall there.";
+		*why = tr("Something else is in the wall there.");
 		return false;
 	}
 	d->room[i] = o;
@@ -879,23 +880,23 @@ bool ce_window_set(struct cl_design *d, int i, float x, float y, float wide, flo
 bool ce_balcony(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, const char **why)
 {
 	if (storey < 1) {
-		*why = "A balcony is upstairs: go up a storey first.";
+		*why = tr("A balcony is upstairs: go up a storey first.");
 		return false;
 	}
 	if (x1 - x0 < 1.0f || y1 - y0 < 1.0f) {
-		*why = "A balcony is at least 1 m each way.";
+		*why = tr("A balcony is at least 1 m each way.");
 		return false;
 	}
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return false;
 	}
 	*was = *d;
 	int found;
 	bool ok = cut(d, x0, y0, x1, y1, 0.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
 	if (ok && !found) {
-		*why = "A balcony hangs over the yard.";
+		*why = tr("A balcony hangs over the yard.");
 		ok = false;
 		*d = *was;
 	}
@@ -917,7 +918,7 @@ bool ce_balcony(struct cl_design *d, float x0, float y0, float x1, float y1, int
 				     put(d, strip[k][0], strip[k][1], strip[k][2], strip[k][3], base + 0.9f, CL_SKY_H - base - 0.9f, 1.0f, CL_ST_DECK);
 		/* (under it is no sky) */
 		if (!ok) {
-			*why = "No more rooms.";
+			*why = tr("No more rooms.");
 			*d = *was;
 		}
 	}
@@ -931,7 +932,7 @@ int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by,
 	float from = along_x ? ax : ay, to = along_x ? bx : by;
 	float c0 = fminf(along_x ? ay : ax, along_x ? by : bx), c1 = fmaxf(along_x ? ay : ax, along_x ? by : bx);
 	if (fabsf(to - from) < 3.0f - 0.01f || c1 - c0 < 1.0f - 0.01f) {
-		*why = "Stairs to the next floor: at least 3 m long and 1 m wide.";
+		*why = tr("Stairs to the next floor: at least 3 m long and 1 m wide.");
 		return 0;
 	}
 	float x0 = along_x ? fminf(from, to) : c0, x1 = along_x ? fmaxf(from, to) : c1;
@@ -939,7 +940,7 @@ int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by,
 	float base = CL_STOREY * (float)storey;
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return 0;
 	}
 	*was = *d;
@@ -950,13 +951,13 @@ int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by,
 	if (cut(d, x0, y0, x1, y1, base, base + CL_STOREY + 2.6f, NULL, &found, why)) {
 		steps = found >= 2 ? 8 : 0;
 		if (!steps)
-			*why = "Stairs go inside a house that has a floor above.";
+			*why = tr("Stairs go inside a house that has a floor above.");
 		for (int i = 0; i < steps; i++) {
 			float a = from + (to - from) * (float)i / 8.0f, b = from + (to - from) * (float)(i + 1) / 8.0f;
 			float floor = base + CL_STOREY / 8.0f * (float)(i + 1);
 			if (!put(d, along_x ? fminf(a, b) : c0, along_x ? c0 : fminf(a, b), along_x ? fmaxf(a, b) : c1, along_x ? c1 : fmaxf(a, b), floor,
 			         top - floor, 0.75f, hatch ? CL_ST_PATH : CL_ST_HOUSE)) {
-				*why = "No more rooms.";
+				*why = tr("No more rooms.");
 				steps = 0;
 			}
 		}
@@ -1025,17 +1026,17 @@ int ce_inside(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 		while (within_floor(d, x0, y0, x1, y1, hi + 1))
 			hi++;
 		if (lo == hi) {
-			*why = "A lift goes in a house with two floors or more.";
+			*why = tr("A lift goes in a house with two floors or more.");
 			return -1;
 		}
 		if (x1 - x0 < 1.5f - 0.01f || y1 - y0 < 1.5f - 0.01f) {
-			*why = "A lift is at least 1.5 m each way.";
+			*why = tr("A lift is at least 1.5 m each way.");
 			return -1;
 		}
 	}
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return -1;
 	}
 	*was = *d;
@@ -1062,7 +1063,7 @@ int ce_inside(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 		}
 		ce_rect(&r, a, b, c, e);
 		if (d->rooms >= CL_SECTORS || ce_overlaps(d, &r, -1)) {
-			*why = d->rooms >= CL_SECTORS ? "No more rooms." : "Something is in the way there.";
+			*why = d->rooms >= CL_SECTORS ? tr("No more rooms.") : tr("Something is in the way there.");
 			*d = *was;
 		} else {
 			made = d->rooms;
@@ -1077,7 +1078,7 @@ bool ce_wall(struct cl_design *d, float x0, float y0, float x1, float y1, int st
 {
 	bool along_x = x1 - x0 >= y1 - y0;
 	if ((along_x ? x1 - x0 : y1 - y0) < 1.0f - 0.01f) {
-		*why = "Drag along the wall: at least a metre.";
+		*why = tr("Drag along the wall: at least a metre.");
 		return false;
 	}
 	if (along_x && (y1 - y0 < 0.25f || y1 - y0 > 0.5f))
@@ -1093,7 +1094,7 @@ bool ce_wall(struct cl_design *d, float x0, float y0, float x1, float y1, int st
 	}
 	int at = ce_room_on(d, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, storey);
 	if (storey || (at >= 0 && !outdoors(&d->room[at]))) {
-		*why = "A wall goes on the land, or across a house's floor from side to side.";
+		*why = tr("A wall goes on the land, or across a house's floor from side to side.");
 		return false;
 	}
 	return ce_ground(d, x0, y0, x1, y1, CL_ST_WALL, why);
@@ -1147,13 +1148,13 @@ int ce_cellar(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 	bool along_x = w >= h;
 	float len = along_x ? w : h, wide = along_x ? h : w;
 	if (len < 4.5f - 0.01f || wide < 2.0f - 0.01f) {
-		*why = "A cellar is at least 4.5 m by 2 m: its stairs need the room.";
+		*why = tr("A cellar is at least 4.5 m by 2 m: its stairs need the room.");
 		return -1;
 	}
 	struct cl_room room = { .floor = base, .height = 2.6f, .light = 0.6f, .style = CL_ST_BRICK };
 	ce_rect(&room, x0, y0, x1, y1);
 	if (d->rooms >= CL_SECTORS || ce_overlaps(d, &room, -1)) {
-		*why = d->rooms >= CL_SECTORS ? "No more rooms." : "Something is under there already.";
+		*why = d->rooms >= CL_SECTORS ? tr("No more rooms.") : tr("Something is under there already.");
 		return -1;
 	}
 	/* the flight: along the longer side, a metre to stand at its foot and half a metre at its head, as near a wall as there is floor above */
@@ -1174,12 +1175,12 @@ int ce_cellar(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 				}
 			}
 	if (!found) {
-		*why = at < -1 ? "Dig the cellar above it first: the stairs have nowhere to come up." : "The stairs have nowhere to come up: keep clear of walls and water.";
+		*why = at < -1 ? tr("Dig the cellar above it first: the stairs have nowhere to come up.") : tr("The stairs have nowhere to come up: keep clear of walls and water.");
 		return -1;
 	}
 	struct cl_design *was = malloc(sizeof *was);
 	if (!was) {
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return -1;
 	}
 	*was = *d;
@@ -1700,15 +1701,15 @@ static bool bridge_clear(const struct cl_design *d, const struct cl_bridge_at *g
 bool ce_bridge_add(struct cl_design *d, const struct cl_bridge_at *g, const char **why)
 {
 	if (hypotf(g->x1 - g->x0, g->y1 - g->y0) < 3.0f) {
-		*why = "A bridge is 3 m or longer.";
+		*why = tr("A bridge is 3 m or longer.");
 		return false;
 	}
 	if (d->bridges >= CE_BRIDGES) {
-		*why = "No more bridges.";
+		*why = tr("No more bridges.");
 		return false;
 	}
 	if (!bridge_clear(d, g)) {
-		*why = "A bridge goes over land and water: something is in the way.";
+		*why = tr("A bridge goes over land and water: something is in the way.");
 		return false;
 	}
 	d->bridge[d->bridges++] = *g;
@@ -1723,7 +1724,7 @@ bool ce_bridge_add(struct cl_design *d, const struct cl_bridge_at *g, const char
 	}
 	if (!ok) {
 		d->bridges--;
-		*why = "Too much drawn for one level.";
+		*why = tr("Too much drawn for one level.");
 	}
 	return ok;
 }
@@ -1933,12 +1934,12 @@ static const char *piece_bad(const struct cl_design *d, const struct cl_piece_at
 	for (int j = 0; j <= ny; j++)
 		for (int i = 0; i <= nx; i++)
 			if (!floor_at(d, x0 + 0.05f + (x1 - x0 - 0.1f) * (float)i / (float)nx, y0 + 0.05f + (y1 - y0 - 0.1f) * (float)j / (float)ny, p->z))
-				return "There is no room for it there.";
+				return tr("There is no room for it there.");
 	for (int i = 0; i < d->pieces; i++) {
 		float u0, v0, u1, v1;
 		ce_piece_box(&d->piece[i], &u0, &v0, &u1, &v1);
 		if (&d->piece[i] != p && fabsf(d->piece[i].z - p->z) < 0.01f && u0 < x1 - 0.02f && u1 > x0 + 0.02f && v0 < y1 - 0.02f && v1 > y0 + 0.02f)
-			return "Something stands there already.";
+			return tr("Something stands there already.");
 	}
 	return NULL;
 }
@@ -1992,15 +1993,15 @@ bool ce_piece_place(struct cl_design *d, int kind, float x, float y, int storey,
 	int at = ce_room_on(d, x, y, storey);
 	float z = at >= 0 ? d->room[at].floor : 0.0f;
 	if (at < 0 || !floor_at(d, x, y, z)) {
-		*why = "Furniture stands on a floor indoors.";
+		*why = tr("Furniture stands on a floor indoors.");
 		return false;
 	}
 	if (d->pieces >= CE_PIECES) {
-		*why = "No more furniture.";
+		*why = tr("No more furniture.");
 		return false;
 	}
 	struct cl_piece_at p;
-	const char *bad = "There is no room for it there.";
+	const char *bad = tr("There is no room for it there.");
 	if (piece_by_wall(d, kind, x, y, z, &p))
 		bad = piece_bad(d, &p);
 	if (bad) {              /* (out in the room, facing as asked) */
@@ -2033,7 +2034,7 @@ bool ce_piece_turn(struct cl_design *d, int i, const char **why)
 				return true;
 		}
 	*p = was;
-	*why = "There is no room to turn it.";
+	*why = tr("There is no room to turn it.");
 	return false;
 }
 
@@ -2046,7 +2047,7 @@ void ce_piece_delete(struct cl_design *d, int i)
 bool ce_site_add(struct cl_design *d, float x0, float y0, float x1, float y1, const char **why)
 {
 	if (d->sites >= CL_SITES) {
-		*why = "No more buildings to clean.";
+		*why = tr("No more buildings to clean.");
 		return false;
 	}
 	int in = 0;
@@ -2058,12 +2059,12 @@ bool ce_site_add(struct cl_design *d, float x0, float y0, float x1, float y1, co
 		}
 	}
 	if (!in) {
-		*why = "There are no enemies there (or they are another building's).";
+		*why = tr("There are no enemies there (or they are another building's).");
 		return false;
 	}
 	struct cl_site *s = &d->site[d->sites];
 	*s = (struct cl_site){ .x = (x0 + x1) * 0.5f, .y = (y0 + y1) * 0.5f };
-	snprintf(s->name, sizeof s->name, "Building %d", ++d->sites);
+	snprintf(s->name, sizeof s->name, tr("Building %d"), ++d->sites);
 	return true;
 }
 
@@ -2314,11 +2315,11 @@ void ce_stroke_point(struct cl_stroke *s, float x, float y)
 bool ce_stroke_add(struct cl_design *d, const struct cl_stroke *s, const char **why)
 {
 	if (s->n < (s->lake ? 3 : 2)) {
-		*why = s->lake ? "Draw all the way round the lake." : "Drag along where it goes.";
+		*why = s->lake ? tr("Draw all the way round the lake.") : tr("Drag along where it goes.");
 		return false;
 	}
 	if (d->strokes >= CE_STROKES) {
-		*why = "No more drawn lines.";
+		*why = tr("No more drawn lines.");
 		return false;
 	}
 	d->stroke[d->strokes++] = *s;
@@ -2332,7 +2333,7 @@ bool ce_stroke_add(struct cl_design *d, const struct cl_stroke *s, const char **
 	}
 	if (!ok) {
 		d->strokes--;
-		*why = "Too much drawn for one level.";
+		*why = tr("Too much drawn for one level.");
 	}
 	return ok;
 }
@@ -2661,7 +2662,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 		size_t len = end ? (size_t)(end - p) : strlen(p);
 		char l[400], junk;
 		if (len >= sizeof l) {
-			bad = "a line too long";
+			bad = tr("a line too long");
 			break;
 		}
 		memcpy(l, p, len);
@@ -2670,7 +2671,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 		line++;
 		if (line == 1) {
 			if (strcmp(l, "cellar-level 1"))
-				bad = "not a level of Tom's Cellar";
+				bad = tr("not a level of Tom's Cellar");
 			continue;
 		}
 		struct cl_room r = { 0 };
@@ -2685,7 +2686,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 		float sz = 0.0f;
 		if ((used = sscanf(l, "start %f %f %f %f %c", &x, &y, &yaw, &sz, &junk)) == 3 || used == 4) {
 			if (!within(x, 0.5f, CE_FAR) || !within(y, 0.5f, CE_FAR) || !within(yaw, -7, 7) || !within(sz, -12, CL_SKY_H))
-				bad = "the start is out of range";
+				bad = tr("the start is out of range");
 			d->start_x = x;
 			d->start_y = y;
 			d->start_yaw = yaw;
@@ -2694,7 +2695,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			int wall, ft, ct, key;
 			if (sscanf(l, "look %d %d %d %d %c", &wall, &ft, &ct, &key, &junk) != 4 || wall < 0 || (wall & 255) >= CL_TEX_N || (wall >> 8) > CL_TEX_N || ft < 0 ||
 			    ft >= CL_TEX_N || ct < 0 || ct >= CL_TEX_N || key < 0 || key > 100000)
-				bad = "a look that cannot be";
+				bad = tr("a look that cannot be");
 			else
 				look = (struct cl_room){ .raw = true, .wall = wall, .floor_tex = ft, .ceil_tex = ct, .key = key };
 		} else if (!strncmp(l, "piece ", 6)) {
@@ -2702,7 +2703,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			if (sscanf(l, "piece %d %d %f %f %f %f %c", &g.kind, &g.dir, &g.a, &g.b, &g.wall, &g.z, &junk) != 6 || d->pieces >= CE_PIECES || g.kind < 0 ||
 			    g.kind >= CL_P_N || g.dir < CL_DIR_SOUTH || g.dir > CL_DIR_WEST || !within(g.a, 0.5f, CE_FAR) || !within(g.b, g.a + 0.1f, CE_FAR) ||
 			    !within(g.wall, 0.5f, CE_FAR) || !within(g.z, -12, CL_SKY_H))
-				bad = "a piece of furniture that cannot be";
+				bad = tr("a piece of furniture that cannot be");
 			else
 				d->piece[d->pieces++] = g;
 		} else if (!strncmp(l, "site ", 5)) {
@@ -2710,26 +2711,26 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			int at = 0;
 			if (sscanf(l, "site %f %f %n", &g.x, &g.y, &at) != 2 || !at || d->sites >= CL_SITES || !within(g.x, 0.5f, CE_FAR) || !within(g.y, 0.5f, CE_FAR) ||
 			    strlen(l + at) >= CL_NAME)
-				bad = "a building that cannot be";
+				bad = tr("a building that cannot be");
 			else {
 				for (const char *c = l + at; *c && !bad; c++)
 					if ((unsigned char)*c < 32 || *c == 127)
-						bad = "a name with a control character";
+						bad = tr("a name with a control character");
 				snprintf(g.name, sizeof g.name, "%s", l + at);
 				d->site[d->sites++] = g;
 			}
 		} else if (!strncmp(l, "name ", 5)) {
 			if (strlen(l + 5) >= CL_NAME)
-				bad = "a name too long";
+				bad = tr("a name too long");
 			for (const char *c = l + 5; *c && !bad; c++)
 				if ((unsigned char)*c < 32 || *c == 127)
-					bad = "a name with a control character";
+					bad = tr("a name with a control character");
 			if (!bad)
 				snprintf(d->name, sizeof d->name, "%s", l + 5);
 		} else if (sscanf(l, "room %f %f %f %f %f %f %f %f %d %d %d %c", &x0, &y0, &x1, &y1, &r.floor, &r.height, &r.top, &r.light, &r.style, &r.kind,
 		                  &r.key, &junk) == 11) {
 			if (!(x1 > x0 && y1 > y0))
-				bad = "a room that cannot be";
+				bad = tr("a room that cannot be");
 			else {
 				ce_rect(&r, x0, y0, x1, y1);
 				room = true;
@@ -2739,43 +2740,43 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			for (int i = 0; i < r.n && i < CL_ROOM_CORNERS && !bad; i++) {
 				int step = 0;
 				if (sscanf(at, "%f %f%n", &r.x[i], &r.y[i], &step) != 2)
-					bad = "a room with a corner missing";
+					bad = tr("a room with a corner missing");
 				at += step;
 			}
 			if (!bad && (r.n < 3 || r.n > CL_ROOM_CORNERS || at[strspn(at, " ")]))
-				bad = "a room that cannot be";
+				bad = tr("a room that cannot be");
 			room = !bad;
 		} else if ((used = sscanf(l, "item %f %f %d %d %f %c", &it.x, &it.y, &it.kind, &it.key, &it.z, &junk)) == 4 || used == 5) {
 			if (d->items >= CL_ITEMS || !within(it.x, -12, CE_FAR) || !within(it.y, -12, CE_FAR) || it.kind < 0 || it.kind >= CL_IT_N || !within(it.z, -12, CL_SKY_H) ||
 			    it.key < CL_KEY_NONE || it.key > CL_KEY_RED || (it.kind == CL_IT_KEY && !it.key))
-				bad = "a thing that cannot be";
+				bad = tr("a thing that cannot be");
 			else
 				d->item[d->items++] = it;
 		} else if ((f.z = 0.0f, f.group = 0, used = sscanf(l, "foe %f %f %d %d %f %d %c", &f.x, &f.y, &f.type, &f.from, &f.z, &f.group, &junk)) >= 4 &&
 		           used <= 6) {
 			if (d->foes >= CL_FOES || !within(f.x, -12, CE_FAR) || !within(f.y, -12, CE_FAR) || f.type < 0 || f.type >= CL_F_N || !within(f.z, -12, CL_SKY_H) || f.from < 0 ||
 			    f.from >= CL_SKILLS || f.group < 0 || f.group > CL_SITES)
-				bad = "an enemy that cannot be";
+				bad = tr("an enemy that cannot be");
 			else
 				d->foe[d->foes++] = f;
 		} else if (!strncmp(l, "deco ", 5)) {
 			struct cl_deco g = { 0 };
 			if (((used = sscanf(l, "deco %f %f %d %f %c", &g.x, &g.y, &g.kind, &g.z, &junk)) != 3 && used != 4) || !within(g.z, -12, CL_SKY_H) || d->decos >= CE_DECOS || !within(g.x, 0.5f, CE_FAR) ||
 			    !within(g.y, 0.5f, CE_FAR) || g.kind < CL_DECO_PINE || g.kind >= CL_DECO_N)
-				bad = "a tree that cannot be";
+				bad = tr("a tree that cannot be");
 			else
 				d->deco[d->decos++] = g;
 		} else if (!strncmp(l, "stroke ", 7)) {
 			struct cl_stroke g = { 0 };
 			if (sscanf(l, "stroke %d %d %f %c", &g.style, &g.lake, &g.width, &junk) != 3 || d->strokes >= CE_STROKES || (g.style != CL_ST_WATER && !CL_IS_ROAD(g.style)) ||
 			    (g.lake != 0 && g.lake != 1) || !within(g.width, g.lake ? 0 : CE_WIDTH_MIN, CE_WIDTH_MAX))
-				bad = "a drawn line that cannot be";
+				bad = tr("a drawn line that cannot be");
 			else
 				d->stroke[d->strokes++] = g;
 		} else if (!strncmp(l, "point ", 6)) {
 			struct cl_stroke *g = d->strokes ? &d->stroke[d->strokes - 1] : NULL;
 			if (!g || g->n >= CE_POINTS || sscanf(l, "point %f %f %c", &x, &y, &junk) != 2 || !within(x, 0.5f, CE_FAR) || !within(y, 0.5f, CE_FAR))
-				bad = "a drawn line that cannot be";
+				bad = tr("a drawn line that cannot be");
 			else {
 				g->x[g->n] = x;
 				g->y[g->n++] = y;
@@ -2784,7 +2785,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			struct cl_round_at g;
 			if (sscanf(l, "round %f %f %d %f %c", &g.x, &g.y, &g.storey, &g.radius, &junk) != 4 || d->rounds >= CE_ROUNDS || !within(g.x, 0.5f, CE_FAR) ||
 			    !within(g.y, 0.5f, CE_FAR) || g.storey < CE_LOW || g.storey > CE_HIGH || !within(g.radius, 0.25f, CE_RADIUS_MAX))
-				bad = "a corner that cannot be";
+				bad = tr("a corner that cannot be");
 			else
 				d->round[d->rounds++] = g;
 		} else if (!strncmp(l, "bridge ", 7)) {
@@ -2792,25 +2793,25 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			if (sscanf(l, "bridge %f %f %f %f %f %d %c", &g.x0, &g.y0, &g.x1, &g.y1, &g.width, &g.style, &junk) != 6 || d->bridges >= CE_BRIDGES ||
 			    !within(g.x0, 0.5f, CE_FAR) || !within(g.y0, 0.5f, CE_FAR) || !within(g.x1, 0.5f, CE_FAR) || !within(g.y1, 0.5f, CE_FAR) ||
 			    !within(g.width, 1.0f, CE_WIDTH_MAX) || !CL_IS_ROAD(g.style))
-				bad = "a bridge that cannot be";
+				bad = tr("a bridge that cannot be");
 			else
 				d->bridge[d->bridges++] = g;
 		} else if (!strncmp(l, "turn ", 5)) {
 			struct cl_turn_at g;
 			if (sscanf(l, "turn %f %f %f %c", &g.x, &g.y, &g.angle, &junk) != 3 || d->turns >= CE_TURNS || !within(g.x, 0.5f, CE_FAR) ||
 			    !within(g.y, 0.5f, CE_FAR) || !within(g.angle, -3.15f, 3.15f))
-				bad = "a turned house that cannot be";
+				bad = tr("a turned house that cannot be");
 			else
 				d->turn[d->turns++] = g;
 		} else if (!strncmp(l, "roof ", 5)) {
 			struct cl_roof_at g;
 			if (sscanf(l, "roof %f %f %f %f %f %c", &g.x0, &g.y0, &g.x1, &g.y1, &g.eave, &junk) != 5 || d->roofs >= CE_ROOFS || !within(g.x0, 0.5f, CE_FAR) ||
 			    !within(g.y0, 0.5f, CE_FAR) || !within(g.x1, g.x0 + 1.0f, CE_FAR) || !within(g.y1, g.y0 + 1.0f, CE_FAR) || !within(g.eave, 0, CL_SKY_H))
-				bad = "a roof that cannot be";
+				bad = tr("a roof that cannot be");
 			else
 				d->roof[d->roofs++] = g;
 		} else {
-			bad = "a line that is not understood";
+			bad = tr("a line that is not understood");
 		}
 		if (room && !bad) {
 			if (look.raw) {
@@ -2821,7 +2822,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			}
 			for (int i = 0; i < r.n; i++)
 				if (!within(r.x[i], r.raw ? -12.0f : 0.5f, CE_FAR) || !within(r.y[i], r.raw ? -12.0f : 0.5f, CE_FAR))
-					bad = "a room that cannot be";
+					bad = tr("a room that cannot be");
 			/* (yards, walls and decks of older files end at their sky, 14 or 24 m up) */
 			if (!bad && !r.raw && (r.kind == CL_PLAIN || r.kind == CL_EXIT) && r.height >= 5.0f &&
 			    (fabsf(r.floor + r.height - 14.0f) < 0.05f || fabsf(r.floor + r.height - 24.0f) < 0.05f))
@@ -2829,7 +2830,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			if (bad || d->rooms >= CL_SECTORS || !within(r.floor, -12, CL_SKY_H) || !within(r.height, 0.5f, CL_SKY_H + 3) || !within(r.top, -12, CL_SKY_H) || !within(r.light, 0.1f, r.raw ? 1.2f : 1.0f) ||
 			    r.style < 0 || r.style >= CL_ST_N || r.kind < CL_PLAIN || r.kind > CL_WINDOW || r.key < CL_KEY_NONE || r.key > CL_KEY_RED || (r.raw ? r.n < 3 : ce_room_bad(&r)) ||
 			    ce_overlaps(d, &r, -1))
-				bad = "a room that cannot be";
+				bad = tr("a room that cannot be");
 			else {
 				if (!r.raw && r.kind == CL_PLAIN && cl_is_window(r.height))     /* (files from before windows had a kind of their own) */
 					r.kind = CL_WINDOW;
@@ -2841,9 +2842,9 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 		}
 	}
 	if (!bad && line == 0)
-		bad = "an empty file";
+		bad = tr("an empty file");
 	if (bad)
-		snprintf(err, n_err, "Line %d: %s.", line, bad);
+		snprintf(err, n_err, tr("Line %d: %s."), line, bad);
 	else
 		*out = *d;
 	free(d);
@@ -2927,7 +2928,7 @@ bool ce_load(struct cl_design *d, const char *path, char *err, size_t n_err)
 {
 	FILE *f = fopen(path, "r");
 	if (!f) {
-		snprintf(err, n_err, "Cannot open it: %s.", strerror(errno));
+		snprintf(err, n_err, tr("Cannot open it: %s."), strerror(errno));
 		return false;
 	}
 	char *text = malloc(FILE_MAX + 1);
@@ -2935,7 +2936,7 @@ bool ce_load(struct cl_design *d, const char *path, char *err, size_t n_err)
 	bool ok = text && !ferror(f) && got <= FILE_MAX;
 	fclose(f);
 	if (!ok)
-		snprintf(err, n_err, "Cannot read it.");
+		snprintf(err, n_err, tr("Cannot read it."));
 	else {
 		text[got] = '\0';
 		ok = ce_parse(d, text, err, n_err);
@@ -2957,7 +2958,7 @@ bool ce_save(const struct cl_design *d, const char *path, char *err, size_t n_er
 	if (ok)
 		ok = rename(tmp, path) == 0;
 	if (!ok)
-		snprintf(err, n_err, "Cannot save: %s.", strerror(errno));
+		snprintf(err, n_err, tr("Cannot save: %s."), strerror(errno));
 	free(text);
 	return ok;
 }
@@ -2971,67 +2972,67 @@ static const char *check_rooms(const struct cl_design *d, int *room, int pass)
 	room = room ? room : &dummy;
 	*room = -1;
 	if (!d->rooms)
-		return "There are no rooms.";
+		return tr("There are no rooms.");
 	int start = ce_room_z(d, d->start_x, d->start_y, 0.0f);
 	if (start < 0)
-		return "The start is not inside a room.";
+		return tr("The start is not inside a room.");
 	int exits = 0;
 	for (int i = 0; i < d->rooms; i++) {
 		const struct cl_room *r = &d->room[i];
 		exits += r->kind == CL_EXIT;
 		*room = i;
 		if (r->height < CL_HEIGHT && r->kind != CL_WINDOW && !(r->raw && r->floor_tex == CL_TEX_WATER))       /* (a window, the water under a bridge) */
-			return "That room is too low for Tom (at least 0.9).";
+			return tr("That room is too low for Tom (at least 0.9).");
 		if (r->kind == CL_LIFT && r->top <= r->floor)
-			return "A lift's top must be above its floor.";
+			return tr("A lift's top must be above its floor.");
 		if (pass != 2 && !r->raw && ce_room_bad(r))
-			return "That room's walls cross, or it has hardly any floor.";
+			return tr("That room's walls cross, or it has hardly any floor.");
 		if (pass != 2 && ce_overlaps(d, r, i))
-			return "Two rooms lie on each other.";
+			return tr("Two rooms lie on each other.");
 	}
 	*room = -1;
 	if (!exits && !d->sites)
-		return "There is no way out: select a room and set its Kind to Exit.";
+		return tr("There is no way out: select a room and set its Kind to Exit.");
 	if (d->room[start].style == CL_ST_WATER)
-		return "The start is in the water.";
+		return tr("The start is in the water.");
 	if (d->room[start].style == CL_ST_FENCE)
-		return "The start is on a fence.";
+		return tr("The start is on a fence.");
 	if (d->room[start].style == CL_ST_WALL)
-		return "The start is inside a wall.";
+		return tr("The start is inside a wall.");
 	for (int i = 0; i < d->items; i++) {
 		int at = ce_room_z(d, d->item[i].x, d->item[i].y, d->item[i].z);
 		if (at >= 0 && d->room[at].style == CL_ST_WATER)
-			return "A thing lies in the water.";
+			return tr("A thing lies in the water.");
 	}
 	for (int i = 0; i < d->foes; i++) {
 		int at = ce_room_z(d, d->foe[i].x, d->foe[i].y, d->foe[i].z);
 		if (at >= 0 && d->room[at].style == CL_ST_WATER)
-			return "An enemy stands in the water.";
+			return tr("An enemy stands in the water.");
 	}
 	for (int i = 0; i < d->items; i++)
 		if (ce_room_at(d, d->item[i].x, d->item[i].y) < 0)
-			return "A thing lies outside the rooms.";
+			return tr("A thing lies outside the rooms.");
 	for (int i = 0; i < d->foes; i++)
 		if (ce_room_at(d, d->foe[i].x, d->foe[i].y) < 0)
-			return "An enemy stands outside the rooms.";
+			return tr("An enemy stands outside the rooms.");
 	for (int k = 0; k < d->sites; k++) {
 		int in = 0;
 		for (int i = 0; i < d->foes; i++)
 			in += d->foe[i].group == k + 1;
 		if (!in)
-			return "A building to clean has no enemies in it.";
+			return tr("A building to clean has no enemies in it.");
 	}
 	if (pass == 1 || d->sites)      /* (the way to the Exit is looked for in the level as built) */
 		return NULL;
 	struct cl_map *m = malloc(sizeof *m);
 	if (!m)
-		return "Out of memory.";
+		return tr("Out of memory.");
 	cl_map_design(m, d, CL_TIGER);
 	for (int i = 0; i < m->n; i++)
 		if (m->s[i].n >= CL_EDGES) {
 			*room = i;
 			free(m);
-			return "Too many rooms touch that one.";
+			return tr("Too many rooms touch that one.");
 		}
 	/* can the way out be walked to, picking the keys up on the way? */
 	bool seen[CL_SECTORS] = { false }, out = false, more = true;
@@ -3094,20 +3095,20 @@ static const char *check_rooms(const struct cl_design *d, int *room, int pass)
 		return NULL;
 	if (!joined) {
 		*room = alone;
-		return "The Exit touches no floor: draw a Yard or a Room up to it.";
+		return tr("The Exit touches no floor: draw a Yard or a Room up to it.");
 	}
 	for (int i = 0; i < d->rooms; i++) {            /* a lock with no key to be had is the usual reason */
 		const struct cl_room *r = &d->room[i];
 		if (r->kind != CL_DOOR || !r->key || (keys & 1u << r->key))
 			continue;
 		*room = i;
-		return r->key == CL_KEY_BRASS ? "No way to the Exit: no brass key for this door. Add one (Thing), or set Key to none."
-		                              : "No way to the Exit: no red key for this door. Add one (Thing), or set Key to none.";
+		return r->key == CL_KEY_BRASS ? tr("No way to the Exit: no brass key for this door. Add one (Thing), or set Key to none.")
+		                              : tr("No way to the Exit: no red key for this door. Add one (Thing), or set Key to none.");
 	}
 	for (int i = 0; i < d->rooms; i++)
 		if (d->room[i].kind == CL_EXIT)
 			*room = i;
-	return "Tom cannot get to the Exit (a step too high, a gap, water or a wall in between).";
+	return tr("Tom cannot get to the Exit (a step too high, a gap, water or a wall in between).");
 }
 
 const char *ce_check(const struct cl_design *d, int *room)
@@ -3116,7 +3117,7 @@ const char *ce_check(const struct cl_design *d, int *room)
 		return check_rooms(d, room, 0);
 	struct cl_design *c = malloc(sizeof *c);
 	if (!c)
-		return "Out of memory.";
+		return tr("Out of memory.");
 	*c = *d;
 	c->rounds = c->strokes = c->bridges = 0;
 	const char *wrong = check_rooms(c, room, 1);
@@ -3125,7 +3126,7 @@ const char *ce_check(const struct cl_design *d, int *room)
 		ce_round_apply(c);
 		ce_path_bridges(c);
 		if (!ce_stroke_apply(c) || !ce_bridge_apply(c))
-			wrong = "Too much drawn for one level: erase a river, a path or a bridge.";
+			wrong = tr("Too much drawn for one level: erase a river, a path or a bridge.");
 		else
 			wrong = check_rooms(c, room, 2);
 		if (room)
@@ -3306,7 +3307,7 @@ static bool turn_fits(const struct cl_design *d, float part[][4], int parts, con
 				float x = part[k][0] + 0.05f + w * (float)i / (float)nx, y = part[k][1] + 0.05f + h * (float)j / (float)ny;
 				ce_turn_point(t, false, &x, &y);
 				if (x < CE_GRID || y < CE_GRID || x > CE_FAR || y > CE_FAR) {
-					*why = "It would reach over the edge of the plan.";
+					*why = tr("It would reach over the edge of the plan.");
 					return false;
 				}
 				int other = ce_turn_hit(d, x, y);
@@ -3314,7 +3315,7 @@ static bool turn_fits(const struct cl_design *d, float part[][4], int parts, con
 				const struct cl_room *r = at >= 0 ? &d->room[at] : NULL;
 				if ((other >= 0 && other != self) || (!in_parts(part, parts, x, y) &&
 				    (!r || !outdoors(r) || r->floor > 0.01f || ce_bridge_at(d, x, y) >= 0))) {
-					*why = "Something is in the way: there is only room for it on the land.";
+					*why = tr("Something is in the way: there is only room for it on the land.");
 					return false;
 				}
 			}
@@ -3327,7 +3328,7 @@ bool ce_house_turn(struct cl_design *d, float x, float y, float angle, const cha
 	float part[32][4];
 	int parts = ce_house_parts(d, x, y, part, 32);
 	if (!parts) {
-		*why = "No house there.";
+		*why = tr("No house there.");
 		return false;
 	}
 	struct cl_turn_at t = { 0.5f * (part[0][0] + part[0][2]), 0.5f * (part[0][1] + part[0][3]), remainderf(angle, 6.2831853f) };
@@ -3341,11 +3342,11 @@ bool ce_house_turn(struct cl_design *d, float x, float y, float angle, const cha
 		return true;
 	}
 	if (self < 0 && d->turns >= CE_TURNS) {
-		*why = "No more houses can be turned.";
+		*why = tr("No more houses can be turned.");
 		return false;
 	}
 	if (reaches_out(d, part, parts)) {
-		*why = "Its cellar reaches out from under it: it cannot be turned.";
+		*why = tr("Its cellar reaches out from under it: it cannot be turned.");
 		return false;
 	}
 	if (!turn_fits(d, part, parts, &t, self, why))
@@ -3361,18 +3362,18 @@ bool ce_house_move(struct cl_design *d, float x, float y, float dx, float dy, co
 	float part[32][4];
 	int parts = ce_house_parts(d, x, y, part, 32);
 	if (!parts) {
-		*why = "No house there.";
+		*why = tr("No house there.");
 		return false;
 	}
 	if (reaches_out(d, part, parts)) {
-		*why = "Its cellar reaches out from under it: it cannot be carried.";
+		*why = tr("Its cellar reaches out from under it: it cannot be carried.");
 		return false;
 	}
 	struct cl_design *was = malloc(sizeof *was), *h = calloc(1, sizeof *h);
 	if (!was || !h) {
 		free(was);
 		free(h);
-		*why = "Out of memory.";
+		*why = tr("Out of memory.");
 		return false;
 	}
 	*was = *d;
@@ -3387,7 +3388,7 @@ bool ce_house_move(struct cl_design *d, float x, float y, float dx, float dy, co
 		float a = part[k][0] + dx, b = part[k][1] + dy, c = part[k][2] + dx, e = part[k][3] + dy;
 		int found;
 		if (a < CE_GRID || b < CE_GRID || c > CE_FAR || e > CE_FAR) {
-			*why = "It would reach over the edge of the plan.";
+			*why = tr("It would reach over the edge of the plan.");
 			ok = false;
 		} else {
 			ok = cut(d, a, b, c, e, 0.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
@@ -3400,7 +3401,7 @@ bool ce_house_move(struct cl_design *d, float x, float y, float dx, float dy, co
 		for (int k = 0; k < r.n; k++)
 			r.x[k] += dx, r.y[k] += dy;
 		if (ce_overlaps(d, &r, -1) || d->rooms >= CL_SECTORS) {
-			*why = "Something is in the way.";
+			*why = tr("Something is in the way.");
 			ok = false;
 		} else {
 			d->room[d->rooms++] = r;

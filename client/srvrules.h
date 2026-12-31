@@ -34,6 +34,7 @@
 #include <string.h>
 
 #include "sha256.h"
+#include "../src/lang.h"
 
 #define SRV_HELLO "mellagui-server"
 #define SRV_GUARD_S 60

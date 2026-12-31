@@ -16,6 +16,7 @@
 #include "mailface.h"
 #include "mailmsg.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define HV_HTML_MAX (3u << 20)
 #define HV_NODES 40000

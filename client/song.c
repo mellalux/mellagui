@@ -8,63 +8,64 @@
 
 struct song_raw { int32_t start, dur; uint8_t note, vel, hand; };      /* (the built-in pieces' table: a program of 0 and no drums) */
 #include "song_data.h"
+#include "../src/lang.h"
 #define COUNT(x) ((int)(sizeof(x) / sizeof((x)[0])))
 
 /* The built-in songs: "C4:1" = the note and its length in beats, "R:1" a rest, "C3+E3:2" a chord. */
 static const struct { const char *name; int bpm; const char *right, *left; const struct song_raw *data; int count; const struct song_beat *beats; int nbeats; } g_builtin[] = {
-    { "Ode to Joy (Beethoven)", 100,
+    { N_("Ode to Joy (Beethoven)"), 100,
       "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 E4:1.5 D4:.5 D4:2 "
       "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 D4:1.5 C4:.5 C4:2 "
       "D4:1 D4:1 E4:1 C4:1 D4:1 E4:.5 F4:.5 E4:1 C4:1 D4:1 E4:.5 F4:.5 E4:1 D4:1 C4:1 D4:1 G3:2 "
       "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 D4:1.5 C4:.5 C4:2",
       "C3:4 G3:4 C3:4 G3:4 C3:4 G3:4 C3:4 G3:2 C3:2 G3:4 G3:4 G3:4 C3:2 G2:2 C3:4 G3:4 C3:4 G3:2 C3:2", NULL, 0, NULL, 0 },
-    { "Twinkle, Twinkle, Little Star", 96,
+    { N_("Twinkle, Twinkle, Little Star"), 96,
       "C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2 "
       "G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 "
       "C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2",
       "C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 G3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2", NULL, 0, NULL, 0 },
-    { "Frere Jacques", 100,
+    { N_("Frere Jacques"), 100,
       "C4:1 D4:1 E4:1 C4:1 C4:1 D4:1 E4:1 C4:1 E4:1 F4:1 G4:2 E4:1 F4:1 G4:2 "
       "G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 C4:1 G3:1 C4:2 C4:1 G3:1 C4:2 "
       "C4:1 D4:1 E4:1 C4:1 C4:1 D4:1 E4:1 C4:1 E4:1 F4:1 G4:2 E4:1 F4:1 G4:2 "
       "G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 C4:1 G3:1 C4:2 C4:1 G3:1 C4:2",
       "C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4", NULL, 0, NULL, 0 },
-    { "Jingle Bells (Pierpont)", 130,
+    { N_("Jingle Bells (Pierpont)"), 130,
       "G3:1 E4:1 D4:1 C4:1 G3:3 G3:.5 G3:.5 G3:1 E4:1 D4:1 C4:1 A3:4 A3:1 F4:1 E4:1 D4:1 B3:4 G4:1 G4:1 F4:1 D4:1 E4:4 "
       "G3:1 E4:1 D4:1 C4:1 G3:4 G3:1 E4:1 D4:1 C4:1 A3:3 A3:1 A3:1 F4:1 E4:1 D4:1 G4:1 G4:1 G4:1 G4:1 A4:1 G4:1 F4:1 D4:1 C4:2 G4:2 "
       "E4:1 E4:1 E4:2 E4:1 E4:1 E4:2 E4:1 G4:1 C4:1.5 D4:.5 E4:4 F4:1 F4:1 F4:1.5 F4:.5 F4:1 E4:1 E4:1 E4:.5 E4:.5 E4:1 D4:1 D4:1 E4:1 D4:2 G4:2 "
       "E4:1 E4:1 E4:2 E4:1 E4:1 E4:2 E4:1 G4:1 C4:1.5 D4:.5 E4:4 F4:1 F4:1 F4:1.5 F4:.5 F4:1 E4:1 E4:1 E4:.5 E4:.5 G4:1 G4:1 F4:1 D4:1 C4:4",
       "C3:4 C3:4 C3:4 F3:4 F3:4 G3:4 G3:4 C3:4 C3:4 C3:4 C3:4 F3:4 F3:4 C3:4 G3:4 C3:4 "
       "C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 D3:4 G3:4 C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 G3:4 C3:4", NULL, 0, NULL, 0 },
-    { "Fur Elise (Beethoven)", 0, NULL, NULL, g_elise, COUNT(g_elise), g_elise_beats, COUNT(g_elise_beats) },
-    { "Minuet in G (Petzold, Anna Magdalena)", 0, NULL, NULL, g_minuet, COUNT(g_minuet), g_minuet_beats, COUNT(g_minuet_beats) },
-    { "Greensleeves", 0, NULL, NULL, g_greensleeves, COUNT(g_greensleeves), g_greensleeves_beats, COUNT(g_greensleeves_beats) },
-    { "Old French Song (Tchaikovsky)", 0, NULL, NULL, g_french, COUNT(g_french), g_french_beats, COUNT(g_french_beats) },
-    { "Gymnopedie No. 1 (Satie)", 0, NULL, NULL, g_gymnopedie, COUNT(g_gymnopedie), g_gymnopedie_beats, COUNT(g_gymnopedie_beats) },
-    { "Prelude in C (Bach)", 0, NULL, NULL, g_prelude, COUNT(g_prelude), g_prelude_beats, COUNT(g_prelude_beats) },
-    { "Traumerei (Schumann)", 0, NULL, NULL, g_traumerei, COUNT(g_traumerei), g_traumerei_beats, COUNT(g_traumerei_beats) },
-    { "Rondo alla Turca (Mozart)", 0, NULL, NULL, g_turca, COUNT(g_turca), g_turca_beats, COUNT(g_turca_beats) },
-    { "The Entertainer (Joplin)", 0, NULL, NULL, g_entertainer, COUNT(g_entertainer), g_entertainer_beats, COUNT(g_entertainer_beats) },
+    { N_("Fur Elise (Beethoven)"), 0, NULL, NULL, g_elise, COUNT(g_elise), g_elise_beats, COUNT(g_elise_beats) },
+    { N_("Minuet in G (Petzold, Anna Magdalena)"), 0, NULL, NULL, g_minuet, COUNT(g_minuet), g_minuet_beats, COUNT(g_minuet_beats) },
+    { N_("Greensleeves"), 0, NULL, NULL, g_greensleeves, COUNT(g_greensleeves), g_greensleeves_beats, COUNT(g_greensleeves_beats) },
+    { N_("Old French Song (Tchaikovsky)"), 0, NULL, NULL, g_french, COUNT(g_french), g_french_beats, COUNT(g_french_beats) },
+    { N_("Gymnopedie No. 1 (Satie)"), 0, NULL, NULL, g_gymnopedie, COUNT(g_gymnopedie), g_gymnopedie_beats, COUNT(g_gymnopedie_beats) },
+    { N_("Prelude in C (Bach)"), 0, NULL, NULL, g_prelude, COUNT(g_prelude), g_prelude_beats, COUNT(g_prelude_beats) },
+    { N_("Traumerei (Schumann)"), 0, NULL, NULL, g_traumerei, COUNT(g_traumerei), g_traumerei_beats, COUNT(g_traumerei_beats) },
+    { N_("Rondo alla Turca (Mozart)"), 0, NULL, NULL, g_turca, COUNT(g_turca), g_turca_beats, COUNT(g_turca_beats) },
+    { N_("The Entertainer (Joplin)"), 0, NULL, NULL, g_entertainer, COUNT(g_entertainer), g_entertainer_beats, COUNT(g_entertainer_beats) },
     /* pop-style practice pieces written for this program (common chord progressions, tunes of their own) */
-    { "Summer Road (practice pop)", 96,
+    { N_("Summer Road (practice pop)"), 96,
       "E4:1 G4:1 G4:1.5 E4:.5 D4:1 G4:1 G4:2 C4:1 E4:1 A4:1.5 G4:.5 F4:2 R:2 "
       "E4:1 G4:1 C5:1.5 B4:.5 A4:1 G4:1 D4:2 C4:1 E4:1 A4:1 C5:1 A4:1 G4:1 F4:2 "
       "A4:.5 A4:.5 A4:1 G4:1 F4:1 G4:1.5 D4:.5 D4:2 E4:.5 E4:.5 E4:1 G4:1 C5:1 C5:1.5 A4:.5 A4:2 "
       "A4:.5 A4:.5 A4:1 C5:1 A4:1 B4:1 G4:1 D4:1 G4:1 E4:2 D4:1 C4:1 C4:4",
       "C3+E3+G3:4 D3+G3+B3:4 C3+E3+A3:4 C3+F3+A3:4 C3+E3+G3:4 D3+G3+B3:4 C3+E3+A3:4 C3+F3+A3:4 C3+F3+A3:4 D3+G3+B3:4 C3+E3+G3:4 C3+E3+A3:4 C3+F3+A3:4 D3+G3+B3:4 C3+E3+G3:4 C3+E3+G3:4", NULL, 0, NULL, 0 },
-    { "Night Lights (practice pop)", 84,
+    { N_("Night Lights (practice pop)"), 84,
       "A4:1.5 B4:.5 C5:1 A4:1 A4:1.5 G4:.5 F4:2 E4:1 G4:1 C5:1 B4:1 B4:3 R:1 "
       "A4:1.5 B4:.5 C5:1 E5:1 C5:1.5 A4:.5 A4:2 G4:1 E4:1 G4:1 C5:1 D5:2 B4:2 "
       "R:.5 E4:.5 A4:.5 B4:.5 C5:1 B4:1 A4:.5 A4:.5 G4:.5 F4:.5 F4:2 R:.5 E4:.5 G4:.5 A4:.5 G4:1 E4:1 D4:1 G4:1 B4:2 "
       "C5:1 B4:1 A4:1 E4:1 F4:1 G4:1 A4:2 G4:1 E4:1 C4:1 E4:1 D4:1 B4:1 A4:2",
       "C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2 C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2 C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2 C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2", NULL, 0, NULL, 0 },
-    { "Old Radio (practice pop)", 112,
+    { N_("Old Radio (practice pop)"), 112,
       "G4:.5 G4:.5 E4:1 G4:1 C5:1 A4:1.5 G4:.5 E4:2 F4:.5 F4:.5 A4:1 C5:1 A4:1 B4:1 A4:1 G4:2 "
       "G4:.5 G4:.5 E4:1 G4:1 C5:1 E5:1.5 D5:.5 C5:2 A4:1 C5:1 A4:1 F4:1 G4:3 R:1 "
       "E4:1.5 F4:.5 G4:1 E4:1 A4:1.5 B4:.5 C5:2 F4:1.5 G4:.5 A4:1 F4:1 G4:1.5 A4:.5 B4:2 "
       "C5:1 B4:.5 A4:.5 G4:1 E4:1 A4:1 G4:.5 F4:.5 E4:1 C4:1 F4:1 A4:1 G4:1 B4:1 C5:4",
       "C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1 C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1 C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1 C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1", NULL, 0, NULL, 0 },
-    { "Snow Day (practice pop)", 118,
+    { N_("Snow Day (practice pop)"), 118,
       "R:1 E4:.5 G4:.5 C5:1 G4:1 R:1 E4:.5 A4:.5 C5:1.5 A4:.5 R:1 F4:.5 A4:.5 D5:1 A4:1 B4:1.5 A4:1.5 G4:1 "
       "E5:1 D5:.5 C5:.5 R:.5 G4:1.5 C5:1 B4:.5 A4:.5 R:.5 E4:1.5 D4:.5 F4:.5 A4:.5 D5:.5 C5:1 A4:1 B4:2 R:2 "
       "G4:1.5 G4:1.5 E4:1 A4:1.5 A4:1.5 E4:1 F4:1.5 F4:1.5 A4:1 G4:1.5 B4:1.5 D5:1 "
@@ -263,12 +264,12 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
 {
     memset(s, 0, sizeof(*s));
     if (len < 14 || memcmp(p, "MThd", 4) || be(p + 4, 4) < 6) {
-        snprintf(err, en, "Not a MIDI file");
+        snprintf(err, en, tr("Not a MIDI file"));
         return false;
     }
     int division = (int)be(p + 12, 2);
     if (division <= 0 || (division & 0x8000)) {
-        snprintf(err, en, "This MIDI file's timing is not supported");
+        snprintf(err, en, tr("This MIDI file's timing is not supported"));
         return false;
     }
     struct raw *raw = malloc(SONG_MAX_NOTES * sizeof(*raw));
@@ -419,7 +420,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         track_no++;
     }
     if (!raw || !tempo || !nraw) {
-        snprintf(err, en, "No notes in this file");
+        snprintf(err, en, tr("No notes in this file"));
         free(raw);
         free(tempo);
         return false;
@@ -521,7 +522,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     free(raw);
     free(tempo);
     if (!s->n) {
-        snprintf(err, en, "No notes in this file");
+        snprintf(err, en, tr("No notes in this file"));
         return false;
     }
     qsort(s->notes, (size_t)s->n, sizeof(s->notes[0]), by_start);
@@ -533,7 +534,7 @@ bool song_midi_load(const char *path, struct song *s, char *err, size_t en)
     memset(s, 0, sizeof(*s));
     FILE *f = fopen(path, "rb");
     if (!f) {
-        snprintf(err, en, "Cannot open: %s", strerror(errno));
+        snprintf(err, en, tr("Cannot open: %s"), strerror(errno));
         return false;
     }
     enum { MAX = 4 << 20 };
@@ -543,7 +544,7 @@ bool song_midi_load(const char *path, struct song *s, char *err, size_t en)
     fclose(f);
     bool ok = !bad && song_midi_parse(buf, n, s, err, en);
     if (bad)
-        snprintf(err, en, "Cannot read the file");
+        snprintf(err, en, tr("Cannot read the file"));
     free(buf);
     if (ok) {
         const char *base = strrchr(path, '/');

@@ -1,0 +1,16 @@
+# MellaGUI: eesti keel, srvcron
+
+"crontab of %s" = "kasutaja %s crontab"
+"at start-up" = "käivitusel"
+"every hour" = "iga tund"
+"every day at 00:00" = "iga päev kell 00:00"
+"every Sunday at 00:00" = "igal pühapäeval kell 00:00"
+"on the 1st of every month at 00:00" = "iga kuu 1. kuupäeval kell 00:00"
+"every year on 1 January at 00:00" = "igal aastal 1. jaanuaril kell 00:00"
+"every minute" = "iga minut"
+"every %s minutes" = "iga %s minuti järel"
+"every hour at :%02d" = "iga tund minutil :%02d"
+"every %s hours at :%02d" = "iga %s tunni järel minutil :%02d"
+"every day at %02d:%02d" = "iga päev kell %02d:%02d"
+"every %s at %02d:%02d" = "kord nädalas (%s) kell %02d:%02d"
+"on day %s of every month at %02d:%02d" = "iga kuu %s. kuupäeval kell %02d:%02d"

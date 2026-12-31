@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "theme.h"
+#include "../src/lang.h"
 
 const struct synth_patch soundlab_presets[SOUNDLAB_PRESETS] = {
     /*  wave1, wave2, mix, detune, cut, reso, a, d, s, r, lfo rate, depth, to, echo time, fb */
@@ -13,8 +14,8 @@ const struct synth_patch soundlab_presets[SOUNDLAB_PRESETS] = {
     { { LAB_SINE, LAB_SINE, 45, 100, 100, 0, 1, 10, 100, 8, 68, 8, 0, 30, 0 } },                /* organ: and the octave above */
 };
 
-static const char *const preset_names[SOUNDLAB_PRESETS] = { "BASS", "LEAD", "PAD", "ORGAN" };
-static const char *const wave_names[LAB_WAVES] = { "SINE", "SAW", "SQR", "TRI", "NOISE" };
+static const char *const preset_names[SOUNDLAB_PRESETS] = { N_("BASS"), N_("LEAD"), N_("PAD"), N_("ORGAN") };
+static const char *const wave_names[LAB_WAVES] = { N_("SINE"), N_("SAW"), N_("SQR"), N_("TRI"), N_("NOISE") };
 
 struct box { int x, y, w, h; };
 
@@ -32,8 +33,8 @@ static struct box wave_box(const struct wlcard *c, int osc, int k)
 
 /* the sliders: which column, which row */
 static const struct { int param, col, y; const char *name; } sliders[] = {
-    { LAB_MIX, 0, 266, "MIX" }, { LAB_DETUNE, 0, 292, "DETUNE" }, { LAB_CUTOFF, 0, 334, "CUTOFF" }, { LAB_RESO, 0, 360, "RESO" },
-    { LAB_LFO_RATE, 1, 306, "LFO RATE" }, { LAB_LFO_DEPTH, 1, 332, "LFO DEPTH" }, { LAB_ECHO_TIME, 1, 392, "ECHO TIME" }, { LAB_ECHO_FB, 1, 418, "REPEATS" },
+    { LAB_MIX, 0, 266, N_("MIX") }, { LAB_DETUNE, 0, 292, N_("DETUNE") }, { LAB_CUTOFF, 0, 334, N_("CUTOFF") }, { LAB_RESO, 0, 360, N_("RESO") },
+    { LAB_LFO_RATE, 1, 306, N_("LFO RATE") }, { LAB_LFO_DEPTH, 1, 332, N_("LFO DEPTH") }, { LAB_ECHO_TIME, 1, 392, N_("ECHO TIME") }, { LAB_ECHO_FB, 1, 418, N_("REPEATS") },
 };
 #define SLIDERS ((int)(sizeof(sliders) / sizeof(sliders[0])))
 
@@ -61,12 +62,13 @@ static void env_points(const struct wlcard *c, const struct synth_patch *p, int 
 
 static void label(struct wlwin *w, int x, int y, const char *s, uint32_t ink)
 {
-    wlwin_text_sized(w, x, y, s, 0.8, false, ink, 340);
+    wlwin_text_sized(w, x, y, tr(s), 0.8, false, ink, 340);
 }
 
 static void pill(struct wlwin *w, struct box b, const char *s, bool on)
 {
     wlwin_round_fill(w, b.x, b.y, b.w, b.h, 6, on ? lm_theme.btn_blue : lm_theme.field);
+    s = tr(s);
     int tw = wlwin_text_sized_w(w, s, 0.8, false);
     wlwin_text_sized(w, b.x + (b.w - tw) / 2, b.y + b.h / 2 - 7, s, 0.8, false, on ? lm_theme.text_bright : lm_theme.text_soft, b.w);
 }
@@ -89,7 +91,7 @@ void soundlab_paint(struct wlwin *w, const struct wlcard *c, const struct synth_
         snprintf(s, sizeof(s), used[k] ? "USER %d" : "( %d )", k + 1);
         pill(w, top_box(c, 4 + k), s, slot == k);
     }
-    pill(w, top_box(c, 8), "SAVE", false);
+    pill(w, top_box(c, 8), N_("SAVE"), false);
     /* the wave: from a place where it rises through zero, so that it stands still */
     struct box sc = { c->x + 16, c->y + 76, c->w - 32, 92 };
     wlwin_round_fill(w, sc.x, sc.y, sc.w, sc.h, 6, 0x0d1710u);
@@ -108,14 +110,14 @@ void soundlab_paint(struct wlwin *w, const struct wlcard *c, const struct synth_
             line(w, sc.x + 3 + x, last, sc.x + 4 + x, y, 0x5fe08au);
         last = y;
     }
-    label(w, c->x + 16, c->y + 176, "OSCILLATORS", dim);
+    label(w, c->x + 16, c->y + 176, tr("OSCILLATORS"), dim);
     for (int osc = 0; osc < 2; osc++) {
-        label(w, c->x + 16, c->y + 198 + osc * 34, osc ? "OSC 2" : "OSC 1", ink);
+        label(w, c->x + 16, c->y + 198 + osc * 34, osc ? tr("OSC 2") : tr("OSC 1"), ink);
         for (int k = 0; k < LAB_WAVES; k++)
             pill(w, wave_box(c, osc, k), wave_names[k], p->p[osc ? LAB_WAVE2 : LAB_WAVE1] == k);
     }
-    label(w, c->x + 16, c->y + 318, "FILTER", dim);
-    label(w, c->x + 330, c->y + 176, "ENVELOPE  (pull the points)", dim);
+    label(w, c->x + 16, c->y + 318, tr("FILTER"), dim);
+    label(w, c->x + 330, c->y + 176, tr("ENVELOPE  (pull the points)"), dim);
     for (int i = 0; i < SLIDERS; i++) {
         struct box b = slider_box(c, i);
         label(w, b.x - (sliders[i].col ? 84 : 76), b.y + 2, sliders[i].name, ink);
@@ -124,8 +126,8 @@ void soundlab_paint(struct wlwin *w, const struct wlcard *c, const struct synth_
         wlwin_round_fill(w, b.x, b.y + 7, at - b.x + 6, 4, 2, lm_theme.accent);
         wlwin_round_fill(w, at, b.y + 2, 12, 14, 6, lm_theme.text_bright);
     }
-    label(w, c->x + 330, c->y + 362, "LFO TO", ink);
-    pill(w, lfo_to_box(c), p->p[LAB_LFO_TO] ? "FILTER" : "PITCH", false);
+    label(w, c->x + 330, c->y + 362, tr("LFO TO"), ink);
+    pill(w, lfo_to_box(c), p->p[LAB_LFO_TO] ? N_("FILTER") : N_("PITCH"), false);
     struct box e = env_box(c);
     wlwin_round_fill(w, e.x, e.y, e.w, e.h, 6, lm_theme.field);
     int x[3], y[3], part = (e.w - 24) / 4;
@@ -139,9 +141,9 @@ void soundlab_paint(struct wlwin *w, const struct wlcard *c, const struct synth_
     if (msg && msg[0])
         wlwin_text(w, c->x + 16, c->y + c->h - 34, msg, 1, lm_theme.error, c->w - 130);
     else
-        label(w, c->x + 16, c->y + c->h - 30, "Play the keys while you turn the sound. Esc closes.", dim);
+        label(w, c->x + 16, c->y + c->h - 30, tr("Play the keys while you turn the sound. Esc closes."), dim);
     struct box cl = close_box(c);
-    wlcard_drop(w, cl.x, cl.y, cl.w, cl.h, lm_theme.btn_grey, false, false, "Close", lm_theme.text_bright);
+    wlcard_drop(w, cl.x, cl.y, cl.w, cl.h, lm_theme.btn_grey, false, false, tr("Close"), lm_theme.text_bright);
 }
 
 bool soundlab_drag(const struct wlcard *c, int x, int y, struct synth_patch *p, int drag)

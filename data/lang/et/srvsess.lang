@@ -1,0 +1,6 @@
+# MellaGUI: eesti keel, srvsess
+
+"%.200s is not there (make mellagui-server)" = "%.200s pole seal (make mellagui-server)"
+"Wrong password" = "Vale parool"
+"sudo gave no answer" = "sudo ei vastanud"
+"sudo refused" = "sudo keeldus"

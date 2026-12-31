@@ -14,6 +14,7 @@
 #include "json.h"
 #include "md5.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define HDR 20
 #define WAIT_MS 6000
@@ -213,7 +214,7 @@ static int dial(const char *host, int port, int wake_fd, char *err, size_t errsz
     }
     freeaddrinfo(list);
     if (fd < 0)
-        snprintf(err, errsz, "cannot connect to %s: %s", host, strerror(e ? e : ETIMEDOUT));
+        snprintf(err, errsz, tr("cannot connect to %s: %s"), host, strerror(e ? e : ETIMEDOUT));
     return fd;
 }
 
@@ -344,10 +345,10 @@ int dv_login(struct dv_session *s, const char *host, int port, const char *user,
     long long ret = j ? (long long)json_num(j, "Ret", -1) : -1;
     if (ret != 100) {
         if (ret > 0)
-            snprintf(err, errsz, "%s (code %lld)", ret == 203 ? "wrong password" : ret == 204 ? "unknown user" : ret == 205 ? "unknown user, or the account is locked" :
-                     ret == 206 ? "this computer is blocked by the camera" : "the camera refused the login", ret);
+            snprintf(err, errsz, "%s (code %lld)", ret == 203 ? tr("wrong password") : ret == 204 ? tr("unknown user") : ret == 205 ? tr("unknown user, or the account is locked") :
+                     ret == 206 ? tr("this computer is blocked by the camera") : tr("the camera refused the login"), ret);
         else
-            snprintf(err, errsz, "no answer to the login");
+            snprintf(err, errsz, tr("no answer to the login"));
         json_free(j);
         dv_close(s);
         return ret > 0 && ret < 100000 ? (int)ret : -1;
@@ -366,7 +367,7 @@ int dv_login(struct dv_session *s, const char *host, int port, const char *user,
 int dv_start(struct dv_session *s, bool sub, int wake_fd, char *err, size_t errsz)
 {
     if (s->ctl < 0) {
-        snprintf(err, errsz, "not logged in");
+        snprintf(err, errsz, tr("not logged in"));
         return -1;
     }
     s->data = dial(s->host, s->port, wake_fd, err, errsz);
@@ -381,12 +382,12 @@ int dv_start(struct dv_session *s, bool sub, int wake_fd, char *err, size_t errs
     long long ret = j ? (long long)json_num(j, "Ret", -1) : -1;
     json_free(j);
     if (ret != 100) {
-        snprintf(err, errsz, "the camera did not give the %s stream (code %lld)", sub ? "second" : "main", ret);
+        snprintf(err, errsz, tr("the camera did not give the %s stream (code %lld)"), sub ? "second" : "main", ret);
         return -1;
     }
     snprintf(body, sizeof(body), fmt, s->idtext, "Start", type);
     if (!send_msg(s->ctl, s->id, s->seq++, MSG_MONITOR, body, wake_fd)) {
-        snprintf(err, errsz, "the connection was lost");
+        snprintf(err, errsz, tr("the connection was lost"));
         return -1;
     }
     return 0;
@@ -395,7 +396,7 @@ int dv_start(struct dv_session *s, bool sub, int wake_fd, char *err, size_t errs
 int dv_talk_start(struct dv_session *s, int wake_fd, char *err, size_t errsz)
 {
     if (s->ctl < 0) {
-        snprintf(err, errsz, "not logged in");
+        snprintf(err, errsz, tr("not logged in"));
         return -1;
     }
     s->data = dial(s->host, s->port, wake_fd, err, errsz);
@@ -409,12 +410,12 @@ int dv_talk_start(struct dv_session *s, int wake_fd, char *err, size_t errsz)
     long long ret = j ? (long long)json_num(j, "Ret", -1) : -1;
     json_free(j);
     if (ret != 100) {
-        snprintf(err, errsz, "the camera did not take the sound (code %lld)", ret);
+        snprintf(err, errsz, tr("the camera did not take the sound (code %lld)"), ret);
         return -1;
     }
     snprintf(body, sizeof(body), fmt, s->idtext, "Start");
     if (!send_msg(s->ctl, s->id, s->seq++, MSG_TALK, body, wake_fd)) {
-        snprintf(err, errsz, "the connection was lost");
+        snprintf(err, errsz, tr("the connection was lost"));
         return -1;
     }
     return 0;
@@ -764,7 +765,7 @@ static int play_begin(struct dv_session *s, const struct dv_file *f, const char 
         if (ret == 0)
             return 0;
     }
-    snprintf(err, errsz, "the camera did not give the file (code %lld)", ret);
+    snprintf(err, errsz, tr("the camera did not give the file (code %lld)"), ret);
     return -1;
 }
 

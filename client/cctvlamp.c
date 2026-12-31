@@ -15,6 +15,7 @@
 #include "json.h"
 #include "smartsun.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #define LAMP_ON "KeepOpen"
 #define LAMP_TRIES 3

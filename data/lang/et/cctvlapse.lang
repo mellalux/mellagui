@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, cctvlapse
+
+"Camera %s: timelapse" = "Kaamera %s: timelapse"
+"No file can be made in the folder of the recordings" = "Salvestiste kausta ei saa faili teha"
+"Ready: %s (%d pictures)" = "Valmis: %s (%d pilti)"
+"Stopped before there were two pictures: no video" = "Peatati enne, kui oli kaks pilti: videot pole"
+"The video could not be made; the pictures are kept in %s" = "Videot ei saanud teha; pildid on alles kaustas %s"

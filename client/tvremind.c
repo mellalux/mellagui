@@ -16,6 +16,7 @@
 #include "tvlist.h"
 #include "tvremind.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define LEAD_DEFAULT 5
 
@@ -192,12 +193,12 @@ void tvremind_text(const struct tv_reminder *m, int64_t now, char *title, size_t
     struct tm tm;
     localtime_r(&t, &tm);
     strftime(at, sizeof(at), "%H:%M", &tm);
-    snprintf(title, tn, "%s at %s", m->chan, at);
+    snprintf(title, tn, tr("%s at %s"), m->chan, at);
     if (now >= m->start) {
-        snprintf(body, bn, "%s started at %s.", m->title, at);
+        snprintf(body, bn, tr("%s started at %s."), m->title, at);
     } else {
         int min = (int)((m->start - now + 59) / 60);
-        snprintf(body, bn, "%s starts in %d minute%s.", m->title, min, min == 1 ? "" : "s");
+        snprintf(body, bn, trn("%s starts in %d minute.", "%s starts in %d minutes.", min), m->title, min);
     }
 }
 

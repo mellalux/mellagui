@@ -1,0 +1,16 @@
+# MellaGUI: eesti keel, mailoauth
+
+"The application (client) ID is not what Microsoft gives out: letters, digits and - only" = "Rakenduse (kliendi) ID pole selline, nagu Microsoft annab: ainult tähed, numbrid ja -"
+"Could not start curl" = "curl'i ei saanud käivitada"
+"Give the client ID and the client secret of your Google app, with a space between them" = "Anna oma Google'i rakenduse kliendi ID ja kliendi saladus, tühik vahel"
+"No random numbers" = "Juhuarve pole"
+"Could not listen for the answer of the browser" = "Brauseri vastust ei saanud kuulama jääda"
+"The client ID is not what Google gives out" = "Kliendi ID pole selline, nagu Google annab"
+"Google did not sign you in%s%.60s" = "Google ei loginud sind sisse%s%.60s"
+"The answer was not understood" = "Vastust ei mõistetud"
+"No answer (is the net up?)" = "Vastust pole (kas võrk töötab?)"
+"Microsoft says: %.200s" = "Microsoft ütleb: %.200s"
+"Microsoft's answer was not understood" = "Microsofti vastust ei mõistetud"
+"No answer from Microsoft (is the net up?)" = "Microsoftilt vastust pole (kas võrk töötab?)"
+"The sign-in ran out: start again" = "Sisselogimine aegus: alusta uuesti"
+"The code ran out: start again" = "Kood aegus: alusta uuesti"

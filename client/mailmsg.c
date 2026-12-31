@@ -14,6 +14,7 @@
 #include "cptables.h"
 #include "mailcp.h"
 #include "mailmsg.h"
+#include "../src/lang.h"
 
 #define MIN_(a, b) ((a) < (b) ? (a) : (b))
 #define MM_DEPTH 12
@@ -1832,7 +1833,7 @@ char *mm_quote_reply(const char *who, time_t date, const char *text)
         strftime(d, sizeof(d), "%a %d %b %Y, %H:%M", &tm);
     }
     sb_str(&b, "\n\nOn ");
-    sb_str(&b, d[0] ? d : "an earlier day");
+    sb_str(&b, d[0] ? d : tr("an earlier day"));
     sb_str(&b, ", ");
     sb_str(&b, who && *who ? who : "you");
     sb_str(&b, " wrote:\n");

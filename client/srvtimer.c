@@ -5,6 +5,7 @@
 
 #include "json.h"
 #include "srvrules.h"
+#include "../src/lang.h"
 
 int srv_timer_parse(const char *text, struct srv_timer *out, int max)
 {
@@ -53,5 +54,5 @@ void srv_timer_span(long long s, char *out, size_t n)
     else if (s < 86400)
         snprintf(out, n, "%lld h %lld min", s / 3600, (s % 3600) / 60);
     else
-        snprintf(out, n, "%lld day%s %lld h", s / 86400, s / 86400 == 1 ? "" : "s", (s % 86400) / 3600);
+        snprintf(out, n, trn("%lld day %lld h", "%lld days %lld h", (long)(s / 86400)), s / 86400, (s % 86400) / 3600);
 }

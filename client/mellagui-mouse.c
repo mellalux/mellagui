@@ -1052,7 +1052,7 @@ static int run_hole(void)
 		return 1;
 	}
 	wlc_roundtrip(a.win.c);
-	if (wlwin_open(&a.win, tr("Mouse hole"), "mellagui.mousehole", HOLE_W, HOLE_H, HOLE_W, HOLE_H) < 0)
+	if (wlwin_open(&a.win, N_("Mouse hole"), "mellagui.mousehole", HOLE_W, HOLE_H, HOLE_W, HOLE_H) < 0)
 		return 1;
 	wlwin_input_through(&a.win);
 	struct sigaction sa = { .sa_handler = on_end };
@@ -1088,7 +1088,7 @@ static int run(uint32_t seed)
 		return 1;
 	}
 	wlc_roundtrip(a.win.c);
-	if (wlwin_open(&a.win, tr("Mouse"), "mellagui.mouse", W, H, W, H) < 0)
+	if (wlwin_open(&a.win, N_("Mouse"), "mellagui.mouse", W, H, W, H) < 0)
 		return 1;
 	a.t0 = a.last = cli_now_s();
 	struct sigaction sa = { .sa_handler = on_end };

@@ -1,0 +1,15 @@
+# MellaGUI: eesti keel, tuyalan
+
+"The UDP ports 6666 / 6667 cannot be opened: %s" = "UDP porte 6666 / 6667 ei saa avada: %s"
+"'%s' is no address" = "\"%s\" pole aadress"
+"The device at %s does not answer in this network%s%s" = "Seade aadressil %s ei vasta selles võrgus%s%s"
+"Protocol %s is not spoken here" = "Protokolli %s siin ei räägita"
+"The device does not start a session (is another program connected to it?)" = "Seade ei alusta seanssi (kas sellega on ühendatud mõni teine programm?)"
+"The device does not accept the local key (was it paired again? log out and in to fetch the new one)" = "Seade ei võta kohalikku võtit vastu (kas see paariti uuesti? logi välja ja sisse, et uus tuua)"
+"The connection to the device broke" = "Ühendus seadmega katkes"
+"The device did not confirm the command" = "Seade ei kinnitanud käsku"
+"The device refused the command%s%s" = "Seade keeldus käsust%s%s"
+"The question is too long" = "Küsimus on liiga pikk"
+"The device did not say its values" = "Seade ei öelnud oma väärtusi"
+"The device's values do not fit" = "Seadme väärtused ei mahu ära"
+"The device does not say its values%s%.80s" = "Seade ei ütle oma väärtusi%s%.80s"

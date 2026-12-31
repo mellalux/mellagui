@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "srvrules.h"
+#include "../src/lang.h"
 
 struct line {
     const char *s;

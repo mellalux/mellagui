@@ -4,6 +4,7 @@
 #include "img.h"
 #include "vectext.h"
 #include "vecbool.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -28,7 +29,7 @@ struct vd_doc *vd_doc_new(int w, int h)
     d->bg = 0xffffffffu;
     d->next_group = 1;
     d->nlayer = 1;
-    snprintf(d->layer[0].name, sizeof(d->layer[0].name), "Layer 1");
+    snprintf(d->layer[0].name, sizeof(d->layer[0].name), tr("Layer 1"));
     return d;
 }
 
@@ -574,16 +575,16 @@ void vd_image_unref(struct vd_image *im)
 struct vd_image *vd_image_new(const uint8_t *file, size_t len, const char **why)
 {
     bool png = len > 8 && !memcmp(file, "\x89PNG", 4), jpg = len > 4 && file[0] == 0xff && file[1] == 0xd8;
-    *why = "Only PNG and JPEG pictures can be placed";
+    *why = tr("Only PNG and JPEG pictures can be placed");
     if (!png && !jpg)
         return NULL;
-    *why = "The picture is too big";
+    *why = tr("The picture is too big");
     if (len > 24u << 20)
         return NULL;
     struct lm_image dec = { 0 };
     char err[128];
     if (lm_img_decode_alpha(file, len, &dec, err, sizeof(err)) != 0 || dec.w < 1 || dec.h < 1) {
-        *why = "The picture cannot be read";
+        *why = tr("The picture cannot be read");
         return NULL;
     }
     struct vd_image *im = (long long)dec.w * dec.h <= 40000000 ? calloc(1, sizeof(*im)) : NULL;
@@ -1155,7 +1156,7 @@ bool vd_layer_add(struct vd_doc *d, int at, const char *name)
     at = at < 0 ? 0 : at > d->nlayer ? d->nlayer : at;
     char n[VD_LAYER_NAME];
     for (int k = d->nlayer + 1, taken = 1; !name && taken; k++) {
-        snprintf(n, sizeof(n), "Layer %d", k);
+        snprintf(n, sizeof(n), tr("Layer %d"), k);
         taken = 0;
         for (int i = 0; i < d->nlayer; i++)
             taken = taken || !strcmp(d->layer[i].name, n);
@@ -2719,7 +2720,7 @@ static void layer_for(struct vd_doc *d, struct state *st, bool *loose)
     if (!*loose && d->nlayer < VD_MAX_LAYERS) {
         struct vd_layer *l = &d->layer[d->nlayer++];
         memset(l, 0, sizeof(*l));
-        snprintf(l->name, sizeof(l->name), "Layer %d", d->nlayer);
+        snprintf(l->name, sizeof(l->name), tr("Layer %d"), d->nlayer);
         *loose = true;
     }
     st->layer = d->nlayer;
@@ -2785,7 +2786,7 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
     char *text = gunzip((const uint8_t *)buf, len, 64u << 20, &n);
     if (!text) {
         *skipped = 0;
-        snprintf(err, errsz, "a broken (or too big) compressed file");
+        snprintf(err, errsz, tr("a broken (or too big) compressed file"));
         return NULL;
     }
     struct vd_doc *d = svg_read(text, n, skipped, err, errsz);
@@ -2865,7 +2866,7 @@ static void walk(struct reader *r, const char *p, const struct state *base, bool
                 if (name)
                     unescape(name, l->name, sizeof(l->name));
                 if (!l->name[0])
-                    snprintf(l->name, sizeof(l->name), "Layer %d", d->nlayer);
+                    snprintf(l->name, sizeof(l->name), tr("Layer %d"), d->nlayer);
                 l->locked = tget(t, "data-locked") != NULL;
                 l->hidden = st[depth].hidden && !st[depth - 1].hidden;
                 st[depth].hidden = st[depth - 1].hidden;        /* (a hidden layer's objects are kept) */
@@ -3025,12 +3026,12 @@ static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *
         free(t);
     }
     if (!d) {
-        snprintf(err, errsz, "not an SVG drawing");
+        snprintf(err, errsz, tr("not an SVG drawing"));
     } else {
         d->next_group = r.group + 1;
         if (!d->nlayer) {
             d->nlayer = 1;
-            snprintf(d->layer[0].name, sizeof(d->layer[0].name), "Layer 1");
+            snprintf(d->layer[0].name, sizeof(d->layer[0].name), tr("Layer 1"));
         }
         d->active = d->nlayer - 1;
     }

@@ -2901,7 +2901,7 @@ static int run_window(struct app *a)
         ww = 680;
         wh = 560;
     }
-    if (wlwin_open(&a->win, tr("Camera"), "mellagui.cam", ww, wh, 360, 240) < 0)
+    if (wlwin_open(&a->win, N_("Camera"), "mellagui.cam", ww, wh, 360, 240) < 0)
         return 1;
     a->mirror = true;
     a->hover = -1;

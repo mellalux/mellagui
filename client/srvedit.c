@@ -10,6 +10,7 @@
 
 #include "srvedit.h"
 #include "srvrules.h"
+#include "../src/lang.h"
 
 struct srv_draft *srv_draft_find(struct srv_drafts *ds, const char *path)
 {

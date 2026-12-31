@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "../src/lang.h"
 
 /* ---- what is blotted out ----------------------------------------------------------------------------------------------------- */
 
@@ -207,7 +208,7 @@ static const char SYSTEM_PROMPT[] =
 
 char *srv_ai_body(const char *model, const char *question, const char *context)
 {
-    const char *q = question && *question ? question : "What do these lines mean? Is anything wrong?";
+    const char *q = question && *question ? question : tr("What do these lines mean? Is anything wrong?");
     size_t ul = strlen(q) + strlen(context) + 64;
     char *user = malloc(ul);
     if (!user)
@@ -265,12 +266,12 @@ bool srv_ai_answer(const char *out, char *text, size_t n, char *err, size_t en)
         while (*out == '\n' || *out == ' ')
             out++;
         size_t k = strcspn(out, "\n");
-        snprintf(err, en, "%.*s", (int)(k > 160 ? 160 : k), k ? out : "No answer came.");
+        snprintf(err, en, "%.*s", (int)(k > 160 ? 160 : k), k ? out : tr("No answer came."));
         return false;
     }
     struct json *e = json_get(j, "error");
     if (e || !strcmp(json_str(j, "type", ""), "error")) {
-        snprintf(err, en, "%.160s", json_str(e, "message", "The service refused the question."));
+        snprintf(err, en, "%.160s", json_str(e, "message", tr("The service refused the question.")));
         json_free(j);
         return false;
     }
@@ -291,7 +292,7 @@ bool srv_ai_answer(const char *out, char *text, size_t n, char *err, size_t en)
     text[len] = 0;
     json_free(j);
     if (!len) {
-        snprintf(err, en, "%s", "The answer had no text.");
+        snprintf(err, en, "%s", tr("The answer had no text."));
         return false;
     }
     return true;

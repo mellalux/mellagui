@@ -16,6 +16,7 @@
 #include "smartsun.h"
 #include "spotprice.h"
 #include "tuya.h"
+#include "../src/lang.h"
 
 static bool sched_path(char *out, size_t n)
 {
@@ -143,13 +144,13 @@ void sched_time_text(const struct sched_rule *r, char *out, size_t n)
             snprintf(len, sizeof(len), "%d h %d min", r->cmin / 60, r->cmin % 60);
         else
             snprintf(len, sizeof(len), "%d min", r->cmin);
-        snprintf(out, n, "cheapest %s%s, %02d:%02d-%02d:%02d", len, r->cheap == 2 ? " in one go" : "", r->from / 60, r->from % 60, r->to / 60, r->to % 60);
+        snprintf(out, n, tr("cheapest %s%s, %02d:%02d-%02d:%02d"), len, r->cheap == 2 ? tr(" in one go") : "", r->from / 60, r->from % 60, r->to / 60, r->to % 60);
     } else if (!r->sun)
         snprintf(out, n, "%02d:%02d", r->hour, r->min);
     else if (!r->offset)
-        snprintf(out, n, "%s", r->sun == 1 ? "sunrise" : "sunset");
+        snprintf(out, n, "%s", r->sun == 1 ? tr("sunrise") : tr("sunset"));
     else
-        snprintf(out, n, "%s %c %d min", r->sun == 1 ? "sunrise" : "sunset", r->offset < 0 ? '-' : '+', r->offset < 0 ? -r->offset : r->offset);
+        snprintf(out, n, "%s %c %d min", r->sun == 1 ? tr("sunrise") : tr("sunset"), r->offset < 0 ? '-' : '+', r->offset < 0 ? -r->offset : r->offset);
 }
 
 bool sched_minute(const struct sched_rule *r, time_t when, int *minute)
@@ -203,22 +204,22 @@ bool sched_window(const struct sched_rule *r, time_t now, time_t *from, time_t *
 
 void sched_days_text(unsigned days, char *out, size_t n)
 {
-    static const char *const names[7] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+    static const char *const names[7] = { N_("Mon"), N_("Tue"), N_("Wed"), N_("Thu"), N_("Fri"), N_("Sat"), N_("Sun") };
     days &= 0x7f;
     if (days == 0x7f) {
-        snprintf(out, n, "every day");
+        snprintf(out, n, tr("every day"));
     } else if (days == 0x1f) {
-        snprintf(out, n, "weekdays");
+        snprintf(out, n, "%s", tr("weekdays"));
     } else if (days == 0x60) {
-        snprintf(out, n, "weekends");
+        snprintf(out, n, "%s", tr("weekends"));
     } else if (!days) {
-        snprintf(out, n, "never");
+        snprintf(out, n, "%s", tr("never"));
     } else {
         size_t o = 0;
         out[0] = 0;
         for (int i = 0; i < 7 && o + 5 < n; i++)
             if (days & (1u << i))
-                o += (size_t)snprintf(out + o, n - o, "%s%s", o ? " " : "", names[i]);
+                o += (size_t)snprintf(out + o, n - o, "%s%s", o ? " " : "", tr(names[i]));
     }
 }
 
@@ -272,7 +273,7 @@ void sched_notify(const char *body)
     char prog[1100];
     exe_sibling("mellagui-notify", prog, sizeof(prog));
     if (prog[0] && access(prog, X_OK) == 0 && getenv("WAYLAND_DISPLAY"))
-        setenv("MELLAGUI_NOTIFY_FROM", "Smart home", 1), run_detached(prog, "Smart home", body);
+        setenv("MELLAGUI_NOTIFY_FROM", tr("Smart home"), 1), run_detached(prog, tr("Smart home"), body);
 }
 
 static bool session_gone(void)
@@ -300,7 +301,7 @@ static bool cloud_set(const char *dev, const char *code, const char *value, char
         json_quote(value, json, jn);
     bool ok = tuya_session_load(&s) && tuya_command(&s, dev, code, json, err, en);
     if (!ok && !err[0])
-        snprintf(err, en, "not logged in");
+        snprintf(err, en, tr("not logged in"));
     return ok;
 }
 
@@ -398,17 +399,17 @@ static void cheap_rules(const struct sched_rule *rules, int n, time_t now, int h
         time_t f, t;
         bool inside = false;
         int want = 0;
-        const char *how = "outside its hours";
+        const char *how = tr("outside its hours");
         if (sched_window(r, now, &f, &t, &inside) && inside) {
             int u = sp_at(&sp.d, now);
             if (u >= 0 && sp_cheapest(&sp, f, t, r->cmin, r->cheap == 2, chosen)) {
                 want = chosen[u];
-                how = want ? "a cheap unit" : "a dear unit";
+                how = want ? tr("a cheap unit") : tr("a dear unit");
             } else if (sp_busy(&sp)) {
                 continue;                                       /* the prices are on their way: no guess before them */
             } else {
                 want = now < f + (time_t)r->cmin * 60;          /* the prices are not known: the first minutes of the window */
-                how = "no prices: the window's first minutes";
+                how = tr("no prices: the window's first minutes");
             }
         }
         if (want == s->last || (s->last < 0 && !want)) {
@@ -431,7 +432,7 @@ static void cheap_rules(const struct sched_rule *rules, int n, time_t now, int h
         if (ok || s->tries >= 3) {
             if (!ok) {
                 char body[300];
-                snprintf(body, sizeof(body), "The cheap hours' command (%s %s) did not go out: %s", r->code, value, err);
+                snprintf(body, sizeof(body), tr("The cheap hours' command (%s %s) did not go out: %s"), r->code, value, err);
                 sched_notify(body);
             }
             s->last = want;
@@ -560,7 +561,7 @@ int sched_background(void)
                 char body[300];
                 char at[40];
                 sched_time_text(r, at, sizeof(at));
-                snprintf(body, sizeof(body), "The %s command (%s) did not go out (%02d:%02d): %s", at, r->code, h, m, err);
+                snprintf(body, sizeof(body), tr("The %s command (%s) did not go out (%02d:%02d): %s"), at, r->code, h, m, err);
                 sched_notify(body);
                 f->done = true;
             }

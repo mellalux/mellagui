@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, imap
+
+"The server refused the login%s%s" = "Server keeldus sisselogimisest%s%s"
+"The server did not answer properly: %s" = "Server ei vastanud korralikult: %s"
+"Cannot start the connection" = "Ühendust ei saa alustada"
+"The server closed the connection: %s" = "Server sulges ühenduse: %s"
+"The server did not answer" = "Server ei vastanud"

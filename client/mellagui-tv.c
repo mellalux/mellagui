@@ -54,6 +54,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define LIST_W 330                  /* the channel list's usual width; it is dragged by its right edge (conf.panel) */
 #define LIST_MIN 220
@@ -86,10 +87,10 @@ static const unsigned TAB_FILTERS[TAB_N] = {
     [TAB_WTV] = 1 << FL_FAV | 1 << FL_HD | 1 << FL_BROKEN,
     [TAB_WRADIO] = 1 << FL_FAV | 1 << FL_BROKEN,
 };
-static const char *const FILTER_NAME[FL_N] = { "Favourites", "TV", "Radio", "HD", "Did not play" };
-static const char *const FILTER_SHORT[FL_N] = { "Fav", "TV", "Radio", "HD", "Failed" };
+static const char *const FILTER_NAME[FL_N] = { N_("Favourites"), "TV", N_("Radio"), "HD", N_("Did not play") };
+static const char *const FILTER_SHORT[FL_N] = { N_("Fav"), "TV", N_("Radio"), "HD", N_("Failed") };
 
-static const char *const TAB_NAME[TAB_N] = { "Estonia", "Favourites", "World TV", "World radio" };
+static const char *const TAB_NAME[TAB_N] = { N_("Estonia"), N_("Favourites"), N_("World TV"), N_("World radio") };
 
 struct app {
     struct wlwin win;
@@ -433,9 +434,9 @@ static void set_group(struct app *a, const struct tv_channel *c, const char *fol
         tvlist_set_folder(&l->v[i], folder);
         group_set_closed(a, l->v[i].folder, false);
         if (l->v[i].folder[0])
-            osd(a, "%s is in %s", one.v[0].name, l->v[i].folder);
+            osd(a, tr("%s is in %s"), one.v[0].name, l->v[i].folder);
         else
-            osd(a, "%s is in no group", one.v[0].name);
+            osd(a, tr("%s is in no group"), one.v[0].name);
         tvlist_group_sort(l);
         a->fav_gen++;
         conf_save(a);
@@ -545,7 +546,7 @@ static void name_accept(struct app *a)
         n[--len] = 0;
     a->win.redraw = true;
     if (!len || !strcmp(n, "Other") || !strcmp(n, "None")) {   /* (the words for "no group") */
-        a->name_error = len ? "That name is taken" : "A group needs a name";
+        a->name_error = len ? tr("That name is taken") : tr("A group needs a name");
         return;
     }
     if (a->naming == NAME_NEW) {
@@ -593,12 +594,12 @@ static void name_paint(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     name_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, a->naming == NAME_NEW ? "New group" : "Rename the group", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, a->naming == NAME_NEW ? tr("New group") : tr("Rename the group"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     char line[160];
     if (a->naming == NAME_NEW && a->name_ch.n)
-        snprintf(line, sizeof(line), "A group for %s. Its name:", a->name_ch.v[0].name);
+        snprintf(line, sizeof(line), tr("A group for %s. Its name:"), a->name_ch.v[0].name);
     else
-        snprintf(line, sizeof(line), "A new name for %s:", a->gfrom);
+        snprintf(line, sizeof(line), tr("A new name for %s:"), a->gfrom);
     wlwin_text_small(w, c.x + WLCARD_PAD, c.y + WLCARD_TITLE_H + 12, line, 0.85, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     int x, y, fw, fh;
     name_field_rect(&c, &x, &y, &fw, &fh);
@@ -607,7 +608,7 @@ static void name_paint(struct app *a)
     wltext_paint(w, x + 10, y + (fh - LM_FONT_H) / 2, fw - 20, a->gname, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_bright);
     if (a->name_error)
         wlwin_text_small(w, x, y + fh + 6, a->name_error, 0.85, lm_theme.warn, fw);
-    const char *label[2] = { "Cancel", a->naming == NAME_NEW ? "Create" : "Rename" };
+    const char *label[2] = { N_("Cancel"), a->naming == NAME_NEW ? N_("Create") : N_("Rename") };
     uint32_t colour[2] = { lm_theme.btn_slate, lm_theme.btn_blue };
     wlcard_buttons(w, &c, label, 2, colour, a->name_hover, a->name_down, lm_theme.on_colour);
 }
@@ -667,11 +668,11 @@ static void group_menu(struct app *a)
     const char *now = f >= 0 ? a->list[TAB_FAV].v[f].folder : NULL;
     a->menu_ngroups = tvlist_groups(&a->list[TAB_FAV], a->menu_groups, 16);
     char m[1200];
-    size_t o = (size_t)snprintf(m, sizeof(m), "~Group of %.60s\n%sNone", c->name, now && !now[0] ? "* " : "   ");
+    size_t o = (size_t)snprintf(m, sizeof(m), tr("~Group of %.60s\n%sNone"), c->name, now && !now[0] ? "* " : "   ");
     for (int i = 0; i < a->menu_ngroups && o < sizeof(m); i++)
         o += (size_t)snprintf(m + o, sizeof(m) - o, "\n%s%s", now && !strcmp(now, a->menu_groups[i]) ? "* " : "   ", a->menu_groups[i]);
     if (o < sizeof(m))
-        snprintf(m + o, sizeof(m) - o, "\n   New group...");
+        snprintf(m + o, sizeof(m) - o, tr("\n   New group..."));
     if (wlwin_menu(&a->win, m))
         a->menu_kind = MK_GROUP;
 }
@@ -688,7 +689,7 @@ static void head_menu(struct app *a, int k)
     while (g < n && strcmp(names[g], name))
         g++;
     char m[300];
-    snprintf(m, sizeof(m), "~Group %s\nRename...\n%sMove up\n%sMove down\nRemove the group (the channels stay)", name, g > 0 ? "" : "~",
+    snprintf(m, sizeof(m), tr("~Group %s\nRename...\n%sMove up\n%sMove down\nRemove the group (the channels stay)"), name, g > 0 ? "" : "~",
              g + 1 < n ? "" : "~");
     if (wlwin_menu(&a->win, m))
         a->menu_kind = MK_HEAD;
@@ -716,7 +717,7 @@ static void toggle_panel(struct app *a)
     conf_save(a);
     a->win.redraw = true;
     if (a->conf.panel_hidden)
-        osd(a, "The list is hidden (L, or drag its edge back)");
+        osd(a, tr("The list is hidden (L, or drag its edge back)"));
 }
 
 /* something of the list is asked for: it must be there */
@@ -746,15 +747,15 @@ static void wtv_load(struct app *a, bool fetch)
         if (text) {
             int n = tvlist_parse_m3u(&a->list[TAB_WTV], text, TV_TV);
             free(text);
-            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), "%d channels from iptv-org", n);
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), tr("%d channels from iptv-org"), n);
         }
     }
     if (fetch && !(forced && *forced) && !a->wtv.pid && !a->wtv_tried && !file_fresh(path, WORLD_MAX_AGE)) {
         a->wtv_tried = true;
         if (tvfetch_start(&a->wtv, WORLD_TV_URL, path, 120))
-            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), "Fetching the list of the world's free channels...");
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), tr("Fetching the list of the world's free channels..."));
         else
-            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), "curl is needed to fetch the list.");
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), tr("curl is needed to fetch the list."));
     }
     if (a->tab == TAB_WTV)
         refilter(a);
@@ -775,16 +776,16 @@ static void radio_search(struct app *a, const char *q)
                 tvlist_free(&a->list[TAB_WRADIO]);
                 int n = tvlist_parse_radiobrowser(&a->list[TAB_WRADIO], text);
                 free(text);
-                snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "The %d most liked stations. Type and press Enter to search.", n);
+                snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), tr("The %d most liked stations. Type and press Enter to search."), n);
                 refilter(a);
                 return;
             }
         }
         snprintf(url, sizeof(url), "%s/search?limit=400&hidebroken=true&order=votes&reverse=true", RADIO_API);
         if (tvfetch_start(&a->radio[0], url, path, 40))
-            snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "Asking radio-browser.info...");
+            snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), tr("Asking radio-browser.info..."));
         else
-            snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "curl is needed to ask radio-browser.info.");
+            snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), tr("curl is needed to ask radio-browser.info."));
         a->win.redraw = true;
         return;
     }
@@ -799,7 +800,7 @@ static void radio_search(struct app *a, const char *q)
         any |= tvfetch_start(&a->radio[i], url, path, 40);
     }
     snprintf(a->rdone, sizeof(a->rdone), "%s", q);
-    snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), any ? "Searching radio-browser.info for \"%.80s\"..." : "curl is needed to ask radio-browser.info.", q);
+    snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), any ? tr("Searching radio-browser.info for \"%.80s\"...") : tr("curl is needed to ask radio-browser.info."), q);
     a->win.redraw = true;
 }
 
@@ -820,11 +821,11 @@ static void radio_answers(struct app *a)
     tvlist_sort_votes(&a->list[TAB_WRADIO]);
     int n = a->list[TAB_WRADIO].n;
     if (top)
-        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), n ? "The %d most liked stations. Type and press Enter to search." : "radio-browser.info did not answer.", n);
+        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), n ? tr("The %d most liked stations. Type and press Enter to search.") : tr("radio-browser.info did not answer."), n);
     else if (n)
-        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "%d stations for \"%.80s\"", n, a->rdone);
+        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), tr("%d stations for \"%.80s\""), n, a->rdone);
     else
-        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "Nothing found for \"%.80s\"", a->rdone);
+        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), tr("Nothing found for \"%.80s\""), a->rdone);
     a->sel = 0;
     a->top = 0;
     if (a->tab == TAB_WRADIO)
@@ -870,11 +871,11 @@ static void toggle_fav(struct app *a, const struct tv_channel *c)
     snprintf(name, sizeof(name), "%s", c->name);
     if (i >= 0) {
         tvlist_remove(&a->list[TAB_FAV], i);
-        osd(a, "%s is no longer a favourite", name);
+        osd(a, tr("%s is no longer a favourite"), name);
     } else {
         tvlist_copy_one(&a->list[TAB_FAV], c);
         tvlist_group_sort(&a->list[TAB_FAV]);
-        osd(a, "%s is a favourite now", name);
+        osd(a, tr("%s is a favourite now"), name);
     }
     a->fav_gen++;
     conf_save(a);
@@ -962,7 +963,7 @@ static void cast_start(struct app *a)
     if (!is_http(a->play_url)) {
         tvcast_stop(a->cast, now_ms());
         a->ps = PS_IDLE;
-        snprintf(a->perr, sizeof(a->perr), "A file of this computer cannot be played on a TV");
+        snprintf(a->perr, sizeof(a->perr), tr("A file of this computer cannot be played on a TV"));
         return;
     }
     a->ps = PS_CAST;
@@ -1025,13 +1026,13 @@ static void sub_lang(const struct tv_channel *c, const struct tv_subtrack *t, ch
 
 static const char *lang_name(const char *l)
 {
-    static const struct { const char *code, *name; } names[] = { { "et", "Estonian" }, { "ru", "Russian" }, { "en", "English" }, { "fi", "Finnish" },
-                                                                 { "lv", "Latvian" }, { "lt", "Lithuanian" }, { "de", "German" }, { "fr", "French" },
-                                                                 { "nl", "Dutch" }, { "sv", "Swedish" }, { "uk", "Ukrainian" } };
+    static const struct { const char *code, *name; } names[] = { { "et", N_("Estonian") }, { "ru", N_("Russian") }, { "en", N_("English") }, { "fi", N_("Finnish") },
+                                                                 { "lv", N_("Latvian") }, { "lt", N_("Lithuanian") }, { "de", N_("German") }, { "fr", N_("French") },
+                                                                 { "nl", N_("Dutch") }, { "sv", N_("Swedish") }, { "uk", N_("Ukrainian") } };
     for (size_t i = 0; i < LM_ARRAY_LEN(names); i++)
         if (!strcmp(l, names[i].code))
-            return names[i].name;
-    return l[0] ? l : "none";
+            return tr(names[i].name);
+    return l[0] ? l : tr("none");
 }
 
 /* The languages of the playing channel's subtitles (each once, in the master's order). */
@@ -1078,11 +1079,11 @@ static void set_subs(struct app *a, const char *lang)
     for (int i = 0; i < n; i++)
         here |= !strcmp(langs[i], lang);
     if (!lang[0])
-        osd(a, "Subtitles off");
+        osd(a, tr("Subtitles off"));
     else if (playing(a) && a->pl && !here)
-        osd(a, "Subtitles: %s (this channel has none in it)", lang_name(lang));
+        osd(a, tr("Subtitles: %s (this channel has none in it)"), lang_name(lang));
     else
-        osd(a, "Subtitles: %s", lang_name(lang));
+        osd(a, tr("Subtitles: %s"), lang_name(lang));
 }
 
 /* C: off, then each language the channel has, then off */
@@ -1093,7 +1094,7 @@ static const char *sound_name(const struct tv_sound *s, int i, char *buf, size_t
 {
     static const char *const codes[] = { "et", "ru", "en", "fi", "lv", "lt", "de", "fr", "nl", "sv", "uk" };
     if (!strcmp(s->lang, "zxx"))
-        return "No speech";
+        return tr("No speech");
     for (size_t k = 0; k < LM_ARRAY_LEN(codes); k++)
         if (s->lang[0] && tvlist_same_lang(s->lang, codes[k]))
             return lang_name(codes[k]);
@@ -1102,7 +1103,7 @@ static const char *sound_name(const struct tv_sound *s, int i, char *buf, size_t
     else if (s->lang[0] && strcmp(s->lang, "und"))
         snprintf(buf, n, "%s", s->lang);
     else
-        snprintf(buf, n, "Sound %d", i + 1);
+        snprintf(buf, n, tr("Sound %d"), i + 1);
     return buf;
 }
 
@@ -1141,11 +1142,11 @@ static bool sound_choosable(struct app *a)
 {
     const struct tv_channel *c = playing(a);
     if (a->cast) {
-        osd(a, "On %s the sound's language is the TV's own choice", tvcast_device(a->cast)->name);
+        osd(a, tr("On %s the sound's language is the TV's own choice"), tvcast_device(a->cast)->name);
         return false;
     }
     if (!c || a->nsnd < 2) {
-        osd(a, !c ? "Sound: choose a channel first" : a->nsnd ? "This channel has one sound" : "Sound: wait until the channel plays");
+        osd(a, !c ? tr("Sound: choose a channel first") : a->nsnd ? tr("This channel has one sound") : tr("Sound: wait until the channel plays"));
         return false;
     }
     return true;
@@ -1159,7 +1160,7 @@ static void set_sound(struct app *a, int next)
         return;
     if (next == a->snd_cur) {
         char b[64];
-        osd(a, "Sound: %s", sound_name(&a->snd[next], next, b, sizeof(b)));
+        osd(a, tr("Sound: %s"), sound_name(&a->snd[next], next, b, sizeof(b)));
         return;
     }
     bool unique = a->snd[next].lang[0];
@@ -1173,7 +1174,7 @@ static void set_sound(struct app *a, int next)
     tvconf_set_sound(&a->conf, c->url, pref);
     conf_save(a);
     char buf[64];
-    osd(a, "Sound: %s", sound_name(&a->snd[next], next, buf, sizeof(buf)));
+    osd(a, tr("Sound: %s"), sound_name(&a->snd[next], next, buf, sizeof(buf)));
     if (!a->snd_hls) {
         a->snd_stream = next;
         a->snd_switched = true;
@@ -1192,14 +1193,14 @@ static void cycle_subs(struct app *a)
     char langs[8][8];
     int n = sub_langs(a, langs, 8);
     if (a->cast) {
-        osd(a, "Subtitles are not sent to %s", tvcast_device(a->cast)->name);
+        osd(a, tr("Subtitles are not sent to %s"), tvcast_device(a->cast)->name);
         return;
     }
     if (!n) {
         if (a->conf.subs[0])
             set_subs(a, "");
         else
-            osd(a, playing(a) ? "This channel has no subtitles" : "Subtitles: choose a channel first");
+            osd(a, playing(a) ? tr("This channel has no subtitles") : tr("Subtitles: choose a channel first"));
         return;
     }
     int cur = -1;
@@ -1215,7 +1216,7 @@ static void sound_menu(struct app *a)
     if (!sound_choosable(a))
         return;
     char m[800], b[64];
-    size_t o = (size_t)snprintf(m, sizeof(m), "~Sound of %.60s", playing(a)->name);
+    size_t o = (size_t)snprintf(m, sizeof(m), tr("~Sound of %.60s"), playing(a)->name);
     for (int i = 0; i < a->nsnd && o < sizeof(m); i++)
         o += (size_t)snprintf(m + o, sizeof(m) - o, "\n%s%s", i == a->snd_cur ? "* " : "   ", sound_name(&a->snd[i], i, b, sizeof(b)));
     if (wlwin_menu(&a->win, m))
@@ -1229,11 +1230,11 @@ static void subs_menu(struct app *a)
 {
     a->menu_nlangs = sub_langs(a, a->menu_langs, 8);
     if (!a->menu_nlangs && !a->conf.subs[0]) {
-        osd(a, playing(a) ? "This channel has no subtitles" : "Subtitles: choose a channel first");
+        osd(a, playing(a) ? tr("This channel has no subtitles") : tr("Subtitles: choose a channel first"));
         return;
     }
     char m[600];
-    size_t o = (size_t)snprintf(m, sizeof(m), "~Subtitles\n%sOff", a->conf.subs[0] ? "   " : "* ");
+    size_t o = (size_t)snprintf(m, sizeof(m), tr("~Subtitles\n%sOff"), a->conf.subs[0] ? "   " : "* ");
     for (int i = 0; i < a->menu_nlangs && o < sizeof(m); i++)
         o += (size_t)snprintf(m + o, sizeof(m) - o, "\n%s%s", !strcmp(a->conf.subs, a->menu_langs[i]) ? "* " : "   ", lang_name(a->menu_langs[i]));
     if (wlwin_menu(&a->win, m))
@@ -1320,7 +1321,7 @@ static void stop_or_play(struct app *a)
         stop_stream(a);
         if (a->cast)
             tvcast_stop(a->cast, now_ms());
-        osd(a, "Stopped");
+        osd(a, tr("Stopped"));
         a->conf.resume = false;                             /* stopped by hand: the window opens without it */
         conf_save(a);
     } else if (playing(a)) {
@@ -1354,7 +1355,7 @@ static void set_volume(struct app *a, int v)
     a->conf.volume = LM_CLAMP(v, 0, 150);
     a->muted = false;
     tvplay_set_volume(a->pl, a->conf.volume);
-    osd(a, "Volume %d%%", a->conf.volume);
+    osd(a, tr("Volume %d%%"), a->conf.volume);
     conf_save(a);
 }
 
@@ -1367,7 +1368,7 @@ static void toggle_mute(struct app *a)
     }
     a->muted = !a->muted;
     tvplay_set_volume(a->pl, a->muted ? 0 : a->conf.volume);
-    osd(a, a->muted ? "Sound off" : "Sound on (%d%%)", a->conf.volume);
+    osd(a, a->muted ? tr("Sound off") : tr("Sound on (%d%%)"), a->conf.volume);
 }
 
 /* What plays goes on in another place: a TV, or (dev = NULL) this computer. */
@@ -1388,9 +1389,9 @@ static void cast_choose(struct app *a, const struct tvcast_dev *dev)
     if (active && playing(a))
         start_stream(a);
     if (to)
-        osd(a, active ? "Playing on %s" : "Channels play on %s now", dev->name);
+        osd(a, active ? tr("Playing on %s") : tr("Channels play on %s now"), dev->name);
     else
-        osd(a, "Playing on this computer");
+        osd(a, tr("Playing on this computer"));
 }
 
 static void cast_menu(struct app *a)
@@ -1399,12 +1400,12 @@ static void cast_menu(struct app *a)
     a->nmenu_dev = a->ncast_dev;
     memcpy(a->menu_dev, a->cast_dev, sizeof(a->menu_dev));
     char m[1200];
-    size_t o = (size_t)snprintf(m, sizeof(m), "~Play on\n%sThis computer", a->cast ? "   " : "* ");
+    size_t o = (size_t)snprintf(m, sizeof(m), tr("~Play on\n%sThis computer"), a->cast ? "   " : "* ");
     for (int i = 0; i < a->nmenu_dev && o < sizeof(m); i++)
         o += (size_t)snprintf(m + o, sizeof(m) - o, "\n%s%s", a->cast && !strcmp(tvcast_device(a->cast)->ip, a->menu_dev[i].ip) ? "* " : "   ",
                               a->menu_dev[i].name);
     if (o < sizeof(m))
-        snprintf(m + o, sizeof(m) - o, "\n   Search again");
+        snprintf(m + o, sizeof(m) - o, tr("\n   Search again"));
     if (wlwin_menu(&a->win, m))
         a->menu_kind = MK_CAST;
 }
@@ -1413,7 +1414,7 @@ static void cast_search(struct app *a)
 {
     a->cast_menu_wanted = true;
     if (tvcast_find_start(&a->cast_find))
-        osd(a, "Looking for TVs...");
+        osd(a, tr("Looking for TVs..."));
     else
         cast_menu(a);
 }
@@ -1426,7 +1427,7 @@ static void cast_tick(struct app *a, int64_t now)
             if (a->ncast_dev)
                 a->osd_until = 0;
             else
-                osd(a, "No TV with Google Cast was found (is it switched on?)");
+                osd(a, tr("No TV with Google Cast was found (is it switched on?)"));
             cast_menu(a);
         }
         a->win.redraw = true;
@@ -1450,7 +1451,7 @@ static void cast_tick(struct app *a, int64_t now)
         a->win.redraw = true;
     } else if (st == TVC_ENDED || st == TVC_IDLE) {
         a->ps = PS_IDLE;
-        osd(a, "Stopped on %s", tvcast_device(a->cast)->name);
+        osd(a, tr("Stopped on %s"), tvcast_device(a->cast)->name);
     }
 }
 
@@ -1460,13 +1461,13 @@ static void cast_words(const struct app *a, char *out, size_t n)
     const char *name = tvcast_device(a->cast)->name;
     enum tvcast_state st = tvcast_state(a->cast);
     if (a->ps != PS_CAST)
-        snprintf(out, n, "%s", a->perr[0] ? a->perr : "Stopped");
+        snprintf(out, n, "%s", a->perr[0] ? a->perr : tr("Stopped"));
     else if (st == TVC_PLAYING)
-        snprintf(out, n, "Playing on %s", name);
+        snprintf(out, n, tr("Playing on %s"), name);
     else if (st == TVC_PAUSED)
-        snprintf(out, n, "Paused on %s", name);
+        snprintf(out, n, tr("Paused on %s"), name);
     else
-        snprintf(out, n, "Connecting to %s...", name);
+        snprintf(out, n, tr("Connecting to %s..."), name);
 }
 
 static void set_fullscreen(struct app *a, bool on)
@@ -1536,9 +1537,9 @@ static void toggle_reminder(struct app *a, const struct tv_channel *c, const str
     bool on = tvremind_toggle(&a->rem, c->kind, c->name, c->url, p->start, p->stop, p->title);
     tvremind_save(&a->rem);
     if (on)
-        osd(a, "Reminder %d min before %s", a->rem.lead, p->title);
+        osd(a, tr("Reminder %d min before %s"), a->rem.lead, p->title);
     else
-        osd(a, "No reminder for %s", p->title);
+        osd(a, tr("No reminder for %s"), p->title);
     a->win.redraw = true;
 }
 
@@ -1638,7 +1639,7 @@ static void tick(struct app *a)
                 tvbroken_failed(&a->broken, pc->url, (int64_t)time(NULL));
                 tvbroken_save(&a->broken, getenv("MELLAGUI_TV_BROKEN"));
                 if (!a->conf.show_broken && (a->tab == TAB_WTV || a->tab == TAB_WRADIO) && tvlist_find_url(&a->list[a->tab], pc->url) >= 0)
-                    osd(a, "It did not play: hidden from this list for %d days (Settings)", TVBROKEN_DAYS);
+                    osd(a, tr("It did not play: hidden from this list for %d days (Settings)"), TVBROKEN_DAYS);
             }
             a->win.redraw = true;
         }
@@ -1694,8 +1695,8 @@ static void tick(struct app *a)
             tvlist_free(&a->list[TAB_WTV]);
             wtv_load(a, false);
         } else if (r < 0) {
-            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), a->list[TAB_WTV].n ? "Could not fetch a newer list; this one is older than a week."
-                                                                              : "Could not fetch the list of channels (no connection?).");
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), a->list[TAB_WTV].n ? tr("Could not fetch a newer list; this one is older than a week.")
+                                                                              : tr("Could not fetch the list of channels (no connection?)."));
             a->win.redraw = true;
         }
     }
@@ -1730,7 +1731,7 @@ static void tick(struct app *a)
             show_sel(a);
             play(a, row_ch(a, k));
         } else {
-            osd(a, "There is no channel %d in this list", n);
+            osd(a, tr("There is no channel %d in this list"), n);
         }
     }
     inhibit_sync(a);
@@ -2000,37 +2001,37 @@ static void rails(const struct app *a, struct wlrail *L)
     L->y1 = a->win.bh > 0 ? a->win.bh : 400;
     L->n = RB_N;
     bool active = a->ps != PS_IDLE || a->retry_at;
-    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, NULL, "Full screen  F",
-                                            "Programme guide  G", NULL, NULL, "Settings", "Help  F1" };
+    static const char *const tips[RB_N] = { N_("Estonia  Ctrl+1"), N_("Favourites  Ctrl+2"), N_("World TV  Ctrl+3"), N_("World radio  Ctrl+4"), NULL, NULL, NULL, N_("Full screen  F"),
+                                            N_("Programme guide  G"), NULL, NULL, N_("Settings"), N_("Help  F1") };
     static char stip[96], ctip[96];
     char sb[64], sl[8][8];
     if (a->nsnd > 1 && a->snd_cur >= 0 && a->snd_cur < a->nsnd)
-        snprintf(stip, sizeof(stip), "Sound: %s (%d of %d)  A", sound_name(&a->snd[a->snd_cur], a->snd_cur, sb, sizeof(sb)), a->snd_cur + 1, a->nsnd);
+        snprintf(stip, sizeof(stip), tr("Sound: %s (%d of %d)  A"), sound_name(&a->snd[a->snd_cur], a->snd_cur, sb, sizeof(sb)), a->snd_cur + 1, a->nsnd);
     else
-        snprintf(stip, sizeof(stip), "Sound: %s  A", playing(a) ? "this channel has one" : "choose a channel first");
+        snprintf(stip, sizeof(stip), tr("Sound: %s  A"), playing(a) ? tr("this channel has one") : tr("choose a channel first"));
     int nsl = sub_langs(a, sl, 8);
     if (a->conf.subs[0])
-        snprintf(ctip, sizeof(ctip), "Subtitles: %s%s  C", lang_name(a->conf.subs), nsl || !playing(a) ? "" : " (none here)");
+        snprintf(ctip, sizeof(ctip), tr("Subtitles: %s%s  C"), lang_name(a->conf.subs), nsl || !playing(a) ? "" : tr(" (none here)"));
     else
-        snprintf(ctip, sizeof(ctip), nsl ? "Subtitles: off (%d languages)  C" : "Subtitles: off  C", nsl);
+        snprintf(ctip, sizeof(ctip), nsl ? tr("Subtitles: off (%d languages)  C") : tr("Subtitles: off  C"), nsl);
     static char htip[96];
     int nb = tvbroken_count(&a->broken, (int64_t)time(NULL));
     if (a->conf.show_broken)
-        snprintf(htip, sizeof(htip), "Channels that did not play: shown (%d)  H", nb);
+        snprintf(htip, sizeof(htip), tr("Channels that did not play: shown (%d)  H"), nb);
     else
-        snprintf(htip, sizeof(htip), nb ? "Channels that did not play: hidden (%d)  H" : "No channel is hidden  H", nb);
+        snprintf(htip, sizeof(htip), nb ? tr("Channels that did not play: hidden (%d)  H") : tr("No channel is hidden  H"), nb);
     L->it[RB_EE] = (struct wlrail_item){ .tip = tips[RB_EE], .text = "EE", .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit };
     L->it[RB_FAV] = (struct wlrail_item){ .tip = tips[RB_FAV], .icon = ic_star, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit };
     L->it[RB_WTV] = (struct wlrail_item){ .tip = tips[RB_WTV], .icon = ic_tv, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit };
     L->it[RB_WRADIO] = (struct wlrail_item){ .tip = tips[RB_WRADIO], .icon = ic_radio, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit };
     L->it[RB_HIDDEN] = (struct wlrail_item){ .tip = htip, .icon = a->conf.show_broken ? ic_eye : ic_eye_off, .base = lm_theme.btn_grey,
                                              .lite = lm_theme.btn_slate_lit, .lit = a->conf.show_broken, .idle = !nb && !a->conf.show_broken };
-    L->it[RB_STOP] = (struct wlrail_item){ .tip = active ? "Stop  Space" : "Play  Space", .icon = active ? ic_stop : ic_play, .base = lm_theme.btn_red,
+    L->it[RB_STOP] = (struct wlrail_item){ .tip = active ? tr("Stop  Space") : tr("Play  Space"), .icon = active ? ic_stop : ic_play, .base = lm_theme.btn_red,
                                            .lite = lm_theme.btn_red_lit, .gap = true, .idle = !active && !playing(a) && !a->nvis };
-    L->it[RB_MUTE] = (struct wlrail_item){ .tip = cur_muted(a) ? "Sound on  M" : "Sound off  M", .icon = cur_muted(a) ? ic_muted : ic_sound, .base = lm_theme.btn_slate,
+    L->it[RB_MUTE] = (struct wlrail_item){ .tip = cur_muted(a) ? tr("Sound on  M") : tr("Sound off  M"), .icon = cur_muted(a) ? ic_muted : ic_sound, .base = lm_theme.btn_slate,
                                            .lite = lm_theme.btn_slate_lit, .lit = cur_muted(a) };
     static char ptip[128];
-    snprintf(ptip, sizeof(ptip), "Play on: %s", a->cast ? tvcast_device(a->cast)->name : "this computer");
+    snprintf(ptip, sizeof(ptip), tr("Play on: %s"), a->cast ? tvcast_device(a->cast)->name : tr("this computer"));
     L->it[RB_CAST] = (struct wlrail_item){ .tip = a->menu_kind == MK_CAST ? NULL : ptip, .icon = ic_cast, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit,
                                            .lit = a->cast != NULL };
     L->it[RB_FULL] = (struct wlrail_item){ .tip = tips[RB_FULL], .icon = ic_full, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit };
@@ -2114,7 +2115,7 @@ static void paint_list(struct app *a)
     wlwin_fill(w, lx, 0, lw, w->bh, lm_theme.background);
     wlwin_fill(w, lx + lw - 1, 0, 1, w->bh, lm_theme.divider);
     char head[96];
-    snprintf(head, sizeof(head), "%s", TAB_NAME[a->tab]);
+    snprintf(head, sizeof(head), "%s", tr(TAB_NAME[a->tab]));
     wlwin_text_bold(w, lx + 12, 8, head, 1, lm_theme.text_bright, lw - 100);
     char count[48];
     int nch = 0, before = 0;                                /* the channels shown, and those above the first row */
@@ -2126,7 +2127,7 @@ static void paint_list(struct app *a)
     if (nch == a->list[a->tab].n || (headed && !a->query[a->tab][0] && !a->filter[a->tab]))      /* (a closed group hides nothing) */
         snprintf(count, sizeof(count), "%d", a->list[a->tab].n);
     else
-        snprintf(count, sizeof(count), "%d of %d", nch, a->list[a->tab].n);
+        snprintf(count, sizeof(count), tr("%d of %d"), nch, a->list[a->tab].n);
     wlwin_text_small(w, lx + lw - 12 - (int)(lm_font_text_width(count) * 0.85), 10, count, 0.85, lm_theme.text_dim, 0);
     int sx, sy, sw, sh;
     search_rect(a, &sx, &sy, &sw, &sh);
@@ -2134,26 +2135,26 @@ static void paint_list(struct app *a)
     wlwin_round_fill(w, sx + 1, sy + 1, sw - 2, sh - 2, sh / 2 - 1, lm_theme.field);
     const char *q = a->query[a->tab];
     if (!q[0] && !a->search_focus)
-        wlwin_text(w, sx + 12, sy + (sh - LM_FONT_H) / 2, a->tab == TAB_WRADIO ? "Name, genre or country + Enter" : "Search", 1, lm_theme.text_dim, sw - 24);
+        wlwin_text(w, sx + 12, sy + (sh - LM_FONT_H) / 2, a->tab == TAB_WRADIO ? tr("Name, genre or country + Enter") : tr("Search"), 1, lm_theme.text_dim, sw - 24);
     else
         wltext_paint(w, sx + 12, sy + (sh - LM_FONT_H) / 2, sw - 24, a->query[a->tab], a->search_focus, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_bright);
     const char *msg = a->lmsg[a->tab];
     if (!msg[0] && a->tab == TAB_FAV && !a->list[TAB_FAV].n)
-        msg = "Star a channel (S, or the star of its row) to keep it here.";
+        msg = tr("Star a channel (S, or the star of its row) to keep it here.");
     if (!msg[0] && a->tab == TAB_EE)
-        msg = "ERR's own channels, free to watch.";
+        msg = tr("ERR's own channels, free to watch.");
     int cy = sy + sh + 5, ch = 18, wide = 0;                /* the filters: short words when the long ones do not fit */
     for (int i = 0; i < FL_N; i++)
         if (TAB_FILTERS[a->tab] & 1u << i)
-            wide += (int)(lm_font_text_width(FILTER_NAME[i]) * 0.8) + 18;
+            wide += (int)(lm_font_text_width(tr(FILTER_NAME[i])) * 0.8) + 18;
     const char *const *word = wide <= lw - 20 ? FILTER_NAME : FILTER_SHORT;
     for (int i = 0, cx = sx; i < FL_N; i++) {
         if (!(TAB_FILTERS[a->tab] & 1u << i))
             continue;
-        int cw = (int)(lm_font_text_width(word[i]) * 0.8) + 14;
+        int cw = (int)(lm_font_text_width(tr(word[i])) * 0.8) + 14;
         bool on = a->filter[a->tab] & 1u << i, hot = a->chip_hot == a->nchip;
         wlwin_round_fill(w, cx, cy, cw, ch, ch / 2, on ? lm_theme.accent : hot ? lm_theme.button_hover : lm_theme.control);
-        wlwin_text_small(w, cx + 7, cy + (ch - LM_FONT_H) / 2 + 1, word[i], 0.8, on ? lm_theme.on_colour : hot ? lm_theme.text_bright : lm_theme.text_soft, 0);
+        wlwin_text_small(w, cx + 7, cy + (ch - LM_FONT_H) / 2 + 1, tr(word[i]), 0.8, on ? lm_theme.on_colour : hot ? lm_theme.text_bright : lm_theme.text_soft, 0);
         a->chip[a->nchip].x = cx;
         a->chip[a->nchip].y = cy;
         a->chip[a->nchip].w = cw;
@@ -2163,7 +2164,7 @@ static void paint_list(struct app *a)
     }
     char hid[200];
     if (a->nhidden && !searching_online(a) && !(a->filter[a->tab] & 1 << FL_BROKEN)) {               /* (instead of the line: what is hidden, and a click shows it) */
-        snprintf(hid, sizeof(hid), "%d hidden: did not play. Show", a->nhidden);
+        snprintf(hid, sizeof(hid), tr("%d hidden: did not play. Show"), a->nhidden);
         msg = hid;
         a->hidden_hit.x = lx + 12;
         a->hidden_hit.y = sy + sh + 26;
@@ -2196,7 +2197,7 @@ static void paint_list(struct app *a)
                 else
                     wlwin_fill(w, ax - 2 + i, ay - 4 + i, 1, 9 - 2 * i, lm_theme.text_soft);
             }
-            wlwin_text_bold(w, x + 28, ay - LM_FONT_H / 2, g[0] ? g : "Other", 1, lm_theme.text_bright, rw - 80);
+            wlwin_text_bold(w, x + 28, ay - LM_FONT_H / 2, g[0] ? g : tr("Other"), 1, lm_theme.text_bright, rw - 80);
             char num[16];
             snprintf(num, sizeof(num), "%d", n);
             wlwin_text_small(w, x + rw - 16 - (int)(lm_font_text_width(num) * 0.8), ay - (int)(LM_FONT_H * 0.4), num, 0.8, lm_theme.text_dim, 0);
@@ -2241,7 +2242,7 @@ static void paint_list(struct app *a)
             wlwin_fill(w, tx, y + rh - 4, LM_MAX(2, (int)(bw * f)), 2, now ? lm_theme.accent : lm_theme.text_dim);
         } else {
             const char *grp = a->tab == TAB_EE ? "" : c->group;
-            snprintf(sub, sizeof(sub), "%s%s%s%s", broken ? "Did not play · " : "", grp, grp[0] && c->note[0] ? " · " : "", c->note);
+            snprintf(sub, sizeof(sub), "%s%s%s%s", broken ? tr("Did not play · ") : "", grp, grp[0] && c->note[0] ? " · " : "", c->note[0] ? tr(c->note) : "");
             wlwin_text_small(w, tx, y + 24, sub, 0.8, lm_theme.text_dim, tw);
         }
         bool fav = is_fav(a, c->url);
@@ -2249,7 +2250,7 @@ static void paint_list(struct app *a)
             star(w, x + rw - 28, y + 13, 18, fav ? lm_theme.warn : k == a->star_hover ? lm_theme.text : lm_theme.text_dim, fav);
     }
     if (!a->nvis) {
-        const char *empty = a->list[a->tab].n ? (a->filter[a->tab] ? "Nothing matches the filters." : "Nothing matches the search.") : a->tab == TAB_FAV ? "No favourites yet." : searching_online(a) || a->wtv.pid ? "" : "The list is empty.";
+        const char *empty = a->list[a->tab].n ? (a->filter[a->tab] ? tr("Nothing matches the filters.") : tr("Nothing matches the search.")) : a->tab == TAB_FAV ? tr("No favourites yet.") : searching_online(a) || a->wtv.pid ? "" : tr("The list is empty.");
         wlwin_text(w, lx + 16, HEAD_H + 12, empty, 1, lm_theme.text_dim, lw - 32);
     }
     struct wlsbar s = list_sbar(a);
@@ -2405,7 +2406,7 @@ static void paint_guide(struct app *a)
     a->guide_bell.i = -1;
     const struct tv_channel *c = guide_channel(a);
     if (!c) {
-        wlwin_text(w, gx + 18, gy + 18, "Choose a channel to see its programmes.", 1, 0x9aa3b5, gw - 36);
+        wlwin_text(w, gx + 18, gy + 18, tr("Choose a channel to see its programmes."), 1, 0x9aa3b5, gw - 36);
         return;
     }
     enum tvepg_state es;
@@ -2420,7 +2421,7 @@ static void paint_guide(struct app *a)
     }
     const struct tv_channel *pl = playing(a);
     if ((!sc || !sc->n) && c->kind == TV_RADIO && pl && !strcmp(pl->url, c->url) && a->icy_n) {
-        wlwin_text_small(w, gx + 18, gy + 34, "Played lately (the station's own titles)", 0.8, 0x8a93a6, gw - 36);
+        wlwin_text_small(w, gx + 18, gy + 34, tr("Played lately (the station's own titles)"), 0.8, 0x8a93a6, gw - 36);
         int y = gy + 58;
         for (int i = a->icy_n - 1; i >= 0 && y < gy + gh - 22; i--) {   /* newest first */
             char t[16];
@@ -2435,12 +2436,12 @@ static void paint_guide(struct app *a)
         return;
     }
     if (!sc || !sc->n) {
-        const char *why = c->kind == TV_RADIO ? (pl && !strcmp(pl->url, c->url) ? "This station sends no programme guide. The titles it sends of what it plays are listed here as they come."
-                                                                                  : "This station sends no programme guide. While it plays, the titles it sends of what it plays are listed here.")
-                        : es == TVEPG_LOADING ? "Fetching the programme guide..."
-                        : es == TVEPG_FAILED  ? "The programme guide could not be fetched (no connection?)."
-                        : sc                  ? "The guide has no programmes for this channel now."
-                                              : "No programme guide is known for this channel.";
+        const char *why = c->kind == TV_RADIO ? (pl && !strcmp(pl->url, c->url) ? tr("This station sends no programme guide. The titles it sends of what it plays are listed here as they come.")
+                                                                                  : tr("This station sends no programme guide. While it plays, the titles it sends of what it plays are listed here."))
+                        : es == TVEPG_LOADING ? tr("Fetching the programme guide...")
+                        : es == TVEPG_FAILED  ? tr("The programme guide could not be fetched (no connection?).")
+                        : sc                  ? tr("The guide has no programmes for this channel now.")
+                                              : tr("No programme guide is known for this channel.");
         wrapped(w, gx + 18, gy + 44, gw - 36, why, 0.9, 0x9aa3b5, 18, 4);
         return;
     }
@@ -2456,7 +2457,7 @@ static void paint_guide(struct app *a)
         time_t tt = (time_t)sc->v[a->guide_top].start;
         struct tm tm;
         localtime_r(&tt, &tm);
-        strftime(day, sizeof(day), "Programme guide · %A %d.%m.", &tm);
+        strftime(day, sizeof(day), tr("Programme guide · %A %d.%m."), &tm);
     }
     wlwin_text_small(w, gx + 18, gy + 34, day, 0.8, 0x8a93a6, gw - 36);
     int sbw = wlsbar_w() + 4;                               /* (room for the scroll bar at the right) */
@@ -2494,7 +2495,7 @@ static void paint_guide(struct app *a)
                 wlwin_round_fill(w, tx, y + 5, bw, 4, 2, 0x2c3446);
                 wlwin_round_fill(w, tx, y + 5, LM_MAX(4, (int)(bw * f)), 4, 2, lm_theme.accent);
                 char left[32];
-                snprintf(left, sizeof(left), "%d min left", (int)((p->stop - now + 59) / 60));
+                snprintf(left, sizeof(left), tr("%d min left"), (int)((p->stop - now + 59) / 60));
                 wlwin_text_small(w, tx + bw + 8, y, left, 0.75, 0x8a93a6, 0);
                 y += 16;
             } else {
@@ -2506,9 +2507,9 @@ static void paint_guide(struct app *a)
                 if (!past) {                                /* a programme to come: a reminder can be set */
                     char lbl[64];
                     if (reminded)
-                        snprintf(lbl, sizeof(lbl), "Reminder on, %d min before", a->rem.lead);
+                        snprintf(lbl, sizeof(lbl), tr("Reminder on, %d min before"), a->rem.lead);
                     else
-                        snprintf(lbl, sizeof(lbl), "Remind me");
+                        snprintf(lbl, sizeof(lbl), tr("Remind me"));
                     int bw = small_w(lbl, 0.85) + 44, bh = 24;
                     wlwin_round_fill(w, tx, y + 4, bw, bh, bh / 2, reminded ? 0x5a4612 : 0x26304a);
                     bell(w, tx + 16, y + 4 + bh / 2 - 1, reminded ? 0xffc04d : 0xc9d3e6);
@@ -2651,13 +2652,13 @@ static void paint_view(struct app *a)
         centred(w, cx, cy - 30, c->name, 2, 0xffffff, vw - 40, true);
         centred(w, cx, cy + 10, what, 1, a->ps != PS_CAST && a->perr[0] ? 0xff9a8a : 0xb8c0d0, vw - 40, false);
     } else if (!c) {
-        centred(w, cx, cy - 40, "Television and radio", 2, 0xe8ecf4, vw - 40, true);
-        centred(w, cx, cy + 4, "Choose a channel at the left, or press Enter.", 1, 0x9aa3b5, vw - 40, false);
-        centred(w, cx, cy + 26, "World TV and World radio list thousands of free channels.", 1, 0x9aa3b5, vw - 40, false);
+        centred(w, cx, cy - 40, tr("Television and radio"), 2, 0xe8ecf4, vw - 40, true);
+        centred(w, cx, cy + 4, tr("Choose a channel at the left, or press Enter."), 1, 0x9aa3b5, vw - 40, false);
+        centred(w, cx, cy + 26, tr("World TV and World radio list thousands of free channels."), 1, 0x9aa3b5, vw - 40, false);
     } else if (!frame || !a->pl || tvplay_state(a->pl) != TVP_PLAYING) {
         bool radio_on = c->kind == TV_RADIO && a->pl && tvplay_state(a->pl) == TVP_PLAYING;
         if (!radio_on) {
-            const char *what = a->ps == PS_RESOLVING || (a->pl && tvplay_state(a->pl) == TVP_CONNECTING) ? "Connecting..." : a->retry_at ? "The stream broke off: trying again..." : a->perr[0] ? a->perr : "Stopped";
+            const char *what = a->ps == PS_RESOLVING || (a->pl && tvplay_state(a->pl) == TVP_CONNECTING) ? tr("Connecting...") : a->retry_at ? tr("The stream broke off: trying again...") : a->perr[0] ? a->perr : tr("Stopped");
             if (!frame) {
                 view_logo(a, c->logo, cx, cy - 30, vy + 12);
                 centred(w, cx, cy - 30, c->name, 2, 0xffffff, vw - 40, true);
@@ -2706,7 +2707,7 @@ static void paint_status(struct app *a)
             snprintf(s, sizeof(s), " · %s %d kHz", in->acodec, (in->rate + 500) / 1000);
         char snd[96] = "", buf[64];
         if (a->nsnd > 1 && a->snd_cur >= 0 && a->snd_cur < a->nsnd)
-            snprintf(snd, sizeof(snd), " · sound: %s", sound_name(&a->snd[a->snd_cur], a->snd_cur, buf, sizeof(buf)));
+            snprintf(snd, sizeof(snd), tr(" · sound: %s"), sound_name(&a->snd[a->snd_cur], a->snd_cur, buf, sizeof(buf)));
         const struct tv_prog *pr = on_air(a, c, false);
         snprintf(line, sizeof(line), "%s%s%s%s%s%s", c->name, pr ? " · " : "", pr ? pr->title : "", snd, v, s);
     } else if (c && a->cast && a->ps == PS_CAST) {
@@ -2715,16 +2716,16 @@ static void paint_status(struct app *a)
         const struct tv_prog *pr = on_air(a, c, false);
         snprintf(line, sizeof(line), "%s%s%s · %s", c->name, pr ? " · " : "", pr ? pr->title : "", what);
     } else if (c) {
-        snprintf(line, sizeof(line), "%s · %s", c->name, a->ps == PS_RESOLVING || a->pl ? "connecting" : a->retry_at ? "trying again" : "stopped");
+        snprintf(line, sizeof(line), "%s · %s", c->name, a->ps == PS_RESOLVING || a->pl ? tr("connecting") : a->retry_at ? tr("trying again") : tr("stopped"));
     } else {
-        snprintf(line, sizeof(line), "Nothing plays");
+        snprintf(line, sizeof(line), tr("Nothing plays"));
     }
     int vxr, vyr, vwr, vhr;
     vol_rect(a, &vxr, &vyr, &vwr, &vhr);
     wlwin_text(w, vx + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, lm_theme.text_soft, vxr - vx - 80);
     char vol[24];
     int level = cur_volume(a), top = a->cast ? 100 : 150;
-    snprintf(vol, sizeof(vol), cur_muted(a) ? "off" : "%d%%", level);
+    snprintf(vol, sizeof(vol), cur_muted(a) ? tr("off") : "%d%%", level);
     wlwin_text_small(w, vxr - 8 - (int)(lm_font_text_width(vol) * 0.85), y + (STAT_H - LM_FONT_H) / 2 + 2, vol, 0.85, lm_theme.text_dim, 0);
     wlwin_round_fill(w, vxr, vyr, vwr, vhr, 3, lm_theme.control);
     int fill = vwr * level / top;
@@ -2738,72 +2739,72 @@ static void paint_status(struct app *a)
 
 static const char *const HP_WELCOME[] = {
     "# Television and radio",
-    "This program plays TV channels and radio stations that are free to watch and to listen to on the internet.",
+    N_("This program plays TV channels and radio stations that are free to watch and to listen to on the internet."),
     "",
-    "- Estonia: ERR's own channels: ETV, ETV2 and ETV+ with their pictures, and the ERR radios (Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4, Raadio Tallinn, the R2 and KlaRa channels).",
-    "- World TV: the free TV channels of the whole world, from the iptv-org project's list (github.com/iptv-org/iptv). The list is fetched once and kept for a week; the search finds a channel by its name or its country.",
-    "- World radio: the stations of radio-browser.info, a database that radio listeners keep. At first the most liked ones; type a name, a genre (jazz, rock, news) or a country and press Enter.",
-    "- Favourites: the channels you starred.",
+    N_("- Estonia: ERR's own channels: ETV, ETV2 and ETV+ with their pictures, and the ERR radios (Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4, Raadio Tallinn, the R2 and KlaRa channels)."),
+    N_("- World TV: the free TV channels of the whole world, from the iptv-org project's list (github.com/iptv-org/iptv). The list is fetched once and kept for a week; the search finds a channel by its name or its country."),
+    N_("- World radio: the stations of radio-browser.info, a database that radio listeners keep. At first the most liked ones; type a name, a genre (jazz, rock, news) or a country and press Enter."),
+    N_("- Favourites: the channels you starred."),
     "",
-    "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays.",
+    N_("The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays."),
     "",
-    "Subtitles: C switches them (off, then each language the channel sends them in; also in Settings). ERR's channels send Estonian ones - the made subtitles of foreign programmes, and the words of its own programmes written as they are spoken - and sometimes Russian ones. Other channels seldom send any.",
-    "Sound: when a channel has more than one, A (or the channel's menu) takes the next and the status line names the one you hear; each channel keeps its own choice. ERR's ETV has Estonian and No speech (the picture's own sounds, without the words), ETV2 also Russian, ETV+ Russian and Estonian; many channels of the world send two languages in one stream.",
+    N_("Subtitles: C switches them (off, then each language the channel sends them in; also in Settings). ERR's channels send Estonian ones - the made subtitles of foreign programmes, and the words of its own programmes written as they are spoken - and sometimes Russian ones. Other channels seldom send any."),
+    N_("Sound: when a channel has more than one, A (or the channel's menu) takes the next and the status line names the one you hear; each channel keeps its own choice. ERR's ETV has Estonian and No speech (the picture's own sounds, without the words), ETV2 also Russian, ETV+ Russian and Estonian; many channels of the world send two languages in one stream."),
     "",
-    "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts (Settings, the gear at the bottom left: how long before, and the list of your reminders, where x deletes one), also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
+    N_("Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts (Settings, the gear at the bottom left: how long before, and the list of your reminders, where x deletes one), also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of."),
     "",
-    "On a TV: an Android TV box or a Chromecast of your home network can show the channel instead of this window. Press Play on (the screen with waves at the left) and choose the TV. It fetches the stream itself; this window stays the remote: the channels, stop, the volume and the mute go to the TV. Subtitles and the choice of the sound's language stay with this computer. Closing the window stops the TV.",
+    N_("On a TV: an Android TV box or a Chromecast of your home network can show the channel instead of this window. Press Play on (the screen with waves at the left) and choose the TV. It fetches the stream itself; this window stays the remote: the channels, stop, the volume and the mute go to the TV. Subtitles and the choice of the sound's language stay with this computer. Closing the window stops the TV."),
     "",
-    "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
+    N_("Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered."),
 };
 static const char *const HP_KEYS[] = {
     "# Keys",
-    "|Up, Down|Choose in the list (full screen: the next or the previous channel)",
-    "|Enter|Play the channel chosen",
-    "|1 .. 9|Play the channel with that number (type two digits quickly for 10 and more)",
-    "|Space|Stop / play again",
-    "|M|Sound off / on",
-    "|+, -|Louder, softer (also the mouse wheel over the picture)",
-    "|F, F11, double click|Full screen; Esc leaves it",
-    "|S|Star the channel that plays (a favourite), or take the star away",
-    "|G|The programme guide of the channel chosen (the mouse wheel scrolls it, a click opens a programme); Esc closes it",
-    "|R|In the guide: a reminder for the programme opened (again: no reminder)",
-    "|A|Sound: the channel's next one (ERR's ETV2: Estonian, no speech, Russian)",
-    "|C|Subtitles: off, then each language the channel sends them in",
-    "|L|Hide / show the channel list (also: its tab's button again, or drag its edge - its width too)",
-    "|H|Channels that did not play: show them in the world's lists, or hide them again (the eye at the left)",
-    "|Ctrl+Up / Down|Favourites: the chosen one moves, into the next group too (or drag it with the mouse)",
-    "|Drag a header|A group moves with its channels (Ctrl+Up / Down when its header is chosen)",
-    "|Right click|A channel's menu: its favourite group (or a new one); a group's header: rename, move, remove",
-    "|/, Ctrl+F|Search the list",
-    "|Filters|The words under the search box: favourites, TV / radio, HD, did not play (click; Esc takes them off)",
-    "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
-    "|F1|This help",
-    "|Ctrl+Q|Quit",
+    N_("|Up, Down|Choose in the list (full screen: the next or the previous channel)"),
+    N_("|Enter|Play the channel chosen"),
+    N_("|1 .. 9|Play the channel with that number (type two digits quickly for 10 and more)"),
+    N_("|Space|Stop / play again"),
+    N_("|M|Sound off / on"),
+    N_("|+, -|Louder, softer (also the mouse wheel over the picture)"),
+    N_("|F, F11, double click|Full screen; Esc leaves it"),
+    N_("|S|Star the channel that plays (a favourite), or take the star away"),
+    N_("|G|The programme guide of the channel chosen (the mouse wheel scrolls it, a click opens a programme); Esc closes it"),
+    N_("|R|In the guide: a reminder for the programme opened (again: no reminder)"),
+    N_("|A|Sound: the channel's next one (ERR's ETV2: Estonian, no speech, Russian)"),
+    N_("|C|Subtitles: off, then each language the channel sends them in"),
+    N_("|L|Hide / show the channel list (also: its tab's button again, or drag its edge - its width too)"),
+    N_("|H|Channels that did not play: show them in the world's lists, or hide them again (the eye at the left)"),
+    N_("|Ctrl+Up / Down|Favourites: the chosen one moves, into the next group too (or drag it with the mouse)"),
+    N_("|Drag a header|A group moves with its channels (Ctrl+Up / Down when its header is chosen)"),
+    N_("|Right click|A channel's menu: its favourite group (or a new one); a group's header: rename, move, remove"),
+    N_("|/, Ctrl+F|Search the list"),
+    N_("|Filters|The words under the search box: favourites, TV / radio, HD, did not play (click; Esc takes them off)"),
+    N_("|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio"),
+    N_("|F1|This help"),
+    N_("|Ctrl+Q|Quit"),
     "",
-    "A right click on a row or on the picture opens a menu: favourite, copy the address, the quality, full screen.",
+    N_("A right click on a row or on the picture opens a menu: favourite, copy the address, the quality, full screen."),
 };
 static const char *const HP_HOW[] = {
     "# How it works",
-    "ffmpeg plays every stream: one ffmpeg gives the picture and the sound, the sound goes to the loudspeakers through pw-cat (PipeWire), paplay or aplay, and the picture waits for the sound so that the words and the lips meet.",
-    "When a TV channel has several qualities, the best one is taken. A right click > Quality: lightest takes the one that needs the least data (for a slow connection).",
-    "A stream that breaks off is opened again by itself, a few times.",
-    "The programme guide: ERR's schedule for its TV channels (today's programmes); for the world's channels a country's whole guide from epgshare01.online, found by the channel's id in the iptv-org list or by its name. Not every channel is in a guide. ERR's radios have their day's schedule (it ends at midnight; the next day comes after it); the world's radio stations have none, but many send the title of what they play.",
+    N_("ffmpeg plays every stream: one ffmpeg gives the picture and the sound, the sound goes to the loudspeakers through pw-cat (PipeWire), paplay or aplay, and the picture waits for the sound so that the words and the lips meet."),
+    N_("When a TV channel has several qualities, the best one is taken. A right click > Quality: lightest takes the one that needs the least data (for a slow connection)."),
+    N_("A stream that breaks off is opened again by itself, a few times."),
+    N_("The programme guide: ERR's schedule for its TV channels (today's programmes); for the world's channels a country's whole guide from epgshare01.online, found by the channel's id in the iptv-org list or by its name. Not every channel is in a guide. ERR's radios have their day's schedule (it ends at midnight; the next day comes after it); the world's radio stations have none, but many send the title of what they play."),
     "",
     "# Files",
-    "- Favourites, the volume and the list shown last: ~/.config/mellagui/tv.conf",
-    "- The world lists, the logos and the programme guides: ~/.cache/mellagui/tv/",
-    "- The reminders: ~/.config/mellagui/tv-reminders (lead = how many minutes before the start, 5 at first: chosen in Settings)",
+    N_("- Favourites, the volume and the list shown last: ~/.config/mellagui/tv.conf"),
+    N_("- The world lists, the logos and the programme guides: ~/.cache/mellagui/tv/"),
+    N_("- The reminders: ~/.config/mellagui/tv-reminders (lead = how many minutes before the start, 5 at first: chosen in Settings)"),
     "",
     "# When nothing plays",
-    "- ffmpeg must be installed (it plays) and curl (it fetches the lists).",
-    "- No sound: pw-cat, paplay or aplay is needed; the picture plays without them.",
-    "- The message under the channel's name is the server's own answer: 403 or 404 means that the address is no longer served to us.",
+    N_("- ffmpeg must be installed (it plays) and curl (it fetches the lists)."),
+    N_("- No sound: pw-cat, paplay or aplay is needed; the picture plays without them."),
+    N_("- The message under the channel's name is the server's own answer: 403 or 404 means that the address is no longer served to us."),
 };
 static const struct wlhelp_page TV_HELP[] = {
-    { "Welcome", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-    { "Keys", HP_KEYS, WLHELP_N(HP_KEYS) },
-    { "How it works", HP_HOW, WLHELP_N(HP_HOW) },
+    { N_("Welcome"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { N_("Keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
+    { N_("How it works"), HP_HOW, WLHELP_N(HP_HOW) },
 };
 
 static void help_rect(const struct app *a, struct wlcard *c)
@@ -2817,9 +2818,9 @@ static void help_paint(struct app *a)
 {
     struct wlcard c;
     help_rect(a, &c);
-    wlcard_frame(&a->win, &c, c.w, c.h, "Television and radio - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(&a->win, &c, c.w, c.h, tr("Television and radio - help"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     wlhelp_paint(&a->help, &a->win, &c, a->px, a->py, a->has_pointer);
-    const char *label[1] = { "Close" };
+    const char *label[1] = { N_("Close") };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(&a->win, &c, label, 1, colour, a->help_hover, a->help_down, lm_theme.on_colour);
 }
@@ -2855,7 +2856,7 @@ static void set_quality(struct app *a, bool high)
         return;
     a->conf.high = high;
     conf_save(a);
-    osd(a, high ? "Quality: the best" : "Quality: the lightest");
+    osd(a, high ? tr("Quality: the best") : tr("Quality: the lightest"));
     const struct tv_channel *p = playing(a);
     if (p && a->ps != PS_IDLE && !a->cast && p->kind == TV_TV && is_m3u8(p->url))
         start_stream(a);
@@ -2869,9 +2870,9 @@ static void set_lead(struct app *a, int min)
     a->rem.lead = min;
     tvremind_save(&a->rem);
     if (min)
-        osd(a, "Reminders: %d min before a programme starts", min);
+        osd(a, tr("Reminders: %d min before a programme starts"), min);
     else
-        osd(a, "Reminders: when a programme starts");
+        osd(a, tr("Reminders: when a programme starts"));
     a->win.redraw = true;
 }
 
@@ -2909,9 +2910,9 @@ static void set_when(int64_t t, char *out, size_t n)
     char hm[8];
     strftime(hm, sizeof(hm), "%H:%M", &tm);
     if (tm.tm_year == tn.tm_year && tm.tm_yday == tn.tm_yday)
-        snprintf(out, n, "Today %s", hm);
+        snprintf(out, n, tr("Today %s"), hm);
     else if (tm.tm_year == tt2.tm_year && tm.tm_yday == tt2.tm_yday)
-        snprintf(out, n, "Tomorrow %s", hm);
+        snprintf(out, n, tr("Tomorrow %s"), hm);
     else {
         char d[24];
         strftime(d, sizeof(d), "%a %d.%m.", &tm);
@@ -2944,7 +2945,7 @@ static int set_reminders(struct app *a, int x, int y, int tw)
         int ty = ry + (SET_ROW_H - LM_FONT_H) / 2;
         wlwin_text_small(w, x + 10, ty, when, 0.85, told ? lm_theme.text_dim : lm_theme.text_bright, 128);
         wlwin_text_small(w, x + 146, ty, m->chan, 0.85, ink, 120);
-        snprintf(what, sizeof(what), "%s%s", m->title, told && on ? "  (on now)" : told ? "  (told)" : on ? "  (on now)" : "");
+        snprintf(what, sizeof(what), "%s%s", m->title, told && on ? tr("  (on now)") : told ? "  (told)" : on ? tr("  (on now)") : "");
         int bx = x + tw - sbw - (sbw ? 4 : 0) - 30;
         wlwin_text_small(w, x + 274, ty, what, 0.85, ink, bx - (x + 274) - 6);
         if (a->set_nhit < (int)LM_ARRAY_LEN(a->set_hit)) {  /* the delete button: a round x */
@@ -2978,7 +2979,7 @@ static void set_pills(struct app *a, int x, int *y, int x1, const char *const *l
     struct wlwin *w = &a->win;
     int x0 = x;
     for (int i = 0; i < n && a->set_nhit < (int)LM_ARRAY_LEN(a->set_hit); i++) {
-        int bw = small_w(label[i], 0.85) + 26, bh = 28;
+        int bw = small_w(tr(label[i]), 0.85) + 26, bh = 28;
         if (x > x0 && x + bw > x1) {
             x = x0;
             *y += bh + 6;
@@ -2986,7 +2987,7 @@ static void set_pills(struct app *a, int x, int *y, int x1, const char *const *l
         bool lit = val[i] == on, over = a->set_over == a->set_nhit;
         uint32_t bg = lit ? lm_theme.accent : over ? lm_mix_rgb(lm_theme.background, lm_theme.text, 0.22) : lm_mix_rgb(lm_theme.background, lm_theme.text, 0.12);
         wlwin_round_fill(w, x, *y, bw, bh, bh / 2, bg);
-        wlwin_text_small(w, x + 13, *y + (bh - LM_FONT_H) / 2, label[i], 0.85, lit ? lm_theme.on_colour : lm_theme.text, 0);
+        wlwin_text_small(w, x + 13, *y + (bh - LM_FONT_H) / 2, tr(label[i]), 0.85, lit ? lm_theme.on_colour : lm_theme.text, 0);
         a->set_hit[a->set_nhit].x = x;
         a->set_hit[a->set_nhit].y = *y;
         a->set_hit[a->set_nhit].w = bw;
@@ -3002,12 +3003,12 @@ static void set_paint(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     set_rect(a, &c);
-    wlcard_frame(w, &c, c.w, c.h, "Television and radio - settings", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, tr("Television and radio - settings"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     a->set_nhit = 0;
     int x = c.x + WLCARD_PAD + 4, y = c.y + WLCARD_TITLE_H + 12, tw = c.w - 2 * WLCARD_PAD - 8;
-    wlwin_text_bold(w, x, y, "Reminders", 1, lm_theme.text_bright, tw);
+    wlwin_text_bold(w, x, y, tr("Reminders"), 1, lm_theme.text_bright, tw);
     y += 22;
-    wlwin_text_small(w, x, y, "A card tells you this long before a programme you chose starts:", 0.85, lm_theme.text_dim, tw);
+    wlwin_text_small(w, x, y, tr("A card tells you this long before a programme you chose starts:"), 0.85, lm_theme.text_dim, tw);
     y += 22;
     const char *lab[LM_ARRAY_LEN(SET_LEADS) + 1];
     int val[LM_ARRAY_LEN(SET_LEADS) + 1], n = 0;
@@ -3025,7 +3026,7 @@ static void set_paint(struct app *a)
         if (SET_LEADS[i])
             snprintf(words[i], sizeof(words[i]), "%d min", SET_LEADS[i]);
         else
-            snprintf(words[i], sizeof(words[i]), "At the start");
+            snprintf(words[i], sizeof(words[i]), tr("At the start"));
         lab[n] = words[i];
         val[n++] = SET_LEADS[i];
     }
@@ -3038,28 +3039,28 @@ static void set_paint(struct app *a)
     y += 36;
     char line[160];
     if (a->rem.n)
-        snprintf(line, sizeof(line), "Your reminders (%d; x deletes one). A new one: in the programme guide (G), open a programme, then Remind me.", a->rem.n);
+        snprintf(line, sizeof(line), tr("Your reminders (%d; x deletes one). A new one: in the programme guide (G), open a programme, then Remind me."), a->rem.n);
     else
-        snprintf(line, sizeof(line), "No reminder waits. Set one in the programme guide (G): open a programme, then Remind me.");
+        snprintf(line, sizeof(line), tr("No reminder waits. Set one in the programme guide (G): open a programme, then Remind me."));
     wlwin_text_small(w, x, y, line, 0.8, lm_theme.text_dim, tw);
     y += 22;
     if (a->rem.n)
         y = set_reminders(a, x, y, tw);
     y += 8;
-    wlwin_text_bold(w, x, y, "Picture quality", 1, lm_theme.text_bright, tw);
+    wlwin_text_bold(w, x, y, tr("Picture quality"), 1, lm_theme.text_bright, tw);
     y += 22;
-    wlwin_text_small(w, x, y, "Of the channels that offer several (ERR's and many others):", 0.85, lm_theme.text_dim, tw);
+    wlwin_text_small(w, x, y, tr("Of the channels that offer several (ERR's and many others):"), 0.85, lm_theme.text_dim, tw);
     y += 22;
-    static const char *const qlab[2] = { "The best", "The lightest" };
+    static const char *const qlab[2] = { N_("The best"), N_("The lightest") };
     static const int qval[2] = { SET_BEST, SET_LIGHT };
     set_pills(a, x, &y, x + tw, qlab, qval, 2, a->conf.high ? SET_BEST : SET_LIGHT);
     y += 40;
-    wlwin_text_bold(w, x, y, "Subtitles", 1, lm_theme.text_bright, tw);
+    wlwin_text_bold(w, x, y, tr("Subtitles"), 1, lm_theme.text_bright, tw);
     y += 22;
-    wlwin_text_small(w, x, y, "When the channel sends them (ERR's: Estonian, sometimes Russian). C switches them while you watch.", 0.85, lm_theme.text_dim,
+    wlwin_text_small(w, x, y, tr("When the channel sends them (ERR's: Estonian, sometimes Russian). C switches them while you watch."), 0.85, lm_theme.text_dim,
                      tw);
     y += 22;
-    static const char *const slab[4] = { "Off", "Estonian", "Russian", "English" };
+    static const char *const slab[4] = { N_("Off"), N_("Estonian"), N_("Russian"), N_("English") };
     static const int sval[4] = { SET_SUB - 0, SET_SUB - 1, SET_SUB - 2, SET_SUB - 3 };
     int son = SET_SUB - 0;
     for (int k = 1; k < 4; k++)
@@ -3067,16 +3068,16 @@ static void set_paint(struct app *a)
             son = SET_SUB - k;
     set_pills(a, x, &y, x + tw, slab, sval, 4, son);
     y += 40;
-    wlwin_text_bold(w, x, y, "Channels that did not play", 1, lm_theme.text_bright, tw);
+    wlwin_text_bold(w, x, y, tr("Channels that did not play"), 1, lm_theme.text_bright, tw);
     y += 22;
     int nb = tvbroken_count(&a->broken, (int64_t)time(NULL));
-    snprintf(line, sizeof(line), "In the world's lists, for %d days (%d now). Favourites stay.", TVBROKEN_DAYS, nb);
+    snprintf(line, sizeof(line), tr("In the world's lists, for %d days (%d now). Favourites stay."), TVBROKEN_DAYS, nb);
     wlwin_text_small(w, x, y, line, 0.85, lm_theme.text_dim, tw);
     y += 22;
-    static const char *const blab[2] = { "Hide them", "Show them" };
+    static const char *const blab[2] = { N_("Hide them"), N_("Show them") };
     static const int bval[2] = { SET_HIDE, SET_SHOW };
     set_pills(a, x, &y, x + tw, blab, bval, 2, a->conf.show_broken ? SET_SHOW : SET_HIDE);
-    const char *label[1] = { "Close" };
+    const char *label[1] = { N_("Close") };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(w, &c, label, 1, colour, a->set_hover, a->set_down, lm_theme.on_colour);
 }
@@ -3130,14 +3131,14 @@ static void toggle_hidden(struct app *a)
 {
     int nb = tvbroken_count(&a->broken, (int64_t)time(NULL));
     if (!nb && !a->conf.show_broken) {
-        osd(a, "No channel is hidden");
+        osd(a, tr("No channel is hidden"));
         return;
     }
     set_show_broken(a, !a->conf.show_broken);
     if (a->conf.show_broken)
-        osd(a, "Channels that did not play are shown (%d)", nb);
+        osd(a, tr("Channels that did not play are shown (%d)"), nb);
     else
-        osd(a, "Channels that did not play are hidden (%d)", nb);
+        osd(a, tr("Channels that did not play are hidden (%d)"), nb);
 }
 
 static void set_choose(struct app *a, int v)
@@ -3147,7 +3148,7 @@ static void set_choose(struct app *a, int v)
     } else if (v <= SET_DEL) {                              /* a reminder deleted */
         int i = SET_DEL - v;
         if (i < a->rem.n) {
-            osd(a, "No reminder for %s", a->rem.v[i].title);
+            osd(a, tr("No reminder for %s"), a->rem.v[i].title);
             tvremind_remove(&a->rem, i);
             tvremind_save(&a->rem);
             a->set_over = -1;
@@ -3293,7 +3294,7 @@ static void write_dump(struct app *a)
         row_rect(a, k, &x, &y, &rw, &rh);
         if (a->vis[k] < 0) {
             fprintf(f, "head %d %d %d %d %d open=%d", k, x, y, rw, rh, a->query[a->tab][0] || a->filter[a->tab] || group_closed_at(a, row_head(a, k)) < 0);
-            dump_word(f, "name", row_head(a, k)[0] ? row_head(a, k) : "Other");
+            dump_word(f, "name", row_head(a, k)[0] ? row_head(a, k) : tr("Other"));
             fputc('\n', f);
             continue;
         }
@@ -3457,17 +3458,18 @@ static void open_menu(struct app *a, const struct tv_channel *c)
     bool fav = c && is_fav(a, c->url);
     const struct tv_channel *p = playing(a);
     bool this_plays = c && p && !strcmp(p->url, c->url) && (a->ps != PS_IDLE || a->retry_at);
-    char snd[120] = "Sound: the channel's own", buf[64];
+    char snd[120], buf[64];
+    snprintf(snd, sizeof(snd), "%s", tr("Sound: the channel's own"));
     if (a->nsnd > 1 && a->snd_cur >= 0 && a->snd_cur < a->nsnd)
-        snprintf(snd, sizeof(snd), "Sound: %s (click: next of %d)", sound_name(&a->snd[a->snd_cur], a->snd_cur, buf, sizeof(buf)), a->nsnd);
+        snprintf(snd, sizeof(snd), tr("Sound: %s (click: next of %d)"), sound_name(&a->snd[a->snd_cur], a->snd_cur, buf, sizeof(buf)), a->nsnd);
     int fi = c ? tvlist_find_url(&a->list[TAB_FAV], c->url) : -1;
     char grp[80];
-    snprintf(grp, sizeof(grp), "Favourite group: %s...", fi >= 0 && a->list[TAB_FAV].v[fi].folder[0] ? a->list[TAB_FAV].v[fi].folder : "none");
-    size_t o = (size_t)snprintf(m, sizeof(m), "%s%s\n%s%s\n%s%s", c ? "" : "~", this_plays ? "Stop" : "Play", c ? "" : "~",
-                                fav ? "Remove from the favourites" : "Add to the favourites", c ? "" : "~", grp);
-    snprintf(m + o, sizeof(m) - o, "\n%sCopy the address\nQuality: %s\n%s%s\nSubtitles: %s (click: next)\n%s\nSettings...", c ? "" : "~",
-             a->conf.high ? "best (click: lightest)" : "lightest (click: best)", a->nsnd > 1 ? "" : "~", snd, a->conf.subs[0] ? lang_name(a->conf.subs) : "off",
-             a->fullscreen ? "Leave full screen" : "Full screen");
+    snprintf(grp, sizeof(grp), tr("Favourite group: %s..."), fi >= 0 && a->list[TAB_FAV].v[fi].folder[0] ? a->list[TAB_FAV].v[fi].folder : tr("none"));
+    size_t o = (size_t)snprintf(m, sizeof(m), "%s%s\n%s%s\n%s%s", c ? "" : "~", this_plays ? tr("Stop") : tr("Play"), c ? "" : "~",
+                                fav ? tr("Remove from the favourites") : tr("Add to the favourites"), c ? "" : "~", grp);
+    snprintf(m + o, sizeof(m) - o, tr("\n%sCopy the address\nQuality: %s\n%s%s\nSubtitles: %s (click: next)\n%s\nSettings..."), c ? "" : "~",
+             a->conf.high ? tr("best (click: lightest)") : tr("lightest (click: best)"), a->nsnd > 1 ? "" : "~", snd, a->conf.subs[0] ? lang_name(a->conf.subs) : tr("off"),
+             a->fullscreen ? tr("Leave full screen") : tr("Full screen"));
     wlwin_menu(&a->win, m);
 }
 
@@ -3545,7 +3547,7 @@ static void menu_event(struct wlwin *w, int index)
     case M_COPY:
         if (c) {
             wlclip_copy(&a->clip, c->url);
-            osd(a, "The address is on the clipboard");
+            osd(a, tr("The address is on the clipboard"));
         }
         break;
     case M_QUALITY: set_quality(a, !a->conf.high); break;
@@ -3893,7 +3895,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (a->hidden_hit.w && a->px >= a->hidden_hit.x && a->px < a->hidden_hit.x + a->hidden_hit.w && a->py >= a->hidden_hit.y &&
             a->py < a->hidden_hit.y + a->hidden_hit.h) {
             set_show_broken(a, true);                       /* "N that did not play are hidden. Show them" */
-            osd(a, "Channels that did not play are shown (Settings hides them again)");
+            osd(a, tr("Channels that did not play are shown (Settings hides them again)"));
             return;
         }
         if (on_volume(a, a->px, a->py)) {

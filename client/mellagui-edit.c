@@ -630,11 +630,11 @@ static void set_title(struct app *a)
             first[k] = 0;
         }
         snprintf(t, sizeof(t), tr("%s - Note"), first[0] ? first : tr("New note"));
-        WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+        wlwin_set_title(&a->win, t);
         return;
     }
     snprintf(t, sizeof(t), "%s%s - %s", a->modified ? "* " : "", a->path[0] ? base : tr("untitled"), a->preview ? tr("Preview") : tr("Editor"));
-    WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = t });
+    wlwin_set_title(&a->win, t);
 }
 
 static bool do_save(struct app *a, const char *path)

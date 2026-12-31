@@ -49,6 +49,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define NOTE_LO 36                  /* the keys shown: C2 .. C7, a keyboard of 61 */
 #define NOTE_HI 96
@@ -541,7 +542,7 @@ static void list_fill(struct app *a, int kind)
     int n = a->font ? sf2_preset_ids(a->font, ids, 1024) : 0;
     a->w_nlist = 0;
     if (kind == 0) {
-        snprintf(a->w_list_name[0], sizeof(a->w_list_name[0]), "Built-in kit");
+        snprintf(a->w_list_name[0], sizeof(a->w_list_name[0]), tr("Built-in kit"));
         a->w_list_prog[a->w_nlist++] = SCORE_DRUMS;
     }
     for (int i = 0; i < n && a->w_nlist < 128; i++) {
@@ -639,7 +640,7 @@ static void midi_scan(struct app *a, struct midi_dev *dev)
         if (dev[i].fd >= 0 && access(dev[i].path, F_OK) != 0)
             midi_drop(a, &dev[i]);
     if (one && *one) {
-        midi_open(dev, one, "test input");
+        midi_open(dev, one, tr("test input"));
         return;
     }
     DIR *d = opendir("/dev/snd");
@@ -650,7 +651,8 @@ static void midi_scan(struct app *a, struct midi_dev *dev)
         int card, num;
         if (sscanf(de->d_name, "midiC%dD%d", &card, &num) != 2)
             continue;
-        char path[256], idf[64], name[48] = "MIDI keyboard";
+        char path[256], idf[64], name[48];
+        snprintf(name, sizeof(name), "%s", tr("MIDI keyboard"));
         snprintf(path, sizeof(path), "/dev/snd/midiC%dD%d", card, num);
         snprintf(idf, sizeof(idf), "/proc/asound/card%d/id", card);
         FILE *f = fopen(idf, "r");
@@ -774,7 +776,7 @@ static void *audio_main(void *arg)
         if (out < 0 && !silent) {
             pthread_mutex_lock(&a->lock);
             if (!a->sound_err[0]) {
-                snprintf(a->sound_err, sizeof(a->sound_err), "No sound: pw-cat, paplay or aplay is needed");
+                snprintf(a->sound_err, sizeof(a->sound_err), tr("No sound: pw-cat, paplay or aplay is needed"));
                 changed = true;
             }
             pthread_mutex_unlock(&a->lock);
@@ -1035,10 +1037,10 @@ static int voice_cat(int id) { return id == -4 || (id >= 128 && id < 256) ? CAT_
 static const char *voice_name(const struct app *a, int id)
 {
     if (id == -4)
-        return "Synth Drum Kit";
-    static const char *const own[SOUNDLAB_SLOTS] = { "My sound 1", "My sound 2", "My sound 3", "My sound 4" };
+        return tr("Synth Drum Kit");
+    static const char *const own[SOUNDLAB_SLOTS] = { N_("My sound 1"), N_("My sound 2"), N_("My sound 3"), N_("My sound 4") };
     if (id == VOICE_LAB)
-        return "Sound Lab";
+        return tr("Sound Lab");
     if (id <= VOICE_USER)
         return own[VOICE_USER - id];
     if (id < 0)
@@ -1156,7 +1158,7 @@ static const char *trans_tip(const struct app *a, int id)
 {
     if (a->writing)
         return writer_tip(id);
-    return id == WR_BEGIN ? "Start the song again (Backspace)" : id == WR_PLAY ? "Start or pause the song (Enter)" : id == WR_REC ? "Open the note writer, to record what you play" : NULL;
+    return id == WR_BEGIN ? tr("Start the song again (Backspace)") : id == WR_PLAY ? tr("Start or pause the song (Enter)") : id == WR_REC ? tr("Open the note writer, to record what you play") : NULL;
 }
 
 static bool inside(struct rect r, double x, double y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
@@ -1390,6 +1392,7 @@ static int key_at(const struct app *a, double x, double y)
 
 static void label(struct wlwin *w, struct rect r, const char *s, uint32_t ink)
 {
+    s = tr(s);
     wlwin_text(w, r.x + (r.w - lm_font_text_width(s)) / 2, r.y + (r.h - LM_FONT_H) / 2, s, 1, ink, r.w);
 }
 
@@ -1425,14 +1428,14 @@ static void paint_card(struct app *a)
     char base[PATH_MAX];
     card_base(base, sizeof(base));
     int rows = wlpicker_fit(w->bh, 170);
-    wlcard_frame(w, &c, c.w, c.h, "Open a MIDI file", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, tr("Open a MIDI file"), lm_theme.accent, lm_theme.card, lm_theme.text_bright);
     wlwin_round_fill(w, c.x + WLCARD_PAD, c.y + 42, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
     wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 47, c.w - 2 * WLCARD_PAD - 16, a->pbuf, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
     if (rows)
         wlpicker_paint(w, &a->pk, base, a->pbuf, c.x + WLCARD_PAD, c.y + 76, c.w - 2 * WLCARD_PAD, rows, a->px, a->py, a->inside_win);
     if (a->perr[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 4, a->perr, 1, lm_theme.error, c.w - 2 * WLCARD_PAD - 220);
-    static const char *const labels[2] = { "Cancel", "Open" };
+    static const char *const labels[2] = { N_("Cancel"), N_("Open") };
     const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
     wlcard_buttons(w, &c, labels, 2, cols, wlcard_button_at(&c, 2, (int)a->px, (int)a->py), a->c_down, lm_theme.text_bright);
 }
@@ -1469,7 +1472,7 @@ static void use_song(struct app *a, struct song *s, int no)
             a->base = LM_CLAMP(rlo / 12 * 12, BASE_MIN, BASE_MAX);
         a->lesson.hands = a->midi_name[0] ? HANDS_BOTH : HANDS_RIGHT;     /* two hands want a real keyboard */
         if (rlo < 127 && (rhi > a->base + 28 || rlo < a->base) && !a->midi_name[0])
-            snprintf(a->note_msg, sizeof(a->note_msg), "The program plays the notes that are outside the computer keys");
+            snprintf(a->note_msg, sizeof(a->note_msg), tr("The program plays the notes that are outside the computer keys"));
         lesson_load(&a->lesson, &a->song);
     }
     pthread_mutex_unlock(&a->lock);
@@ -1559,7 +1562,7 @@ static void card_accept(struct app *a)
     struct stat st;
     a->win.redraw = true;
     if (!a->pbuf[0] || stat(path, &st) < 0 || !S_ISREG(st.st_mode))
-        snprintf(a->perr, sizeof(a->perr), "Pick a file");
+        snprintf(a->perr, sizeof(a->perr), tr("Pick a file"));
     else if (load_file(a, path))
         a->card = false;
 }
@@ -1648,318 +1651,318 @@ static void mouse_to(struct app *a, int note);
 
 static const char *const HP_WELCOME[] = {
     "# Synth",
-    "A keyboard instrument that teaches songs. Play it with the computer's keys, the pointer or a MIDI keyboard; choose a sound; learn a song "
+    N_("A keyboard instrument that teaches songs. Play it with the computer's keys, the pointer or a MIDI keyboard; choose a sound; learn a song "
     "while its notes fall onto the keys; look at the notes on a staff; make a sound of your own in the Sound Lab; or write a piece of music "
-    "yourself and save it as a MIDI file.",
+    "yourself and save it as a MIDI file."),
     "",
     "# What the window holds",
-    "- At the top the panel: the volume knob, the green display with the sounds or the songs, the buttons that choose what you play and how you learn.",
-    "- In the middle the falling notes of a song, or the staff when STAFF is on, or the staff you write on when WRITE is on.",
-    "- At the bottom the keyboard, C2 to C7, with the letters of the computer's keys on it, and a line of hints.",
+    N_("- At the top the panel: the volume knob, the green display with the sounds or the songs, the buttons that choose what you play and how you learn."),
+    N_("- In the middle the falling notes of a song, or the staff when STAFF is on, or the staff you write on when WRITE is on."),
+    N_("- At the bottom the keyboard, C2 to C7, with the letters of the computer's keys on it, and a line of hints."),
     "",
     "# Where to begin",
-    "- Press keys on the keyboard (Z, X, C ... and Q, W, E ...) or click the piano keys: you hear the sound at once.",
-    "- Press SONG, choose a song with - and + (or click it in the list), press START: the notes fall and you play them.",
-    "- Press WRITE and put your own notes on the staff.",
+    N_("- Press keys on the keyboard (Z, X, C ... and Q, W, E ...) or click the piano keys: you hear the sound at once."),
+    N_("- Press SONG, choose a song with - and + (or click it in the list), press START: the notes fall and you play them."),
+    N_("- Press WRITE and put your own notes on the staff."),
     "",
-    "Use the list at the left to read the other pages, or Left / Right. F1 opens this help and closes it again.",
+    N_("Use the list at the left to read the other pages, or Left / Right. F1 opens this help and closes it again."),
 };
 
 static const char *const HP_PLAY[] = {
     "# Playing",
     "# The computer's keys",
-    "Two rows of keys work like a piano keyboard. The letters are printed on the piano keys of the window, so you can see which key plays which note.",
-    "|Z X C V B N M|The white keys of the lower octave (C D E F G A B).",
-    "|S D G H J|The black keys between them.",
-    "|Q W E R T Y U I O P|The white keys of the upper octave, going on up to the next E.",
-    "|2 3 5 6 7 9 0|The black keys between those.",
-    "|Left / Right|The whole computer keyboard one octave down or up (the OCTAVE buttons do the same).",
-    "|Space|The sustain pedal: held notes go on sounding until you let go of it.",
+    N_("Two rows of keys work like a piano keyboard. The letters are printed on the piano keys of the window, so you can see which key plays which note."),
+    N_("|Z X C V B N M|The white keys of the lower octave (C D E F G A B)."),
+    N_("|S D G H J|The black keys between them."),
+    N_("|Q W E R T Y U I O P|The white keys of the upper octave, going on up to the next E."),
+    N_("|2 3 5 6 7 9 0|The black keys between those."),
+    N_("|Left / Right|The whole computer keyboard one octave down or up (the OCTAVE buttons do the same)."),
+    N_("|Space|The sustain pedal: held notes go on sounding until you let go of it."),
     "",
     "# The pointer",
-    "Click a piano key to play it. The lower on the key you press, the harder the note is struck. Keep the button down and move sideways to glide over the keys.",
+    N_("Click a piano key to play it. The lower on the key you press, the harder the note is struck. Keep the button down and move sideways to glide over the keys."),
     "",
     "# A MIDI keyboard",
-    "Plug it in at any time: the program looks for MIDI keyboards once a second and the bottom line says MIDI: and its name. Keys, how hard you play, the sustain "
-    "pedal, the modulation wheel and the pitch bend wheel all work. The drum channel (10) always plays drums.",
+    N_("Plug it in at any time: the program looks for MIDI keyboards once a second and the bottom line says MIDI: and its name. Keys, how hard you play, the sustain "
+    "pedal, the modulation wheel and the pitch bend wheel all work. The drum channel (10) always plays drums."),
     "",
     "# Hearing nothing?",
-    "The sound goes out through pw-cat (or paplay, or aplay), whichever the computer has. Look at the volume knob first, then at the computer's own volume.",
+    N_("The sound goes out through pw-cat (or paplay, or aplay), whichever the computer has. Look at the volume knob first, then at the computer's own volume."),
 };
 
 static const char *const HP_PANEL[] = {
     "# The panel",
-    "The panel is made of frames with buttons, like the panel of an instrument.",
+    N_("The panel is made of frames with buttons, like the panel of an instrument."),
     "",
     "# MASTER",
-    "- The knob is the volume: drag it up to make the sound louder, down to make it softer, or turn the mouse wheel over it.",
-    "- REVERB puts a little room around the sound. It is on when its lamp is lit.",
-    "- OCTAVE < > moves the computer's keys one octave down or up.",
+    N_("- The knob is the volume: drag it up to make the sound louder, down to make it softer, or turn the mouse wheel over it."),
+    N_("- REVERB puts a little room around the sound. It is on when its lamp is lit."),
+    N_("- OCTAVE < > moves the computer's keys one octave down or up."),
     "",
     "# The display",
-    "The green display shows the sound you are playing, the other sounds of its group, or the list of songs. The - and + buttons under it choose "
-    "what is being chosen now: the sound, a song after SONG, or the tempo after TEMPO. Up and Down on the computer do the same.",
+    N_("The green display shows the sound you are playing, the other sounds of its group, or the list of songs. The - and + buttons under it choose "
+    "what is being chosen now: the sound, a song after SONG, or the tempo after TEMPO. Up and Down on the computer do the same."),
     "",
     "# MODE, HAND, the song buttons, TEMPO",
-    "They are for learning songs and have a page of their own (Learning a song). STAFF shows the notes on a staff, STUDIO holds the Sound Lab and the "
-    "note writer. WORDS has a frame for the words of the song as it plays, and HELP one for this help.",
+    N_("They are for learning songs and have a page of their own (Learning a song). STAFF shows the notes on a staff, STUDIO holds the Sound Lab and the "
+    "note writer. WORDS has a frame for the words of the song as it plays, and HELP one for this help."),
     "",
     "# The words",
-    "WORDS opens a card that floats over the window: the line being sung is large and the words already sung are lit, the next lines follow below it. It works for songs from MIDI files that have words: lyric events (the ones the note writer saves) and karaoke files (.kar and .mid with a @KMIDI KARAOKE FILE mark or a track called Words; / and \\ start a new line). Drag the card by its title; Esc or Close puts it away. A song without words says so. The card cannot be open together with the writer or the Sound Lab.",
+    N_("WORDS opens a card that floats over the window: the line being sung is large and the words already sung are lit, the next lines follow below it. It works for songs from MIDI files that have words: lyric events (the ones the note writer saves) and karaoke files (.kar and .mid with a @KMIDI KARAOKE FILE mark or a track called Words; / and \\ start a new line). Drag the card by its title; Esc or Close puts it away. A song without words says so. The card cannot be open together with the writer or the Sound Lab."),
     "",
     "# Moving the frames",
-    "- Take a frame by its edge, beside the buttons, and drag it. It moves by 8 pixels at a time. Let it go on another frame and the two change places.",
-    "- Pull the lower edge of the panel to make it taller or shorter; it also grows by itself when a frame is carried down.",
-    "- The right button on the panel puts everything back as it was at first.",
-    "- A window too narrow for the layout shows the first layout. Your layout is kept.",
+    N_("- Take a frame by its edge, beside the buttons, and drag it. It moves by 8 pixels at a time. Let it go on another frame and the two change places."),
+    N_("- Pull the lower edge of the panel to make it taller or shorter; it also grows by itself when a frame is carried down."),
+    N_("- The right button on the panel puts everything back as it was at first."),
+    N_("- A window too narrow for the layout shows the first layout. Your layout is kept."),
 };
 
 static const char *const HP_SOUNDS[] = {
     "# Sounds",
-    "The buttons at the right of the panel are the sound groups: the sixteen families of General MIDI (piano, chromatic percussion, organ, guitar, bass, "
-    "strings and so on), DRUMS and SYNTH. Press a group and its sounds are shown on the display; click one. Press the group again for the next sound.",
+    N_("The buttons at the right of the panel are the sound groups: the sixteen families of General MIDI (piano, chromatic percussion, organ, guitar, bass, "
+    "strings and so on), DRUMS and SYNTH. Press a group and its sounds are shown on the display; click one. Press the group again for the next sound."),
     "",
     "# The program's own sounds (SYNTH)",
-    "- E-Piano, Piano and Organ are made by the program itself. They need nothing else.",
-    "- Sound Lab and My sound 1 to 4 are the sounds you make yourself (see the Sound Lab page).",
+    N_("- E-Piano, Piano and Organ are made by the program itself. They need nothing else."),
+    N_("- Sound Lab and My sound 1 to 4 are the sounds you make yourself (see the Sound Lab page)."),
     "",
     "# SoundFont: all the other sounds",
-    "With a SoundFont file (.sf2) every sound and every drum kit of the font is there, with the names the font gives them. The program looks for one in "
+    N_("With a SoundFont file (.sf2) every sound and every drum kit of the font is there, with the names the font gives them. The program looks for one in "
     "this order: the file named in the variable MELLAGUI_SYNTH_SF2 (none turns it off), ~/.local/share/soundfonts/*.sf2, and then FluidR3_GM, default or "
-    "TimGM6mb under /usr/share. No font comes with the program. Without one only the program's own sounds are there.",
+    "TimGM6mb under /usr/share. No font comes with the program. Without one only the program's own sounds are there."),
     "",
     "# Drums",
-    "Choose DRUMS and the computer's keys move to C2, where the drum kit sits. The bottom line then tells you the keys:",
-    "|Z|Kick drum.",
-    "|X|Snare drum.",
+    N_("Choose DRUMS and the computer's keys move to C2, where the drum kit sits. The bottom line then tells you the keys:"),
+    N_("|Z|Kick drum."),
+    N_("|X|Snare drum."),
     "|D|Clap.",
-    "|G|Closed hi-hat (it stops an open one).",
-    "|J|Open hi-hat.",
-    "|2|Crash cymbal.",
-    "|3|Ride cymbal.",
-    "While drums are chosen a song's own notes are played by the E-Piano, and a MIDI keyboard's drum pads (channel 10) always play the drum kit.",
+    N_("|G|Closed hi-hat (it stops an open one)."),
+    N_("|J|Open hi-hat."),
+    N_("|2|Crash cymbal."),
+    N_("|3|Ride cymbal."),
+    N_("While drums are chosen a song's own notes are played by the E-Piano, and a MIDI keyboard's drum pads (channel 10) always play the drum kit."),
 };
 
 static const char *const HP_LEARN[] = {
     "# Learning a song",
-    "Press SONG, choose a song and press START. The notes fall onto the keys: when a note reaches its key, that is the moment to play it.",
+    N_("Press SONG, choose a song and press START. The notes fall onto the keys: when a note reaches its key, that is the moment to play it."),
     "",
     "# MODE",
-    "|LISTEN|The program plays the song for you while you watch the notes and the keys.",
-    "|WAIT|The song stands still until you press the right keys. Nothing is missed, you learn at your own pace. The metronome stops while it waits.",
-    "|PLAY|The song goes on at its own speed. A key pressed within a quarter of a second of its note counts as right; the display counts RIGHT, MISSED and WRONG notes and says DONE! at the end.",
+    N_("|LISTEN|The program plays the song for you while you watch the notes and the keys."),
+    N_("|WAIT|The song stands still until you press the right keys. Nothing is missed, you learn at your own pace. The metronome stops while it waits."),
+    N_("|PLAY|The song goes on at its own speed. A key pressed within a quarter of a second of its note counts as right; the display counts RIGHT, MISSED and WRONG notes and says DONE! at the end."),
     "",
     "# HAND",
-    "BOTH, RIGHT or LEFT chooses the hand you want to play. The other hand is played for you. Without a MIDI keyboard RIGHT is chosen, because the "
-    "computer's keys reach only a few octaves.",
+    N_("BOTH, RIGHT or LEFT chooses the hand you want to play. The other hand is played for you. Without a MIDI keyboard RIGHT is chosen, because the "
+    "computer's keys reach only a few octaves."),
     "",
     "# The buttons",
-    "|The play button|The triangle under the display starts the song and stops it where it is (Enter); the bar and triangle beside it start the song again (Backspace). The red disc opens the note writer.",
-    "|RESTART|Back to the beginning (Backspace).",
-    "|TEMPO|Then - and + change the speed, from 30 to 150 percent of the song's own. Slow a hard place down and bring it up again.",
-    "|BAND|A MIDI file may have many sounds (piano, bass, strings, drums). With a SoundFont, BAND lets the song play as its file has it: every part in its own sound and the drums too. The lamp is on when the file has more than one sound. Off, everything the program plays uses the sound you chose. A file with one sound always uses yours.",
-    "|AUTO|The backing plays by itself. Press AUTO, then hold a chord with your left hand: the keys of the lowest octave (with the computer's keys the bottom row Z S X D C ...; with a MIDI keyboard the keys under middle C) are not notes but the chord. One key is a major chord; two keys a third apart a minor or major one (C and E flat: C minor); three or four keys any chord, also turned over (E G C is C major). The drums, the bass and the chords then play on in time with the tempo (the TEMPO button); STYLE picks rock, disco, waltz, bossa, shuffle or ballad. Let the keys go and it goes on for one more bar, then stops. The bass and the chords need a SoundFont. It is off while you write notes or learn a song.",
-    "|LOOP|The first click marks A where the song is, the second marks B and plays A to B over and over, the third switches it off.",
+    N_("|The play button|The triangle under the display starts the song and stops it where it is (Enter); the bar and triangle beside it start the song again (Backspace). The red disc opens the note writer."),
+    N_("|RESTART|Back to the beginning (Backspace)."),
+    N_("|TEMPO|Then - and + change the speed, from 30 to 150 percent of the song's own. Slow a hard place down and bring it up again."),
+    N_("|BAND|A MIDI file may have many sounds (piano, bass, strings, drums). With a SoundFont, BAND lets the song play as its file has it: every part in its own sound and the drums too. The lamp is on when the file has more than one sound. Off, everything the program plays uses the sound you chose. A file with one sound always uses yours."),
+    N_("|AUTO|The backing plays by itself. Press AUTO, then hold a chord with your left hand: the keys of the lowest octave (with the computer's keys the bottom row Z S X D C ...; with a MIDI keyboard the keys under middle C) are not notes but the chord. One key is a major chord; two keys a third apart a minor or major one (C and E flat: C minor); three or four keys any chord, also turned over (E G C is C major). The drums, the bass and the chords then play on in time with the tempo (the TEMPO button); STYLE picks rock, disco, waltz, bossa, shuffle or ballad. Let the keys go and it goes on for one more bar, then stops. The bass and the chords need a SoundFont. It is off while you write notes or learn a song."),
+    N_("|LOOP|The first click marks A where the song is, the second marks B and plays A to B over and over, the third switches it off."),
     "",
     "# Notes outside your keys",
-    "A song may have notes higher or lower than your keys reach. The program plays those for you, so the song always sounds whole.",
+    N_("A song may have notes higher or lower than your keys reach. The program plays those for you, so the song always sounds whole."),
 };
 
 static const char *const HP_SONGS[] = {
     "# Songs and MIDI files",
     "# The list",
-    "SONG shows the songs on the display. Click one, or choose it with - and + (the list has a scroll bar). First come the songs that are built in: pieces "
+    N_("SONG shows the songs on the display. Click one, or choose it with - and + (the list has a scroll bar). First come the songs that are built in: pieces "
     "that are in the public domain, and four practice pieces the program has of its own. After them come your own MIDI files, and last two lines: "
-    "Open a MIDI file... and No song (free play).",
+    "Open a MIDI file... and No song (free play)."),
     "",
     "# Your own MIDI files",
-    "- Put .mid and .kar (karaoke) files in the folder ~/Music/Synth. They are listed after the built-in songs. The folder is read when the program starts and when the list opens.",
-    "- Open a MIDI file... opens a card where you can find a file anywhere. The same works from the command line: mellagui-synth FILE.mid (or FILE.kar).",
-    "- Standard MIDI files of type 0 and 1 are read. A file with two tracks that have notes is taken as two hands (one for each hand), otherwise "
-    "the notes are divided at middle C. The drum channel is left out.",
-    "- A piece you write here and save also ends up in this folder (see Writing notes).",
+    N_("- Put .mid and .kar (karaoke) files in the folder ~/Music/Synth. They are listed after the built-in songs. The folder is read when the program starts and when the list opens."),
+    N_("- Open a MIDI file... opens a card where you can find a file anywhere. The same works from the command line: mellagui-synth FILE.mid (or FILE.kar)."),
+    N_("- Standard MIDI files of type 0 and 1 are read. A file with two tracks that have notes is taken as two hands (one for each hand), otherwise "
+    "the notes are divided at middle C. The drum channel is left out."),
+    N_("- A piece you write here and save also ends up in this folder (see Writing notes)."),
     "",
     "# Good to know",
-    "- The program carries no copyrighted songs. Take any song you want to learn as a MIDI file and put it in the folder.",
-    "- The beats and bars of a file are taken from its own tempo and time signature; the bar lines in the falling notes show them.",
+    N_("- The program carries no copyrighted songs. Take any song you want to learn as a MIDI file and put it in the folder."),
+    N_("- The beats and bars of a file are taken from its own tempo and time signature; the bar lines in the falling notes show them."),
 };
 
 static const char *const HP_STAFF[] = {
     "# The staff",
-    "STAFF (or F2) swaps the falling notes for notes on a staff, like printed music. The staff has both clefs and the time signature, and the notes "
-    "move left past a blue line: when a note reaches the line, that is the moment to play it.",
+    N_("STAFF (or F2) swaps the falling notes for notes on a staff, like printed music. The staff has both clefs and the time signature, and the notes "
+    "move left past a blue line: when a note reaches the line, that is the moment to play it."),
     "",
     "# What you see",
-    "- The right hand is blue, the left hand green.",
-    "- A note's look (whole, half, quarter, eighth...) comes from the beats of the song.",
-    "- Bar lines are drawn where the bars of the song begin.",
-    "- When no song is chosen, the keys you hold are shown left of the line, so you can see where the notes you play sit on the staff.",
+    N_("- The right hand is blue, the left hand green."),
+    N_("- A note's look (whole, half, quarter, eighth...) comes from the beats of the song."),
+    N_("- Bar lines are drawn where the bars of the song begin."),
+    N_("- When no song is chosen, the keys you hold are shown left of the line, so you can see where the notes you play sit on the staff."),
     "",
     "# Good to know",
-    "This view is for reading along; the staff you can change and write on is the one WRITE opens. STAFF stays on or off as you left it.",
+    N_("This view is for reading along; the staff you can change and write on is the one WRITE opens. STAFF stays on or off as you left it."),
 };
 
 static const char *const HP_CLICK[] = {
     "# Metronome and tempo",
-    "METRONOME (or Tab) makes a click on every beat; its lamp blinks along.",
+    N_("METRONOME (or Tab) makes a click on every beat; its lamp blinks along."),
     "",
     "# Without a song",
-    "Four clicks to the bar at the speed of the BPM number on the TEMPO button. Press TEMPO and then change the number with - and +, from 40 to 240.",
+    N_("Four clicks to the bar at the speed of the BPM number on the TEMPO button. Press TEMPO and then change the number with - and +, from 40 to 240."),
     "",
     "# With a song",
-    "The click follows the song's own beats and bars and a bar is counted in before the music starts. In WAIT mode the clicks stop while the song waits "
-    "for you and go on when you play the right keys.",
+    N_("The click follows the song's own beats and bars and a bar is counted in before the music starts. In WAIT mode the clicks stop while the song waits "
+    "for you and go on when you play the right keys."),
     "",
     "# Good to know",
-    "The metronome is never on when the program starts, even if you left it on.",
+    N_("The metronome is never on when the program starts, even if you left it on."),
 };
 
 static const char *const HP_LAB[] = {
     "# Sound Lab",
-    "Make a sound of your own. Open it with LAB (in the STUDIO frame) or with the Sound Lab line of the SYNTH group. The card floats over the window: "
-    "the piano keys and the window stay in use, so you can play while you turn the knobs. Esc closes it.",
+    N_("Make a sound of your own. Open it with LAB (in the STUDIO frame) or with the Sound Lab line of the SYNTH group. The card floats over the window: "
+    "the piano keys and the window stay in use, so you can play while you turn the knobs. Esc closes it."),
     "",
     "# The parts of the sound",
-    "|OSCILLATORS|Two tone makers. Each is a SINE, SAW, SQR (square), TRI (triangle) or NOISE. MIX sets how much of each, DETUNE how far apart they sound.",
-    "|FILTER|A low-pass filter: CUTOFF is the point above which the sound is cut away (low = dark, high = bright), RESO makes that point ring.",
-    "|Envelope|ADSR: Attack (how fast the sound comes), Decay, Sustain (the level it stays at while the key is held) and Release (how long it fades after "
-    "you let go). It is drawn on the card, and you can pull its points.",
-    "|LFO|A slow wobble. RATE is the speed, DEPTH how much, and LFO TO chooses what it moves: PITCH (vibrato) or FILTER (wah).",
-    "|ECHO|ECHO TIME is the gap between the repeats, REPEATS how many of them come.",
-    "|Scope|A little picture of the sound's wave, so that you can see what you did.",
+    N_("|OSCILLATORS|Two tone makers. Each is a SINE, SAW, SQR (square), TRI (triangle) or NOISE. MIX sets how much of each, DETUNE how far apart they sound."),
+    N_("|FILTER|A low-pass filter: CUTOFF is the point above which the sound is cut away (low = dark, high = bright), RESO makes that point ring."),
+    N_("|Envelope|ADSR: Attack (how fast the sound comes), Decay, Sustain (the level it stays at while the key is held) and Release (how long it fades after "
+    "you let go). It is drawn on the card, and you can pull its points."),
+    N_("|LFO|A slow wobble. RATE is the speed, DEPTH how much, and LFO TO chooses what it moves: PITCH (vibrato) or FILTER (wah)."),
+    N_("|ECHO|ECHO TIME is the gap between the repeats, REPEATS how many of them come."),
+    N_("|Scope|A little picture of the sound's wave, so that you can see what you did."),
     "",
     "# Presets and your own places",
-    "BASS, LEAD, PAD and ORGAN are good places to start. SAVE puts your sound in one of four places of your own. They appear in the SYNTH group as My "
-    "sound 1 to 4 and are kept when you close the program.",
+    N_("BASS, LEAD, PAD and ORGAN are good places to start. SAVE puts your sound in one of four places of your own. They appear in the SYNTH group as My "
+    "sound 1 to 4 and are kept when you close the program."),
 };
 
 static const char *const HP_WRITE[] = {
     "# Writing notes",
-    "WRITE (in the STUDIO frame) turns the staff into a sheet you write on. A card with the tools floats over the window; the piano keys stay in use.",
+    N_("WRITE (in the STUDIO frame) turns the staff into a sheet you write on. A card with the tools floats over the window; the piano keys stay in use."),
     "",
     "# Putting notes in",
-    "- Press computer keys or the keys of a MIDI keyboard. Keys pressed together make a chord. Each note is put where the blue line stands, and the line moves on by the length of the note.",
-    "- Or click on the staff: the note sounds. Keep the button down and move up or down to find another note; each one you pass is heard. The note is written when you let go.",
-    "- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and sideways to move it in time (a sixteenth at a time), and let go; a click that moves nothing selects the note (and what starts with it), then DELETE, SEMI UP, SLUR and the rest work on it, and PART gives it to the next part; pulling a note over to the other staff gives it the other hand; while a note (a new one too) or a selection is held eight squares show at the right edge of the staff, and letting go on one gives it to that part (and changes nothing else); with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away.",
+    N_("- Press computer keys or the keys of a MIDI keyboard. Keys pressed together make a chord. Each note is put where the blue line stands, and the line moves on by the length of the note."),
+    N_("- Or click on the staff: the note sounds. Keep the button down and move up or down to find another note; each one you pass is heard. The note is written when you let go."),
+    N_("- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and sideways to move it in time (a sixteenth at a time), and let go; a click that moves nothing selects the note (and what starts with it), then DELETE, SEMI UP, SLUR and the rest work on it, and PART gives it to the next part; pulling a note over to the other staff gives it the other hand; while a note (a new one too) or a selection is held eight squares show at the right edge of the staff, and letting go on one gives it to that part (and changes nothing else); with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away."),
     "",
     "# The tools",
-    "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened. An opened file also brings back each channel's volume and pan, its changes of sound (as sound changes), the changes of meter and tempo at bar lines (a tempo that moves inside a bar is rounded to the bar), the pedal track and the drums.",
-    "|VOICE|Up to four parts in one hand: write the upper one as VOICE 1 (stems up), then press VOICE - the blue line goes back to the start of the bar - and write VOICE 2 (stems down); VOICE 3 and 4 are one more of each (a head that meets another one is moved aside; the third and fourth have rests of their own, drawn above and below the first two). With notes selected VOICE moves them to the next voice. A MIDI file does not keep the voices.",
-    "|REC and SNAP|REC records what you play on the computer keys, the mouse keyboard or a MIDI keyboard: a bar of clicks at the tempo of the METER row (set it first), then every note goes on the staff from the blue line, in time. SNAP is the grid the starts and ends are rounded to (1/4, 1/8, 1/16 or 1/8 triplets); choose a coarse one if you play loosely. PLAY (it reads STOP) or REC ends it and one UNDO takes the whole take back.",
-    "|TEXT|Words and chord names. Type them in the TEXT field: LYRICS puts the words under the notes of the right hand from the blue line, one to each place a note starts (a dash at the end of a word is a syllable that goes on, _ skips a note); CHORDS puts the names over the bars, one to a bar (C Am F G7). NO TEXT takes away those of the selection, or all. They are kept in the saved MIDI file (lyric events, and chords as text events starting with chord:) and in the XML, but moving, cutting or pasting notes does not move them.",
-    "|LENGTH|1, 1/2, 1/4, 1/8, 1/16 and DOT (a dot makes the note half as long again). TRIPLET makes the next notes triplet notes: three of them take the time of two, and a 3 is drawn over them. Long notes that cross a bar line are shown as tied notes.",
-    "|REST|Leaves a gap as long as the chosen length. Gaps are drawn as rests.",
-    "|PITCH|NATURAL, SHARP or FLAT for the next note you click on the staff.",
-    "|HAND|AUTO puts notes below middle C in the left hand and the others in the right; or choose RIGHT, LEFT or PEDAL STAFF: a third staff (a bass clef) under the others, for an organ pedal. It shows while it is chosen and when the piece has notes in it; a song plays it as the left hand and the STAFF view of the lesson shows it as a third staff, MIDI keeps it as a third track and MusicXML as a third staff.",
-    "|JUMPS|SEGNO and CODA stand at the start of the bar of the blue line; FINE, D.C., D.S. and TO CODA at its end. After D.C. (back to the start) or D.S. (back to the segno) the piece is played once more without the repeats, to FINE, or to TO CODA and on from the CODA. Press again to take a sign away.",
-    "|TEMPO|RIT. and ACCEL. slow down or speed up from the bar of the blue line over two bars, or, with notes selected, over the bars of the selection from its first bar on (the tempo at the end is a quarter lower, or a third higher: change it with - and + at that bar). The tempo glides, bar by bar, in playing and in MIDI files.",
-    "|SYMBOLS|FERMATA (a hold sign, the note sounds half as long again), TRILL (alternates with the note above), MORDENT (the note, the one below, the note), TURN (the note above, the note, the one below, the note), and on the MORE row INV. MORDENT (the note, the one above, the note), INV. TURN (the note below, the note, the one above, the note), TREMOLO (the note struck again and again) ARPEGGIO (the notes of a chord struck one after the other, lowest first) and GLISS. (a quick run to the next note of the part, with a line between the heads); a note has one of the trill / mordent / turn / tremolo kinds, an arpeggio goes with any) and GRACE (a small note before the beat that takes no time: the blue line does not move) work like STACCATO: for the notes written next and for the selected ones.",
-    "|SPANS|Select notes of one hand (Shift+drag), then SLUR draws a curve over them, CRESC. a hairpin that opens (they get louder) and DIM. one that closes. Press again on the same notes to take it away; with nothing selected it takes away those at the blue line.",
-    "|Part sounds|A part can be a DRUM KIT (the DRUM KIT button of the sound chooser, or the sound arrows before the keyboard sound; with a SoundFont the chooser lists the program's own kit and the font's kits: Standard, Room, Power, Electronic, TR-808, Jazz, Brush, Orchestra; a kit sounds as you point at it): its keys are drums, the notes are drawn with crosses, MIDI keeps them on channel 10 (a change of kit in the middle too, the program's own kit as bank 127) and an opened MIDI file brings its drums in as such a part). VARIATIONS are the font's other banks (Detuned EP, Church Organ 2 ...). ALL PARTS in the chooser gives the sound you pick to every part that has notes.",
-    "|MIX|VOLUME - / + set how loud the part is next to the others (the notes are struck so much softer; MIDI files get it as the channel volume); PAN < / > move it between the left and the right speaker (heard with the BAND button on and a part of its own sound; MIDI files get it as the channel's pan). Press the name to go back to full volume or the centre.",
-    "|Choosing a sound|Press the name of the part's sound: the card shows the 16 General MIDI groups (and KEYBOARD, the sound chosen on the keyboard, and DRUM KIT); press a group to see its eight sounds, then a sound. BACK or Esc goes a step back. The arrows at its sides still step through the sounds one by one.",
-    "|SOUND CHANGE|Puts a change of the part's sound at the blue line: from there on (to the next change) the part sounds as another instrument; its name is written under the staff. While the line stands on a change the sound arrows change that one. Press the button again to take it away. All of these can be undone. A MIDI file you open does not bring volume, pan or its mid-piece sound changes back (it makes a part for each sound).",
-    "|The card|The lower edge of this card has a grip: pull it to show more rows, or fewer. A tip over a button is wrapped to fit the card.",
-    "|EDIT|DELETE takes away the last notes before the blue line (or the selection), UNDO and REDO go back and forth, < and > move the line.",
-    "|METER|4/4, 3/4, 2/4, 6/8 or 3/8, and the tempo with - and +: from the bar of the blue line on. Put the blue line in another bar and the signature or the tempo changes there (shown in orange on the staff); notes stay where they are and are tied over the new bar lines. In the first bar it is the whole piece.",
-    "|BARS|ADD BAR puts an empty bar at the blue line and moves all after it on; CUT BAR takes the bar out. |: marks where a repeated part starts and :| where it ends (the end of the bar of the blue line); 1. and 2. are the first and second ending (the first is played once, the repeat skips it). Press a sign again to take it away; CLEAR SIGNS takes away all signs and changes at this bar. PLAY, the lesson and MIDI files play the piece with its repeats; MusicXML keeps the signs.",
-    "|TRANSPOSE|ALL SEMI -/+ and ALL OCT -/+ move the whole piece, nothing needs to be selected.",
-    "|Carrying|Shift+drag selects notes. Take one of the selected notes with the mouse and drag: all of them move, in time by a sixteenth and in pitch by the lines you go up or down; the shaded stretch shows where they land. UNDO puts them back. Ctrl+drag on a note pulls its end (over bar lines too).",
+    N_("|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened. An opened file also brings back each channel's volume and pan, its changes of sound (as sound changes), the changes of meter and tempo at bar lines (a tempo that moves inside a bar is rounded to the bar), the pedal track and the drums."),
+    N_("|VOICE|Up to four parts in one hand: write the upper one as VOICE 1 (stems up), then press VOICE - the blue line goes back to the start of the bar - and write VOICE 2 (stems down); VOICE 3 and 4 are one more of each (a head that meets another one is moved aside; the third and fourth have rests of their own, drawn above and below the first two). With notes selected VOICE moves them to the next voice. A MIDI file does not keep the voices."),
+    N_("|REC and SNAP|REC records what you play on the computer keys, the mouse keyboard or a MIDI keyboard: a bar of clicks at the tempo of the METER row (set it first), then every note goes on the staff from the blue line, in time. SNAP is the grid the starts and ends are rounded to (1/4, 1/8, 1/16 or 1/8 triplets); choose a coarse one if you play loosely. PLAY (it reads STOP) or REC ends it and one UNDO takes the whole take back."),
+    N_("|TEXT|Words and chord names. Type them in the TEXT field: LYRICS puts the words under the notes of the right hand from the blue line, one to each place a note starts (a dash at the end of a word is a syllable that goes on, _ skips a note); CHORDS puts the names over the bars, one to a bar (C Am F G7). NO TEXT takes away those of the selection, or all. They are kept in the saved MIDI file (lyric events, and chords as text events starting with chord:) and in the XML, but moving, cutting or pasting notes does not move them."),
+    N_("|LENGTH|1, 1/2, 1/4, 1/8, 1/16 and DOT (a dot makes the note half as long again). TRIPLET makes the next notes triplet notes: three of them take the time of two, and a 3 is drawn over them. Long notes that cross a bar line are shown as tied notes."),
+    N_("|REST|Leaves a gap as long as the chosen length. Gaps are drawn as rests."),
+    N_("|PITCH|NATURAL, SHARP or FLAT for the next note you click on the staff."),
+    N_("|HAND|AUTO puts notes below middle C in the left hand and the others in the right; or choose RIGHT, LEFT or PEDAL STAFF: a third staff (a bass clef) under the others, for an organ pedal. It shows while it is chosen and when the piece has notes in it; a song plays it as the left hand and the STAFF view of the lesson shows it as a third staff, MIDI keeps it as a third track and MusicXML as a third staff."),
+    N_("|JUMPS|SEGNO and CODA stand at the start of the bar of the blue line; FINE, D.C., D.S. and TO CODA at its end. After D.C. (back to the start) or D.S. (back to the segno) the piece is played once more without the repeats, to FINE, or to TO CODA and on from the CODA. Press again to take a sign away."),
+    N_("|TEMPO|RIT. and ACCEL. slow down or speed up from the bar of the blue line over two bars, or, with notes selected, over the bars of the selection from its first bar on (the tempo at the end is a quarter lower, or a third higher: change it with - and + at that bar). The tempo glides, bar by bar, in playing and in MIDI files."),
+    N_("|SYMBOLS|FERMATA (a hold sign, the note sounds half as long again), TRILL (alternates with the note above), MORDENT (the note, the one below, the note), TURN (the note above, the note, the one below, the note), and on the MORE row INV. MORDENT (the note, the one above, the note), INV. TURN (the note below, the note, the one above, the note), TREMOLO (the note struck again and again) ARPEGGIO (the notes of a chord struck one after the other, lowest first) and GLISS. (a quick run to the next note of the part, with a line between the heads); a note has one of the trill / mordent / turn / tremolo kinds, an arpeggio goes with any) and GRACE (a small note before the beat that takes no time: the blue line does not move) work like STACCATO: for the notes written next and for the selected ones."),
+    N_("|SPANS|Select notes of one hand (Shift+drag), then SLUR draws a curve over them, CRESC. a hairpin that opens (they get louder) and DIM. one that closes. Press again on the same notes to take it away; with nothing selected it takes away those at the blue line."),
+    N_("|Part sounds|A part can be a DRUM KIT (the DRUM KIT button of the sound chooser, or the sound arrows before the keyboard sound; with a SoundFont the chooser lists the program's own kit and the font's kits: Standard, Room, Power, Electronic, TR-808, Jazz, Brush, Orchestra; a kit sounds as you point at it): its keys are drums, the notes are drawn with crosses, MIDI keeps them on channel 10 (a change of kit in the middle too, the program's own kit as bank 127) and an opened MIDI file brings its drums in as such a part). VARIATIONS are the font's other banks (Detuned EP, Church Organ 2 ...). ALL PARTS in the chooser gives the sound you pick to every part that has notes."),
+    N_("|MIX|VOLUME - / + set how loud the part is next to the others (the notes are struck so much softer; MIDI files get it as the channel volume); PAN < / > move it between the left and the right speaker (heard with the BAND button on and a part of its own sound; MIDI files get it as the channel's pan). Press the name to go back to full volume or the centre."),
+    N_("|Choosing a sound|Press the name of the part's sound: the card shows the 16 General MIDI groups (and KEYBOARD, the sound chosen on the keyboard, and DRUM KIT); press a group to see its eight sounds, then a sound. BACK or Esc goes a step back. The arrows at its sides still step through the sounds one by one."),
+    N_("|SOUND CHANGE|Puts a change of the part's sound at the blue line: from there on (to the next change) the part sounds as another instrument; its name is written under the staff. While the line stands on a change the sound arrows change that one. Press the button again to take it away. All of these can be undone. A MIDI file you open does not bring volume, pan or its mid-piece sound changes back (it makes a part for each sound)."),
+    N_("|The card|The lower edge of this card has a grip: pull it to show more rows, or fewer. A tip over a button is wrapped to fit the card."),
+    N_("|EDIT|DELETE takes away the last notes before the blue line (or the selection), UNDO and REDO go back and forth, < and > move the line."),
+    N_("|METER|4/4, 3/4, 2/4, 6/8 or 3/8, and the tempo with - and +: from the bar of the blue line on. Put the blue line in another bar and the signature or the tempo changes there (shown in orange on the staff); notes stay where they are and are tied over the new bar lines. In the first bar it is the whole piece."),
+    N_("|BARS|ADD BAR puts an empty bar at the blue line and moves all after it on; CUT BAR takes the bar out. |: marks where a repeated part starts and :| where it ends (the end of the bar of the blue line); 1. and 2. are the first and second ending (the first is played once, the repeat skips it). Press a sign again to take it away; CLEAR SIGNS takes away all signs and changes at this bar. PLAY, the lesson and MIDI files play the piece with its repeats; MusicXML keeps the signs."),
+    N_("|TRANSPOSE|ALL SEMI -/+ and ALL OCT -/+ move the whole piece, nothing needs to be selected."),
+    N_("|Carrying|Shift+drag selects notes. Take one of the selected notes with the mouse and drag: all of them move, in time by a sixteenth and in pitch by the lines you go up or down; the shaded stretch shows where they land. UNDO puts them back. Ctrl+drag on a note pulls its end (over bar lines too)."),
     "",
     "# What the staff shows",
-    "Bars are numbered, eighths and sixteenths of a beat are joined by a beam, a note across a bar line is tied, and empty places are rests. A sign (sharp, flat or natural) holds to the end of the bar, as in printed music, so only a change of it is written.",
+    N_("Bars are numbered, eighths and sixteenths of a beat are joined by a beam, a note across a bar line is tied, and empty places are rests. A sign (sharp, flat or natural) holds to the end of the bar, as in printed music, so only a change of it is written."),
 };
 
 static const char *const HP_EDIT[] = {
     "# Editing, key and dynamics",
     "# The blue line",
-    "Drag the blue line (by its round knobs, or in the strip above the staff) to put it where the next note goes. Left and Right move it too.",
+    N_("Drag the blue line (by its round knobs, or in the strip above the staff) to put it where the next note goes. Left and Right move it too."),
     "",
     "# Selecting",
-    "Hold Shift and drag over the staff, or press Shift with Left / Right. ALL selects everything. Esc takes the selection away.",
-    "|COPY / CUT / PASTE|Paste puts the notes at the blue line and replaces what was there (Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A).",
-    "|MOVE|SEMI UP and SEMI DOWN move the selection by a half step, OCT UP and OCT DOWN by an octave (Up / Down, and Ctrl with them for the octave). With nothing selected "
-    "they move the notes you wrote last. A move that would leave the keyboard is not made.",
+    N_("Hold Shift and drag over the staff, or press Shift with Left / Right. ALL selects everything. Esc takes the selection away."),
+    N_("|COPY / CUT / PASTE|Paste puts the notes at the blue line and replaces what was there (Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A)."),
+    N_("|MOVE|SEMI UP and SEMI DOWN move the selection by a half step, OCT UP and OCT DOWN by an octave (Up / Down, and Ctrl with them for the octave). With nothing selected "
+    "they move the notes you wrote last. A move that would leave the keyboard is not made."),
     "",
     "# Pulling a note longer or shorter",
-    "Hold Ctrl and drag a note's head to the right or left: its end follows the pointer, a sixteenth at a time (a triplet note an eighth of a quarter). UNDO brings the old length back.",
+    N_("Hold Ctrl and drag a note's head to the right or left: its end follows the pointer, a sixteenth at a time (a triplet note an eighth of a quarter). UNDO brings the old length back."),
     "",
     "# MARKS and ZOOM",
-    "|STACCATO|A short, detached note: a dot is drawn by it and it sounds half as long.",
-    "|ACCENT|A stressed note: a > is drawn by it and it is struck harder.",
-    "Press one and the notes you write next get it; with notes selected they change at once. ZOOM - and + make the staff narrower or wider (Ctrl and the wheel do the same).",
+    N_("|STACCATO|A short, detached note: a dot is drawn by it and it sounds half as long."),
+    N_("|ACCENT|A stressed note: a > is drawn by it and it is struck harder."),
+    N_("Press one and the notes you write next get it; with notes selected they change at once. ZOOM - and + make the staff narrower or wider (Ctrl and the wheel do the same)."),
     "",
     "# KEY",
-    "The key signature: - adds a flat, + adds a sharp (up to seven), the name in the middle (for example D major / B minor) sets C major again. The signs "
+    N_("The key signature: - adds a flat, + adds a sharp (up to seven), the name in the middle (for example D major / B minor) sets C major again. The signs "
     "are drawn at the start of the staff and the notes you write follow the key: in D major the F line gives F sharp. While a key is set NATURAL says IN KEY; "
-    "press it again for a real natural sign. A sign is not remembered inside a bar.",
+    "press it again for a real natural sign. A sign is not remembered inside a bar."),
     "",
     "# DYNAMICS",
-    "pp, p, mp, mf, f and ff say how hard notes are struck. Press one and the notes you write next get it; with notes selected they change at once. A mark "
-    "is drawn between the staves wherever the level changes, and the piece is played and saved with it.",
+    N_("pp, p, mp, mf, f and ff say how hard notes are struck. Press one and the notes you write next get it; with notes selected they change at once. A mark "
+    "is drawn between the staves wherever the level changes, and the piece is played and saved with it."),
 };
 
 static const char *const HP_SAVE[] = {
     "# The transport row",
-    "Under the display there are always buttons with pictures; with the note writer open they are all seven: |< takes the blue line to the beginning (Home), < and > move it a step back and on (Left, Right), >| takes it to the end of the piece (End). PLAY plays from the blue line and then reads STOP (Enter does the same), REC records, SNAP is the grid of a recording. The rows of the writer card scroll: use the bar at the right of the card or the mouse wheel.",
+    N_("Under the display there are always buttons with pictures; with the note writer open they are all seven: |< takes the blue line to the beginning (Home), < and > move it a step back and on (Left, Right), >| takes it to the end of the piece (End). PLAY plays from the blue line and then reads STOP (Enter does the same), REC records, SNAP is the grid of a recording. The rows of the writer card scroll: use the bar at the right of the card or the mouse wheel."),
     "",
     "# Listening and saving",
-    "|NEW|Empties the staff. Press it twice: the first press only asks. UNDO brings the piece back.",
-    "|EDIT CURRENT SONG|Takes the song chosen on the panel to the staff, to be changed. Its notes are rounded to sixteenths.",
-    "|NAME and SAVE|Type a name and press SAVE (Ctrl+S): the piece is kept as a MIDI file in ~/Music/Synth, with a track for each hand, and it is in the song list at once.",
-    "|XML|Writes the piece as MusicXML (a .musicxml file in the same folder), which notation programs such as MuseScore open. Staccato, accents, triplets, ties, the key signature, the dynamics and the tempo go with it.",
+    N_("|NEW|Empties the staff. Press it twice: the first press only asks. UNDO brings the piece back."),
+    N_("|EDIT CURRENT SONG|Takes the song chosen on the panel to the staff, to be changed. Its notes are rounded to sixteenths."),
+    N_("|NAME and SAVE|Type a name and press SAVE (Ctrl+S): the piece is kept as a MIDI file in ~/Music/Synth, with a track for each hand, and it is in the song list at once."),
+    N_("|XML|Writes the piece as MusicXML (a .musicxml file in the same folder), which notation programs such as MuseScore open. Staccato, accents, triplets, ties, the key signature, the dynamics and the tempo go with it."),
     "",
     "# The draft",
-    "What is on the staff is kept for you when you close the card or the program and is there again the next time. You do not need to save to keep it.",
+    N_("What is on the staff is kept for you when you close the card or the program and is there again the next time. You do not need to save to keep it."),
     "",
     "# Not there yet",
-    "- A MIDI file has no repeat signs or jumps: it is saved as it is played; and an opened MIDI file brings back its meter and tempo changes at bar lines (one inside a bar is rounded to the bar). Slurs, hairpins, fermatas and the other signs are in MusicXML; MIDI keeps what they sound like (a trill is quick notes), not the signs. A drum part is exported to MusicXML as ordinary notes. The pedal staff comes back from MIDI (the track called Pedal).",
-    "- A MIDI file knows nothing of spelling, triplets or marks. When one is opened its key signature and strengths are read and the flats follow the key, but a staccato shows as a short note and a triplet as sixteenths. A triplet can be written in any length (and recorded as 1/4T, 1/8T or 1/16T).",
-    "- Nothing is printed: use XML and a notation program for that.",
+    N_("- A MIDI file has no repeat signs or jumps: it is saved as it is played; and an opened MIDI file brings back its meter and tempo changes at bar lines (one inside a bar is rounded to the bar). Slurs, hairpins, fermatas and the other signs are in MusicXML; MIDI keeps what they sound like (a trill is quick notes), not the signs. A drum part is exported to MusicXML as ordinary notes. The pedal staff comes back from MIDI (the track called Pedal)."),
+    N_("- A MIDI file knows nothing of spelling, triplets or marks. When one is opened its key signature and strengths are read and the flats follow the key, but a staccato shows as a short note and a triplet as sixteenths. A triplet can be written in any length (and recorded as 1/4T, 1/8T or 1/16T)."),
+    N_("- Nothing is printed: use XML and a notation program for that."),
 };
 
 static const char *const HP_KEYS[] = {
     "# All the keys",
-    "|F1|This help.",
-    "|F2|STAFF on and off.",
-    "|Tab|Metronome on and off.",
-    "|Enter|Start / pause the song (while writing: play from the blue line, or stop).",
-    "|Backspace|Restart the song (while writing: delete).",
-    "|Left / Right|The octave of the computer's keys (while writing: the blue line).",
-    "|Up / Down|The next sound, song or tempo, whichever the - and + choose.",
-    "|Space|Sustain pedal.",
-    "|Esc|Closes a card; while writing it closes the writer.",
-    "|Ctrl+Q|Quit.",
+    N_("|F1|This help."),
+    N_("|F2|STAFF on and off."),
+    N_("|Tab|Metronome on and off."),
+    N_("|Enter|Start / pause the song (while writing: play from the blue line, or stop)."),
+    N_("|Backspace|Restart the song (while writing: delete)."),
+    N_("|Left / Right|The octave of the computer's keys (while writing: the blue line)."),
+    N_("|Up / Down|The next sound, song or tempo, whichever the - and + choose."),
+    N_("|Space|Sustain pedal."),
+    N_("|Esc|Closes a card; while writing it closes the writer."),
+    N_("|Ctrl+Q|Quit."),
     "",
     "# While writing",
-    "|Ctrl+Z|Undo.",
-    "|Ctrl+Shift+Z / Ctrl+Y|Redo.",
-    "|Ctrl+C / X / V / A|Copy, cut, paste, select all.",
-    "|Ctrl+S|Save.",
-    "|Shift+Left / Right|Select.",
-    "|Up / Down|A half step up or down (with Ctrl: an octave).",
-    "|Delete|Takes away the last notes.",
+    N_("|Ctrl+Z|Undo."),
+    N_("|Ctrl+Shift+Z / Ctrl+Y|Redo."),
+    N_("|Ctrl+C / X / V / A|Copy, cut, paste, select all."),
+    N_("|Ctrl+S|Save."),
+    N_("|Shift+Left / Right|Select."),
+    N_("|Up / Down|A half step up or down (with Ctrl: an octave)."),
+    N_("|Delete|Takes away the last notes."),
     "",
     "# Files and settings",
-    "|~/.config/mellagui/synth.conf|Volume, sound, layout of the panel, your own sounds.",
-    "|~/Music/Synth|Your MIDI files.",
-    "|MELLAGUI_SYNTH_PLAYER|The program that plays the sound (none = silence).",
+    N_("|~/.config/mellagui/synth.conf|Volume, sound, layout of the panel, your own sounds."),
+    N_("|~/Music/Synth|Your MIDI files."),
+    N_("|MELLAGUI_SYNTH_PLAYER|The program that plays the sound (none = silence)."),
 };
 
 static const struct wlhelp_page HELP[] = {
-    { "Synth", HP_WELCOME, WLHELP_N(HP_WELCOME) },
-    { "Playing", HP_PLAY, WLHELP_N(HP_PLAY) },
-    { "The panel", HP_PANEL, WLHELP_N(HP_PANEL) },
-    { "Sounds", HP_SOUNDS, WLHELP_N(HP_SOUNDS) },
-    { "Learning a song", HP_LEARN, WLHELP_N(HP_LEARN) },
-    { "Songs and files", HP_SONGS, WLHELP_N(HP_SONGS) },
-    { "The staff", HP_STAFF, WLHELP_N(HP_STAFF) },
-    { "Metronome", HP_CLICK, WLHELP_N(HP_CLICK) },
-    { "Sound Lab", HP_LAB, WLHELP_N(HP_LAB) },
-    { "Writing notes", HP_WRITE, WLHELP_N(HP_WRITE) },
-    { "Editing", HP_EDIT, WLHELP_N(HP_EDIT) },
-    { "Saving", HP_SAVE, WLHELP_N(HP_SAVE) },
-    { "All the keys", HP_KEYS, WLHELP_N(HP_KEYS) },
+    { N_("Synth"), HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { N_("Playing"), HP_PLAY, WLHELP_N(HP_PLAY) },
+    { N_("The panel"), HP_PANEL, WLHELP_N(HP_PANEL) },
+    { N_("Sounds"), HP_SOUNDS, WLHELP_N(HP_SOUNDS) },
+    { N_("Learning a song"), HP_LEARN, WLHELP_N(HP_LEARN) },
+    { N_("Songs and files"), HP_SONGS, WLHELP_N(HP_SONGS) },
+    { N_("The staff"), HP_STAFF, WLHELP_N(HP_STAFF) },
+    { N_("Metronome"), HP_CLICK, WLHELP_N(HP_CLICK) },
+    { N_("Sound Lab"), HP_LAB, WLHELP_N(HP_LAB) },
+    { N_("Writing notes"), HP_WRITE, WLHELP_N(HP_WRITE) },
+    { N_("Editing"), HP_EDIT, WLHELP_N(HP_EDIT) },
+    { N_("Saving"), HP_SAVE, WLHELP_N(HP_SAVE) },
+    { N_("All the keys"), HP_KEYS, WLHELP_N(HP_KEYS) },
 };
 
 static void help_rect(const struct app *a, struct wlcard *c)
@@ -1971,7 +1974,7 @@ static void help_rect(const struct app *a, struct wlcard *c)
 
 static struct rect help_pill(const struct app *a)
 {
-    int w = lm_font_text_width("? Help (F1)") + 16;
+    int w = lm_font_text_width(tr("? Help (F1)")) + 16;
     return (struct rect){ a->win.bw - 12 - w, a->win.bh - STAT_H + 2, w, LM_FONT_H + 6 };
 }
 
@@ -1989,9 +1992,9 @@ static void paint_help(struct app *a)
 {
     struct wlcard c;
     help_rect(a, &c);
-    wlcard_frame(&a->win, &c, c.w, c.h, "Synth - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(&a->win, &c, c.w, c.h, tr("Synth - help"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     wlhelp_paint(&a->hlp, &a->win, &c, a->px, a->py, a->inside_win);
-    const char *label[1] = { "Close" };
+    const char *label[1] = { N_("Close") };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(&a->win, &c, label, 1, colour, wlcard_button_at(&c, 1, (int)a->px, (int)a->py), a->c_down, lm_theme.text_bright);
 }
@@ -2086,7 +2089,7 @@ static void paint_write(struct app *a, int top, int bottom)
     for (int i = 0; i < a->score.npch; i++) {
         int pr = a->score.pch[i].prog;
         const char *fn = SCORE_IS_VARIATION(pr) && a->font ? sf2_preset_name(a->font, pr) : NULL;
-        snprintf(sounds[i], sizeof(sounds[i]), "%s", pr < 128 ? gm_names[pr] : SCORE_IS_DRUMS(pr) ? "Drum kit" : fn ? fn : "Keyboard");
+        snprintf(sounds[i], sizeof(sounds[i]), "%s", pr < 128 ? tr(gm_names[pr]) : SCORE_IS_DRUMS(pr) ? tr("Drum kit") : fn ? fn : tr("Keyboard"));
     }
     staff_write_sounds(a->score.npch ? (const char (*)[24])sounds : NULL);
     int32_t playing = a->w_playing && l->running ? score_play_tick(&a->score, l->pos) : -1;
@@ -2166,7 +2169,7 @@ static void paint_fall_body(struct app *a, uint8_t *due)
         return;
     }
     if (!l->song) {
-        const char *s = "Choose a song to learn, or just play";
+        const char *s = tr("Choose a song to learn, or just play");
         wlwin_text(w, (w->bw - lm_font_text_width(s)) / 2, (top + bottom) / 2 - 8, s, 1, lm_theme.text_dim, w->bw);
         return;
     }
@@ -2213,12 +2216,12 @@ static void paint_fall_body(struct app *a, uint8_t *due)
 
 static void text_in(struct wlwin *w, int x, int y, const char *s, double size, uint32_t ink, int max)
 {
-    wlwin_text_sized(w, x, y, s, size, false, ink, max);
+    wlwin_text_sized(w, x, y, tr(s), size, false, ink, max);
 }
 
 static void small_mid(struct wlwin *w, int cx, int y, const char *s, uint32_t ink)
 {
-    text_in(w, cx - wlwin_text_sized_w(w, s, 0.75, false) / 2, y, s, 0.75, ink, 200);
+    text_in(w, cx - wlwin_text_sized_w(w, tr(s), 0.75, false) / 2, y, s, 0.75, ink, 200);
 }
 
 /* the panel's signs, drawn: a bar, a cross, a pointing triangle */
@@ -2274,7 +2277,7 @@ static void frame(struct wlwin *w, struct rect r, const char *name)
         wlwin_fill(w, r.x + dx, r.y + r.h - 1 - dy, 1, 1, line);
         wlwin_fill(w, r.x + r.w - 1 - dx, r.y + r.h - 1 - dy, 1, 1, line);
     }
-    int tw = name ? wlwin_text_sized_w(w, name, 0.7, false) : 0;
+    int tw = name ? wlwin_text_sized_w(w, tr(name), 0.7, false) : 0;
     if (tw) {
         int x = r.x + (r.w - tw) / 2;
         for (int y = r.y - 6; y < r.y + 7; y++)
@@ -2298,7 +2301,7 @@ static void paint_knob(struct wlwin *w, const struct app *a, bool hot)
     for (int d = 8; d <= 22; d += 2)
         wlwin_round_fill(w, cx + (int)lround(cos(t) * d) - 2, cy + (int)lround(sin(t) * d) - 2, 4, 4, 2, 0xf4f5f7u);
     char s[24];
-    snprintf(s, sizeof(s), "VOLUME %d", a->volume);
+    snprintf(s, sizeof(s), tr("VOLUME %d"), a->volume);
     small_mid(w, cx, r.y + r.h + 6, s, 0xb9bec7u);
 }
 
@@ -2379,15 +2382,15 @@ static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson 
         if (l->song)
             snprintf(s, sizeof(s), "TEMPO  %d %%", l->tempo);
         else
-            snprintf(s, sizeof(s), "TEMPO  %d BPM", a->bpm);
+            snprintf(s, sizeof(s), tr("TEMPO  %d BPM"), a->bpm);
     }
     text_in(w, r.x + 14, r.y + 8, s, 1.45, LCD_INK, r.w - 120);
     snprintf(s, sizeof(s), "C%d%s", a->base / 12 - 1, a->reverb ? "  REV" : "");
     text_in(w, r.x + r.w - 14 - wlwin_text_sized_w(w, s, 0.8, false), r.y + 12, s, 0.8, LCD_INK, 100);
-    static const char *const group[CATS] = { "PIANO", "CHROMATIC PERCUSSION", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE",
-                                             "SYNTH LEAD", "SYNTH PAD", "SYNTH EFFECTS", "ETHNIC", "PERCUSSIVE", "SOUND EFFECTS", "DRUM KITS", "OWN SYNTH", "VARIATIONS" };
+    static const char *const group[CATS] = { N_("PIANO"), N_("CHROMATIC PERCUSSION"), N_("ORGAN"), N_("GUITAR"), N_("BASS"), N_("STRINGS"), N_("ENSEMBLE"), N_("BRASS"), N_("REED"), N_("PIPE"),
+                                             N_("SYNTH LEAD"), N_("SYNTH PAD"), N_("SYNTH EFFECTS"), N_("ETHNIC"), N_("PERCUSSIVE"), N_("SOUND EFFECTS"), N_("DRUM KITS"), N_("OWN SYNTH"), N_("VARIATIONS") };
     bool songs = a->view == VIEW_SONGS;
-    text_in(w, r.x + 14, r.y + 40, songs ? "SELECT A SONG" : group[a->cat], 0.75, LCD_DIM, r.w - 28);
+    text_in(w, r.x + 14, r.y + 40, songs ? N_("SELECT A SONG") : group[a->cat], 0.75, LCD_DIM, r.w - 28);
     wlwin_fill(w, r.x + 10, r.y + 55, r.w - 20, 1, LCD_DIM);
     int id[MAXV], n = songs ? ROWS : cat_voices(a, a->cat, id), vn = n;
     for (int k = 0; k < ROWS && (songs || n > 0); k++) {
@@ -2404,7 +2407,7 @@ static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson 
                 *dot = 0;
         }
         const char *name = !songs ? voice_name(a, id[item]) : item < song_builtins() ? song_builtin_name(item) : stem[0] ? stem :
-                           item == songs_listed(a) - 2 ? "Open a MIDI file..." : "No song (free play)";
+                           item == songs_listed(a) - 2 ? tr("Open a MIDI file...") : tr("No song (free play)");
         bool on = songs ? item == a->song_no : id[item] == voice;
         if (on || a->hover == B_ROW + k)
             wlwin_fill(w, row.x, row.y, row.w - 6, row.h, on ? LCD_INK : 0x86b08cu);
@@ -2416,13 +2419,13 @@ static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson 
         wlsbar_paint(w, &bar, a->song_grab >= 0);
     }
     if (!n)
-        text_in(w, r.x + 14, r.y + 66, "No SoundFont. Install fluid-soundfont-gm.", 0.85, LCD_INK, r.w - 28);
+        text_in(w, r.x + 14, r.y + 66, tr("No SoundFont. Install fluid-soundfont-gm."), 0.85, LCD_INK, r.w - 28);
     wlwin_fill(w, r.x + 10, r.y + r.h - 22, r.w - 20, 1, LCD_DIM);
-    static const char *const modes[3] = { "LISTEN", "WAIT", "PLAY" };
+    static const char *const modes[3] = { N_("LISTEN"), N_("WAIT"), N_("PLAY") };
     if (!l->song)
-        snprintf(s, sizeof(s), "FREE PLAY");
+        snprintf(s, sizeof(s), tr("FREE PLAY"));
     else if (l->mode != LESSON_LISTEN && (l->done || l->hits || l->misses || l->wrong))
-        snprintf(s, sizeof(s), "%sRIGHT %d  MISSED %d  WRONG %d", l->done ? "DONE!  " : "", l->hits, l->misses, l->wrong);
+        snprintf(s, sizeof(s), tr("%sRIGHT %d  MISSED %d  WRONG %d"), l->done ? N_("DONE!  ") : "", l->hits, l->misses, l->wrong);
     else
         snprintf(s, sizeof(s), "%s   %s   %d%%", a->song.title, modes[l->mode], l->tempo);
     text_in(w, r.x + 14, r.y + r.h - 18, s, 0.75, LCD_INK, r.w - 28);
@@ -2453,8 +2456,8 @@ static void paint(struct wlwin *w)
     wlwin_fill(w, 0, bar - 4, w->bw, 4, 0x8e1f2bu);             /* the felt, with a grip to pull it by */
     wlwin_round_fill(w, w->bw / 2 - 24, bar - 4, 48, 4, 2, a->edge_down ? 0xffc0a0u : 0xd9707au);
 
-    const char *group_names[G_COUNT] = { "MASTER", "OCTAVE", "SOUND GROUPS", "MODE", "HAND", a->tempo_focus ? "TEMPO" : a->view == VIEW_SONGS ? "SONG" : "VOICE",
-                                         "LESSON", "TEMPO", "NOTES", "STUDIO", "WORDS", "HELP", "BACKING" };
+    const char *group_names[G_COUNT] = { N_("MASTER"), N_("OCTAVE"), N_("SOUND GROUPS"), N_("MODE"), N_("HAND"), a->tempo_focus ? N_("TEMPO") : a->view == VIEW_SONGS ? N_("SONG") : N_("VOICE"),
+                                         N_("LESSON"), N_("TEMPO"), N_("NOTES"), N_("STUDIO"), N_("WORDS"), N_("HELP"), N_("BACKING") };
     for (int g = 0; g < G_COUNT; g++)
         frame(w, group_rect(a, g), group_names[g]);
     if (a->drag >= 0) {                                 /* the grid, and where the carried one would land */
@@ -2476,35 +2479,35 @@ static void paint(struct wlwin *w)
         wlwin_fill(w, g.x + g.w - 2, g.y, 2, g.h, c);
     }
     paint_knob(w, a, a->hover == B_KNOB || a->knob_down);
-    cap(w, button_rect(a, B_REVERB), "REVERB", a->hover == B_REVERB, a->reverb);
+    cap(w, button_rect(a, B_REVERB), N_("REVERB"), a->hover == B_REVERB, a->reverb);
     cap(w, button_rect(a, B_DOWN), "<", a->hover == B_DOWN, -1);
     cap(w, button_rect(a, B_UP), ">", a->hover == B_UP, -1);
     paint_lcd(w, a, &l);
 
-    static const char *const cats[CATS] = { "PIANO", "CHROM", "ORGAN", "GUITAR", "BASS", "STRING", "ENSEM", "BRASS", "REED", "PIPE", "LEAD", "PAD",
-                                            "FX", "ETHNIC", "PERC", "SFX", "DRUMS", "SYNTH", "VARI." };
+    static const char *const cats[CATS] = { N_("PIANO"), N_("CHROM"), N_("ORGAN"), N_("GUITAR"), N_("BASS"), N_("STRING"), N_("ENSEM"), N_("BRASS"), N_("REED"), N_("PIPE"), N_("LEAD"), N_("PAD"),
+                                            N_("FX"), N_("ETHNIC"), N_("PERC"), N_("SFX"), N_("DRUMS"), N_("SYNTH"), N_("VARI.") };
     int sounding_cat = voice_cat(cur_voice(a));
     for (int i = 0; i < CATS; i++) {
         int bi = i < CAT_BUTTONS ? B_CAT + i : B_VAR;
         cap(w, button_rect(a, bi), cats[i], a->hover == bi, i == sounding_cat || (i == CAT_VAR && a->cat == CAT_VAR && cur_voice(a) >= 256));
     }
 
-    static const char *const hand_names[3] = { "BOTH", "RIGHT", "LEFT" };
+    static const char *const hand_names[3] = { N_("BOTH"), N_("RIGHT"), N_("LEFT") };
     char tempo_label[16];
     if (l.song)
         snprintf(tempo_label, sizeof(tempo_label), "%d%%", l.tempo);
     else
         snprintf(tempo_label, sizeof(tempo_label), "%d BPM", a->bpm);
-    const char *names[B_CAT - B_PREV] = { "-", "+", "SONG", "LISTEN", "WAIT", "PLAY", l.running ? "PAUSE" : "START", "RESTART", hand_names[l.hands], tempo_label,
-                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF", "LAB", "WRITE", "HELP", "WORDS" };
+    const char *names[B_CAT - B_PREV] = { "-", "+", N_("SONG"), N_("LISTEN"), N_("WAIT"), N_("PLAY"), l.running ? N_("PAUSE") : N_("START"), N_("RESTART"), hand_names[l.hands], tempo_label,
+                                          l.loop_a < 0 ? N_("LOOP") : l.loop_b < 0 ? N_("LOOP A") : N_("LOOP A-B"), N_("METRONOME"), N_("STAFF"), N_("LAB"), N_("WRITE"), N_("HELP"), N_("WORDS") };
     {
         struct rect r = button_rect(a, B_BAND);
-        cap(w, r, "BAND", a->hover == B_BAND, a->band && l.song && l.song->multi);
+        cap(w, r, N_("BAND"), a->hover == B_BAND, a->band && l.song && l.song->multi);
     }
-    cap(w, button_rect(a, B_ACC), "AUTO", a->hover == B_ACC, a->acc_on);
+    cap(w, button_rect(a, B_ACC), N_("AUTO"), a->hover == B_ACC, a->acc_on);
     cap(w, button_rect(a, B_STYLE), accomp_style_names[a->acc_style], a->hover == B_STYLE, -1);
-    cap(w, button_rect(a, B_ACV), "CHORD", a->hover == B_ACV, a->acc_pick == 1);
-    cap(w, button_rect(a, B_ABV), "BASS", a->hover == B_ABV, a->acc_pick == 2);
+    cap(w, button_rect(a, B_ACV), N_("CHORD"), a->hover == B_ACV, a->acc_pick == 1);
+    cap(w, button_rect(a, B_ABV), N_("BASS"), a->hover == B_ABV, a->acc_pick == 2);
     for (int i = B_PREV; i < B_CAT; i++) {
         if (i == B_START)
             continue;
@@ -2532,7 +2535,7 @@ static void paint(struct wlwin *w)
             struct rect r = trans_rect(a, i);
             bool playing = a->writing ? a->w_playing : l.running;
             char snap[24];
-            snprintf(snap, sizeof(snap), "SNAP %s", rec_grid_names[a->rec_snap]);
+            snprintf(snap, sizeof(snap), tr("SNAP %s"), rec_grid_names[a->rec_snap]);
             cap(w, r, id == WR_SNAP ? snap : "", a->t_hover == id || (id == WR_REC && a->rec) || (id == WR_PLAY && playing), -1);
             int cx = r.x + r.w / 2, cy = r.y + r.h / 2 - 1;
             const uint32_t ink = 0xf4f5f7u;
@@ -2601,20 +2604,20 @@ static void paint(struct wlwin *w)
     else if (a->note_msg[0])
         snprintf(s, sizeof(s), "%s", a->note_msg);
     else if (a->acc_pick)
-        snprintf(s, sizeof(s), "Choose the sound of the %s: a group, then a sound in the list", a->acc_pick == 1 ? "chords" : "bass");
+        snprintf(s, sizeof(s), tr("Choose the sound of the %s: a group, then a sound in the list"), a->acc_pick == 1 ? "chords" : "bass");
     else if (a->hover == B_ACV || a->hover == B_ABV)
-        snprintf(s, sizeof(s), "%s: %s (press to change)", a->hover == B_ACV ? "Chord sound" : "Bass sound", voice_name(a, a->hover == B_ACV ? a->acc_cprog : a->acc_bprog));
+        snprintf(s, sizeof(s), tr("%s: %s (press to change)"), a->hover == B_ACV ? tr("Chord sound") : tr("Bass sound"), voice_name(a, a->hover == B_ACV ? a->acc_cprog : a->acc_bprog));
     else if (midi[0])
         snprintf(s, sizeof(s), "MIDI: %s", midi);
     else
-        snprintf(s, sizeof(s), "No MIDI keyboard");
+        snprintf(s, sizeof(s), tr("No MIDI keyboard"));
     wlwin_text(w, 12, y, s, 1, lm_theme.text, w->bw / 2 - 16);
     struct rect hp = help_pill(a);
     bool hot = a->inside_win && inside(hp, a->px, a->py);
     wlwin_round_fill(w, hp.x, hp.y, hp.w, hp.h, 6, hot || a->helping ? lm_theme.button_hover : lm_theme.field);
-    wlwin_text(w, hp.x + 8, y, "? Help (F1)", 1, lm_theme.text_soft, hp.w);
-    const char *hint = drumming(a) ? "Z kick   X snare   D clap   G hi-hat   J open hat   2 crash   3 ride" : sustain ? "Sustain" :
-                       l.song ? "Enter: start / pause   Backspace: restart   Space: sustain" : "Space: sustain   Left / Right: octave   Up / Down: sound";
+    wlwin_text(w, hp.x + 8, y, tr("? Help (F1)"), 1, lm_theme.text_soft, hp.w);
+    const char *hint = drumming(a) ? tr("Z kick   X snare   D clap   G hi-hat   J open hat   2 crash   3 ride") : sustain ? tr("Sustain") :
+                       l.song ? tr("Enter: start / pause   Backspace: restart   Space: sustain") : tr("Space: sustain   Left / Right: octave   Up / Down: sound");
     wlwin_text(w, hp.x - 12 - lm_font_text_width(hint), y, hint, 1, sustain ? lm_theme.accent : lm_theme.text, w->bw / 2);
 
     FILE *f = g_dump ? fopen(g_dump, "w") : NULL;
@@ -2853,7 +2856,7 @@ static void lab_save(struct app *a)
         if (!a->used[i])
             k = i;
     if (k < 0) {
-        snprintf(a->lab_msg, sizeof(a->lab_msg), "All four are taken: choose one first");
+        snprintf(a->lab_msg, sizeof(a->lab_msg), tr("All four are taken: choose one first"));
         return;
     }
     a->user[k] = a->patch;
@@ -2907,7 +2910,7 @@ static bool lab_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         if (a->used[arg])
             select_voice(a, VOICE_USER - arg);
         else
-            snprintf(a->lab_msg, sizeof(a->lab_msg), "An empty place: SAVE fills it");
+            snprintf(a->lab_msg, sizeof(a->lab_msg), tr("An empty place: SAVE fills it"));
         break;
     case LABACT_SAVE: lab_save(a); break;
     case LABACT_CLOSE: a->lab = false; break;
@@ -2929,7 +2932,7 @@ static void paint_lab(struct app *a)
     memcpy(scope, a->scope, sizeof(scope));
     pthread_mutex_unlock(&a->lock);
     w->card_float = true;
-    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Sound Lab", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
+    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, tr("Sound Lab"), lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
     w->card_float = false;
     soundlab_paint(w, &c, &a->patch, a->used, a->lab_slot, scope, a->lab_msg);
 }
@@ -2939,9 +2942,9 @@ static void paint_lab(struct app *a)
 static void writer_rect(struct app *a, struct wlcard *c)
 {
     c->w = WRITER_W > a->win.bw - 16 ? a->win.bw - 16 : WRITER_W;
-    struct rect tr = trans_rect(a, 0);
+    struct rect trr = trans_rect(a, 0);
     writer_cap(a->w_vis ? a->w_vis : WRITER_SHOWN);
-    int vis = writer_vis(a->win.bh - (tr.y + tr.h + 8) - 8);        /* the rows that fit under the transport (or as many as the user pulled it to); the rest scroll */
+    int vis = writer_vis(a->win.bh - (trr.y + trr.h + 8) - 8);        /* the rows that fit under the transport (or as many as the user pulled it to); the rest scroll */
     c->h = writer_card_h(vis);
     if (a->w_moved && a->w_last_h && a->w_last_h != c->h)           /* a card that was moved grows from its top edge */
         a->win.card_dy += (c->h - a->w_last_h) / 2;
@@ -2949,17 +2952,17 @@ static void writer_rect(struct app *a, struct wlcard *c)
     a->w_rows = a->w_rows < 0 ? 0 : a->w_rows > WRITER_ROWS - vis ? WRITER_ROWS - vis : a->w_rows;
     writer_scroll(a->w_rows, vis);
     {                                               /* the sound chooser, when it is open */
-        static const char *const groups[19] = { "PIANO", "CHROMATIC", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE", "SYNTH LEAD", "SYNTH PAD",
-                                                "SYNTH FX", "ETHNIC", "PERCUSSIVE", "SOUND FX", "KEYBOARD", "DRUM KIT", "VARIATIONS" };
+        static const char *const groups[19] = { N_("PIANO"), N_("CHROMATIC"), N_("ORGAN"), N_("GUITAR"), N_("BASS"), N_("STRINGS"), N_("ENSEMBLE"), N_("BRASS"), N_("REED"), N_("PIPE"), N_("SYNTH LEAD"), N_("SYNTH PAD"),
+                                                N_("SYNTH FX"), N_("ETHNIC"), N_("PERCUSSIVE"), N_("SOUND FX"), N_("KEYBOARD"), N_("DRUM KIT"), N_("VARIATIONS") };
         int now = score_prog_at(&a->score, a->score.part, a->score.cursor);
         writer_pick_all(a->w_pick_all);
         if (a->w_pick == 1)
-            writer_pick(1, "Choose a sound for the part", groups, 19, now < 128 ? now / 8 : SCORE_IS_DRUMS(now) ? 17 : SCORE_IS_VARIATION(now) ? 18 : 16);
+            writer_pick(1, tr("Choose a sound for the part"), groups, 19, now < 128 ? now / 8 : SCORE_IS_DRUMS(now) ? 17 : SCORE_IS_VARIATION(now) ? 18 : 16);
         else if (a->w_pick == 2 && a->w_pick_group >= 16) {
             int cur = -1;
             for (int i = 0; i < a->w_nlist; i++)
                 cur = a->w_list_prog[i] == now ? i : cur;
-            writer_pick(2, a->w_pick_group == 16 ? "DRUM KIT" : "VARIATIONS", a->w_list_lbl, a->w_nlist, cur);
+            writer_pick(2, a->w_pick_group == 16 ? tr("DRUM KIT") : N_("VARIATIONS"), a->w_list_lbl, a->w_nlist, cur);
         } else if (a->w_pick == 2)
             writer_pick(2, groups[a->w_pick_group], &gm_names[a->w_pick_group * 8], 8, now >= a->w_pick_group * 8 && now < a->w_pick_group * 8 + 8 ? now - a->w_pick_group * 8 : -1);
         else
@@ -2967,7 +2970,7 @@ static void writer_rect(struct app *a, struct wlcard *c)
     }
     if (!a->w_moved) {                              /* not dragged: it stays under the transport, whatever the window does */
         a->win.card_dx = 0;
-        a->win.card_dy = tr.y + tr.h + 8 - (a->win.bh - c->h) / 2;
+        a->win.card_dy = trr.y + trr.h + 8 - (a->win.bh - c->h) / 2;
     }
     wlcard_center(&a->win, c);
 }
@@ -2987,30 +2990,30 @@ static void paint_writer(struct app *a)
     int here = score_prog_at(&a->score, a->score.part, a->score.cursor);       /* the sound the line is on */
     if ((SCORE_IS_DRUMS(here) && here != SCORE_DRUMS) || SCORE_IS_VARIATION(here)) {
         const char *kn = a->font ? sf2_preset_name(a->font, here) : NULL;
-        snprintf(a->w_here_name, sizeof(a->w_here_name), SCORE_IS_VARIATION(here) ? "%.28s" : "KIT: %.20s", kn ? kn : "?");
+        snprintf(a->w_here_name, sizeof(a->w_here_name), SCORE_IS_VARIATION(here) ? "%.28s" : tr("KIT: %.20s"), kn ? kn : "?");
     }
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, score_bpm_at(&a->score, a->score.cursor), a->score.count,
-                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, here < 128 ? gm_names[here] : here == SCORE_DRUMS ? "DRUM KIT" : SCORE_IS_DRUMS(here) || SCORE_IS_VARIATION(here) ? a->w_here_name : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg, a->score.vol[a->score.part], a->score.pan[a->score.part], sound_change_at(&a->score), NULL, NULL, NULL, NULL, NULL, NULL };
-    snprintf(a->w_chlab[0], sizeof(a->w_chlab[0]), "ROOT: %s", accomp_root_name(a->w_chroot));
-    snprintf(a->w_chlab[1], sizeof(a->w_chlab[1]), "%s", accomp_quality_names[a->w_chqual]);
-    snprintf(a->w_chlab[2], sizeof(a->w_chlab[2]), "INVERSION %d", a->w_chinv);
-    snprintf(a->w_chlab[3], sizeof(a->w_chlab[3]), "PATTERN: %s", accomp_pattern_names[a->w_pat]);
-    snprintf(a->w_chlab[4], sizeof(a->w_chlab[4]), "BASS: %s", accomp_bass_names[a->w_bass]);
-    snprintf(a->w_chlab[5], sizeof(a->w_chlab[5]), "DRUMS: %s", accomp_drum_names[a->w_drum]);
+                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, here < 128 ? tr(gm_names[here]) : here == SCORE_DRUMS ? tr("DRUM KIT") : SCORE_IS_DRUMS(here) || SCORE_IS_VARIATION(here) ? a->w_here_name : tr("KEYBOARD SOUND"), song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg, a->score.vol[a->score.part], a->score.pan[a->score.part], sound_change_at(&a->score), NULL, NULL, NULL, NULL, NULL, NULL };
+    snprintf(a->w_chlab[0], sizeof(a->w_chlab[0]), tr("ROOT: %s"), accomp_root_name(a->w_chroot));
+    snprintf(a->w_chlab[1], sizeof(a->w_chlab[1]), "%s", tr(accomp_quality_names[a->w_chqual]));
+    snprintf(a->w_chlab[2], sizeof(a->w_chlab[2]), tr("INVERSION %d"), a->w_chinv);
+    snprintf(a->w_chlab[3], sizeof(a->w_chlab[3]), tr("PATTERN: %s"), tr(accomp_pattern_names[a->w_pat]));
+    snprintf(a->w_chlab[4], sizeof(a->w_chlab[4]), tr("BASS: %s"), tr(accomp_bass_names[a->w_bass]));
+    snprintf(a->w_chlab[5], sizeof(a->w_chlab[5]), tr("DRUMS: %s"), tr(accomp_drum_names[a->w_drum]));
     v.c_drum = a->w_chlab[5];
     v.c_root = a->w_chlab[0], v.c_qual = a->w_chlab[1], v.c_inv = a->w_chlab[2], v.c_pat = a->w_chlab[3], v.c_bass = a->w_chlab[4];
     char recmsg[64];
     if (a->rec) {
         int left = (rec_bar(a) + SCORE_PPQ - 1) / SCORE_PPQ - a->rec_beat;
         if (a->rec == 1)
-            snprintf(recmsg, sizeof(recmsg), "Count-in: %d - then play", left > 0 ? left : 1);
+            snprintf(recmsg, sizeof(recmsg), tr("Count-in: %d - then play"), left > 0 ? left : 1);
         else
-            snprintf(recmsg, sizeof(recmsg), "Recording: play. REC or STOP ends it");
+            snprintf(recmsg, sizeof(recmsg), tr("Recording: play. REC or STOP ends it"));
         v.msg = recmsg;
     }
     pthread_mutex_unlock(&a->lock);
     w->card_float = true;
-    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Write notes", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
+    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, tr("Write notes"), lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
     w->card_float = false;
     writer_paint(w, &c, &v, a->w_hover, a->w_hover >= 0 && lm_mono_ms() - a->w_hover_ms >= 600);
 }
@@ -3090,11 +3093,11 @@ static void write_play(struct app *a, int32_t from)
     struct song s;
     write_stop(a);
     pthread_mutex_lock(&a->lock);
-    bool ok = score_to_song(&a->score, a->w_name[0] ? a->w_name : "My piece", &s);
+    bool ok = score_to_song(&a->score, a->w_name[0] ? a->w_name : tr("My piece"), &s);
     double at = score_play_ms(&a->score, from);
     pthread_mutex_unlock(&a->lock);
     if (!ok) {
-        snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to play yet");
+        snprintf(a->w_msg, sizeof(a->w_msg), tr("Nothing to play yet"));
         return;
     }
     int base = a->base;
@@ -3122,7 +3125,7 @@ static void write_save(struct app *a, bool xml)
             *p = '-';
     if (!name[0] || name[0] == '.') {
         a->w_naming = true;
-        snprintf(a->w_msg, sizeof(a->w_msg), "Give the piece a name");
+        snprintf(a->w_msg, sizeof(a->w_msg), tr("Give the piece a name"));
         return;
     }
     if (!songs_dir(dir, sizeof(dir)))
@@ -3137,7 +3140,7 @@ static void write_save(struct app *a, bool xml)
     snprintf(path, sizeof(path), "%s/%s.%s", dir, name, xml ? "musicxml" : "mid");
     if ((xml || strcmp(name, a->w_saved)) && !access(path, F_OK) && a->w_confirm != (xml ? WR_XML : WR_SAVE)) {
         a->w_confirm = xml ? WR_XML : WR_SAVE;
-        snprintf(a->w_msg, sizeof(a->w_msg), "A file of that name is there: SAVE again replaces it");
+        snprintf(a->w_msg, sizeof(a->w_msg), tr("A file of that name is there: SAVE again replaces it"));
         return;
     }
     pthread_mutex_lock(&a->lock);
@@ -3147,7 +3150,7 @@ static void write_save(struct app *a, bool xml)
         snprintf(a->w_saved, sizeof(a->w_saved), "%s", name);
         scan_songs(a);
     }
-    snprintf(a->w_msg, sizeof(a->w_msg), ok ? xml ? "Exported to the songs folder as MusicXML" : "Saved: it is in the SONG list" : "Could not save");
+    snprintf(a->w_msg, sizeof(a->w_msg), ok ? xml ? tr("Exported to the songs folder as MusicXML") : tr("Saved: it is in the SONG list") : tr("Could not save"));
 }
 
 static void write_tool(struct app *a, int id)
@@ -3214,7 +3217,7 @@ static void write_tool(struct app *a, int id)
             mf = last, mt = last + 1;
         }
         if (mf < 0) {
-            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to move: select notes, or write one first");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Nothing to move: select notes, or write one first"));
             break;
         }
         score_snapshot(s);
@@ -3222,30 +3225,30 @@ static void write_tool(struct app *a, int id)
         if (moved < 0) {
             score_undo(s);
             a->score.redos = 0;
-            snprintf(a->w_msg, sizeof(a->w_msg), "That would leave the keyboard");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("That would leave the keyboard"));
         } else if (!moved) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing there to move");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Nothing there to move"));
         }
         break;
     }
     case WR_COPY: case WR_CUT:
         if (!sel || !score_copy(s, from, to, &a->w_clip)) {
-            snprintf(a->w_msg, sizeof(a->w_msg), "Select notes first: Shift+drag on the staff");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Select notes first: Shift+drag on the staff"));
         } else if (id == WR_CUT) {
             score_snapshot(s);
             score_erase(s, from, to);
             s->cursor = from;
             a->w_anchor = -1;
         } else {
-            snprintf(a->w_msg, sizeof(a->w_msg), "Copied %d notes: PASTE puts them at the blue line", a->w_clip.count);
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Copied %d notes: PASTE puts them at the blue line"), a->w_clip.count);
             s->cursor = to;                                 /* ready to repeat them after themselves */
             a->w_anchor = -1;
         }
         break;
     case WR_PASTE:
         if (!a->w_clip.count) {
-            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing copied yet");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Nothing copied yet"));
         } else {
             score_snapshot(s);
             score_paste(s, s->cursor, &a->w_clip);
@@ -3307,13 +3310,13 @@ static void write_tool(struct app *a, int id)
             score_snapshot(s);
             if (first < 0 || last <= first || !score_span_toggle(s, first, last, kind, hand)) {
                 score_undo(s);
-                snprintf(a->w_msg, sizeof(a->w_msg), first < 0 || last <= first ? "Select at least two notes of a hand first (Shift+drag)" : "Too many curves and hairpins");
+                snprintf(a->w_msg, sizeof(a->w_msg), first < 0 || last <= first ? tr("Select at least two notes of a hand first (Shift+drag)") : tr("Too many curves and hairpins"));
             }
         } else {                                            /* nothing selected: those at the blue line go */
             score_snapshot(s);
             if (!score_span_clear(s, s->cursor, s->cursor)) {
                 score_undo(s);
-                snprintf(a->w_msg, sizeof(a->w_msg), "Select the notes first (Shift+drag): this makes the curve or hairpin over them");
+                snprintf(a->w_msg, sizeof(a->w_msg), tr("Select the notes first (Shift+drag): this makes the curve or hairpin over them"));
             }
         }
         break;
@@ -3349,9 +3352,9 @@ static void write_tool(struct app *a, int id)
         score_snapshot(s);
         int n = id == WR_LYRICS ? score_lyrics(s, s->cursor, a->w_text) : score_chords(s, s->cursor, a->w_text);
         if (!a->w_text[0])
-            snprintf(a->w_msg, sizeof(a->w_msg), "Type the words or chords in the TEXT field first");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Type the words or chords in the TEXT field first"));
         else
-            snprintf(a->w_msg, sizeof(a->w_msg), n ? id == WR_LYRICS ? "%d words under the notes" : "%d chords over the bars" : "No notes from the blue line on for the words", n);
+            snprintf(a->w_msg, sizeof(a->w_msg), n ? id == WR_LYRICS ? tr("%d words under the notes") : tr("%d chords over the bars") : tr("No notes from the blue line on for the words"), n);
         break;
     }
     case WR_CROOT: a->w_chroot = (a->w_chroot + 1) % 12; break;
@@ -3372,9 +3375,9 @@ static void write_tool(struct app *a, int id)
         int n = accomp_drums(s, sel ? from : 0, sel ? to : 0, a->w_drum, part);
         if (!n) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "No bars to play drums in: write some notes first");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("No bars to play drums in: write some notes first"));
         } else {
-            snprintf(a->w_msg, sizeof(a->w_msg), "%s drums for %d bars in part %d", accomp_drum_names[a->w_drum], n, part + 1);
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("%s drums for %d bars in part %d"), accomp_drum_names[a->w_drum], n, part + 1);
         }
         break;
     }
@@ -3385,14 +3388,14 @@ static void write_tool(struct app *a, int id)
         if (id == WR_CTYPED) {
             sscanf(a->w_text, "%23s", word);
             if (!accomp_parse(word, &c)) {
-                snprintf(a->w_msg, sizeof(a->w_msg), word[0] ? "\"%s\" is not a chord name (C, Am, F#m7, Bbmaj7, Dsus4, G/B ...)" : "Type a chord name in the TEXT field first", word);
+                snprintf(a->w_msg, sizeof(a->w_msg), word[0] ? tr("\"%s\" is not a chord name (C, Am, F#m7, Bbmaj7, Dsus4, G/B ...)") : tr("Type a chord name in the TEXT field first"), word);
                 break;
             }
             a->w_chroot = c.root;                           /* (the buttons show what was written) */
             a->w_chqual = c.quality;
         }
         if (!write_chord(a, &c))
-            snprintf(a->w_msg, sizeof(a->w_msg), "No room for the chord here");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("No room for the chord here"));
         break;
     }
     case WR_AFILL: {
@@ -3403,15 +3406,15 @@ static void write_tool(struct app *a, int id)
         int n = accomp_fill(s, sel ? from : 0, sel ? to : 0, a->w_pat, a->w_bass, chords_part, bass_part);
         if (!n) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "No chord names: type them in TEXT, press CHORDS, then this");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("No chord names: type them in TEXT, press CHORDS, then this"));
         } else {
-            snprintf(a->w_msg, sizeof(a->w_msg), a->w_bass != BASS_OFF ? "Backing of %d chords in part %d, the bass in part %d" : "Backing of %d chords in part %d", n, chords_part + 1, bass_part + 1);
+            snprintf(a->w_msg, sizeof(a->w_msg), a->w_bass != BASS_OFF ? tr("Backing of %d chords in part %d, the bass in part %d") : tr("Backing of %d chords in part %d"), n, chords_part + 1, bass_part + 1);
         }
         break;
     }
     case WR_NOTEXT:
         score_snapshot(s);
-        snprintf(a->w_msg, sizeof(a->w_msg), "%d words and chords taken away", score_clear_text(s, sel ? from : 0, sel ? to : 0));
+        snprintf(a->w_msg, sizeof(a->w_msg), tr("%d words and chords taken away"), score_clear_text(s, sel ? from : 0, sel ? to : 0));
         break;
     case WR_VOICE:
         {
@@ -3484,7 +3487,7 @@ static void write_tool(struct app *a, int id)
                 a->w_pick_group = 18;
                 a->w_pick = 2;
             } else {
-                snprintf(a->w_msg, sizeof(a->w_msg), "This SoundFont has no variations");
+                snprintf(a->w_msg, sizeof(a->w_msg), tr("This SoundFont has no variations"));
             }
         } else if (a->w_pick == 2 && a->w_pick_group >= 16) {
             prog = i < a->w_nlist ? a->w_list_prog[i] : -1;
@@ -3526,11 +3529,11 @@ static void write_tool(struct app *a, int id)
             score_snapshot(s);
             score_prog_clear_at(s, s->part, s->cursor);
         } else if (s->cursor <= 0) {
-            snprintf(a->w_msg, sizeof(a->w_msg), "A sound change needs a place after the start: move the blue line");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("A sound change needs a place after the start: move the blue line"));
         } else {
             score_snapshot(s);
             if (!score_prog_set_at(s, s->part, s->cursor, score_prog_at(s, s->part, s->cursor)))
-                snprintf(a->w_msg, sizeof(a->w_msg), "No room for more sound changes");
+                snprintf(a->w_msg, sizeof(a->w_msg), tr("No room for more sound changes"));
         }
         break;
     case WR_REST: score_snapshot(s); s->cursor += write_len(a); break;
@@ -3545,11 +3548,11 @@ static void write_tool(struct app *a, int id)
         break;
     case WR_UNDO:
         if (!score_undo(s))
-            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to undo");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Nothing to undo"));
         break;
     case WR_REDO:
         if (!score_redo(s))
-            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to redo");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Nothing to redo"));
         break;
     case WR_BEGIN: s->cursor = 0; a->w_scroll = 0; break;
     case WR_END: s->cursor = (score_end(s) + 11) / 12 * 12; break;
@@ -3558,12 +3561,12 @@ static void write_tool(struct app *a, int id)
     case WR_METER:                                          /* from the bar of the blue line on (the first bar: the whole piece, until a change) */
         score_snapshot(s);
         if (!score_set_meter_at(s, s->cursor, (score_meter_at(s, s->cursor) + 1) % SCORE_METERS))
-            snprintf(a->w_msg, sizeof(a->w_msg), "Too many changes in the piece");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Too many changes in the piece"));
         break;
     case WR_SLOWER: case WR_FASTER:
         score_snapshot(s);
         if (!score_set_bpm_at(s, s->cursor, score_bpm_at(s, s->cursor) + (id == WR_FASTER ? 4 : -4)))
-            snprintf(a->w_msg, sizeof(a->w_msg), "Too many changes in the piece");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Too many changes in the piece"));
         break;
     case WR_INSBAR:
         score_snapshot(s);
@@ -3573,21 +3576,21 @@ static void write_tool(struct app *a, int id)
         score_snapshot(s);
         if (!score_delete_bar(s, s->cursor)) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to cut");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Nothing to cut"));
         }
         break;
     case WR_REPSTART: case WR_REPEND: case WR_VOLTA1: case WR_VOLTA2:
         score_snapshot(s);
         if (!score_mark_toggle(s, s->cursor, id == WR_REPSTART ? MARK_START : id == WR_REPEND ? MARK_END : id == WR_VOLTA1 ? MARK_VOLTA1 : MARK_VOLTA2)) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "Too many signs in the piece");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Too many signs in the piece"));
         }
         break;
     case WR_SEGNO: case WR_CODA: case WR_TOCODA: case WR_FINE: case WR_DC: case WR_DS:
         score_snapshot(s);
         if (!score_mark_toggle(s, s->cursor, id == WR_SEGNO ? MARK_SEGNO : id == WR_CODA ? MARK_CODA : id == WR_TOCODA ? MARK_TOCODA : id == WR_FINE ? MARK_FINE : id == WR_DC ? MARK_DC : MARK_DS)) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "Too many signs in the piece");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Too many signs in the piece"));
         }
         break;
     case WR_RIT: case WR_ACCEL:
@@ -3601,14 +3604,14 @@ static void write_tool(struct app *a, int id)
         }
         if (!score_ramp(s, at, bars, id == WR_RIT ? 75 : 133)) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "Too many changes in the piece");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Too many changes in the piece"));
         }
         break;
     case WR_CLEARBAR:
         score_snapshot(s);
         if (!score_clear_bar(s, s->cursor)) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), "No signs at this bar");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("No signs at this bar"));
         }
         break;
     case WR_TRDOWN: case WR_TRUP: case WR_TROCTDOWN: case WR_TROCTUP: {
@@ -3617,14 +3620,14 @@ static void write_tool(struct app *a, int id)
         int moved = score_move(s, 0, 0x7fffffff, semis);
         if (moved <= 0) {
             score_undo(s);
-            snprintf(a->w_msg, sizeof(a->w_msg), moved < 0 ? "That would leave the keyboard" : "Nothing to move");
+            snprintf(a->w_msg, sizeof(a->w_msg), moved < 0 ? tr("That would leave the keyboard") : tr("Nothing to move"));
         }
         break;
     }
     case WR_NEW:
         if (s->count && a->w_confirm != WR_NEW) {
             a->w_confirm = WR_NEW;
-            snprintf(a->w_msg, sizeof(a->w_msg), "NEW again empties the staff (UNDO brings it back)");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("NEW again empties the staff (UNDO brings it back)"));
         } else {
             score_snapshot(s);
             score_clear(s);
@@ -3635,10 +3638,10 @@ static void write_tool(struct app *a, int id)
     case WR_FROM: {
         const struct song *song = a->lesson.song;
         if (!song) {
-            snprintf(a->w_msg, sizeof(a->w_msg), "Choose a song first (SONG)");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Choose a song first (SONG)"));
         } else if (s->count && a->w_confirm != WR_FROM) {
             a->w_confirm = WR_FROM;
-            snprintf(a->w_msg, sizeof(a->w_msg), "Press again to replace what is on the staff");
+            snprintf(a->w_msg, sizeof(a->w_msg), tr("Press again to replace what is on the staff"));
         } else {
             score_snapshot(s);
             score_from_song(s, song);
@@ -3843,7 +3846,7 @@ static void move_end(struct app *a)
         fits = fits && note >= 21 && note <= 108;
     }
     if (!fits) {
-        snprintf(a->w_msg, sizeof(a->w_msg), "That would leave the keyboard");
+        snprintf(a->w_msg, sizeof(a->w_msg), tr("That would leave the keyboard"));
     } else if (a->mv_dt || a->mv_semis || a->w_drop) {
         score_snapshot(s);
         score_erase(s, a->mv_from, a->mv_to);
@@ -3853,7 +3856,7 @@ static void move_end(struct app *a)
         a->w_anchor = a->mv_from + a->mv_dt;
         s->cursor = a->mv_to + a->mv_dt;
         a->w_seen = -1;
-        snprintf(a->w_msg, sizeof(a->w_msg), "Moved %d notes (UNDO puts them back)", a->mv_clip.count);
+        snprintf(a->w_msg, sizeof(a->w_msg), tr("Moved %d notes (UNDO puts them back)"), a->mv_clip.count);
     }
     free(a->mv_clip.n);
     a->mv_clip = (struct score_clip){ 0 };
@@ -3917,7 +3920,7 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
                 int32_t dt = (int32_t)((at - a->mv_at0) / 12 + (at >= a->mv_at0 ? 0.5 : -0.5)) * 12;
                 a->mv_dt = a->mv_from + dt < 0 ? -a->mv_from : dt;
                 a->mv_semis = note - a->mv_note0;
-                snprintf(a->w_msg, sizeof(a->w_msg), "Carrying %d notes: %+d ticks, %+d semitones", a->mv_clip.count, (int)a->mv_dt, a->mv_semis);
+                snprintf(a->w_msg, sizeof(a->w_msg), tr("Carrying %d notes: %+d ticks, %+d semitones"), a->mv_clip.count, (int)a->mv_dt, a->mv_semis);
             }
             a->win.redraw = true;
             return true;
@@ -4218,7 +4221,7 @@ static void paint_words(struct app *a)
     struct wlcard c;
     words_rect(a, &c);
     w->card_float = true;
-    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Words", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
+    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, tr("Words"), lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
     w->card_float = false;
     pthread_mutex_lock(&a->lock);
     const struct song *s = a->lesson.song;
@@ -4226,7 +4229,7 @@ static void paint_words(struct app *a)
     pthread_mutex_unlock(&a->lock);
     int idx[SONG_MAX_TEXTS], start[SONG_MAX_TEXTS], n = s ? words_collect(s, idx, SONG_MAX_TEXTS) : 0;
     if (!n) {
-        const char *msg = s ? "This song has no words" : "Choose a song: its words show here as it plays";
+        const char *msg = s ? tr("This song has no words") : tr("Choose a song: its words show here as it plays");
         wlwin_text_sized(w, c.x + (c.w - (int)(lm_font_text_width(msg) * 1.5)) / 2, c.y + c.h / 2 - 12, msg, 1.5, false, lm_theme.text_dim, c.w);
     } else {
         int lines = words_lines(s, idx, n, (int)((c.w - 60) / 1.5), start, SONG_MAX_TEXTS), cur = -1;
@@ -4248,7 +4251,7 @@ static void paint_words(struct app *a)
         }
     }
     wlwin_round_fill(w, c.x + c.w - 104, c.y + c.h - 34, 88, 22, 6, lm_theme.field);
-    wlwin_text(w, c.x + c.w - 104 + (88 - lm_font_text_width("Close")) / 2, c.y + c.h - 34 + (22 - LM_FONT_H) / 2, "Close", 1, lm_theme.text_soft, 88);
+    wlwin_text(w, c.x + c.w - 104 + (88 - lm_font_text_width(tr("Close"))) / 2, c.y + c.h - 34 + (22 - LM_FONT_H) / 2, tr("Close"), 1, lm_theme.text_soft, 88);
 }
 
 static bool words_pointer(struct app *a, uint32_t op, const union lm_arg *args)
@@ -4302,7 +4305,7 @@ static void command(struct app *a, int b)
             int vn = cat_voices(a, a->cat, id), vi = voice_at(a, k, id, vn);
             if (vi >= 0 && a->acc_pick) {                        /* the list chooses the sound of the chords or of the bass */
                 if (id[vi] < 0 || (id[vi] >= 128 && id[vi] < 256) || !a->font)
-                    snprintf(a->note_msg, sizeof(a->note_msg), "%s", a->font ? "Chords and bass play the SoundFont's sounds, not drum kits" : "Chords and bass need a SoundFont");
+                    snprintf(a->note_msg, sizeof(a->note_msg), "%s", a->font ? tr("Chords and bass play the SoundFont's sounds, not drum kits") : tr("Chords and bass need a SoundFont"));
                 else {
                     pthread_mutex_lock(&a->lock);
                     *(a->acc_pick == 1 ? &a->acc_cprog : &a->acc_bprog) = id[vi];
@@ -4768,7 +4771,7 @@ static size_t tiny_font(uint8_t *out)
     p = put_chunk(p, "igen", igen, sizeof(igen));
     p = put_chunk(p, "shdr", shdr, sizeof(shdr));
     uint32_t size = (uint32_t)(p - out - 8);
-    memcpy(out, "RIFF", 4);
+    memcpy(out, N_("RIFF"), 4);
     memcpy(out + 4, &size, 4);
     memcpy(out + 8, "sfbk", 4);
     return (size_t)(p - out);
@@ -5727,7 +5730,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event };
     if (wlwin_connect(&a.win, "mellagui-synth", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Synth", "mellagui.synth", win_w, win_h, 920, 590) < 0)
+    if (wlwin_open(&a.win, N_("Synth"), "mellagui.synth", win_w, win_h, 920, 590) < 0)
         return 1;
     if (mode >= 0)
         a.lesson.mode = mode;

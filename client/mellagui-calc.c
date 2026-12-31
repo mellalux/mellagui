@@ -3305,7 +3305,7 @@ int main(int argc, char **argv)
     if (a.rail)
         wlwin_set_inset(&a.win, WLRAIL_W);          /* (after the connect, which clears the window; before the open: it makes room) */
     int height = want_h(a.mode) + (a.rail ? 0 : TAB_H + PAD);
-    if (wlwin_open(&a.win, tr("Calculator"), "mellagui.calc", want_w(a.mode, a.tape_on), height, 220, 380) < 0)
+    if (wlwin_open(&a.win, N_("Calculator"), "mellagui.calc", want_w(a.mode, a.tape_on), height, 220, 380) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     maybe_fetch(&a, false);

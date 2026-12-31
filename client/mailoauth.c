@@ -3,6 +3,7 @@
  */
 #include "mailoauth.h"
 #include "../src/sha256.h"
+#include "../src/lang.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -168,7 +169,7 @@ bool oauth_device_start(struct oauth *o, const char *client, const char *tenant)
     memset(o, 0, sizeof(*o));
     o->fd = -1;
     if (!oauth_valid_client(client)) {
-        set_err(o, "The application (client) ID is not what Microsoft gives out: letters, digits and - only");
+        set_err(o, tr("The application (client) ID is not what Microsoft gives out: letters, digits and - only"));
         return false;
     }
     snprintf(o->client, sizeof(o->client), "%s", client);
@@ -177,7 +178,7 @@ bool oauth_device_start(struct oauth *o, const char *client, const char *tenant)
     urlenc(SCOPE, sc, sizeof(sc));
     snprintf(body, sizeof(body), "client_id=%s&scope=%s", o->client, sc);
     if (!run(o, 1, "devicecode", body)) {
-        set_err(o, "Could not start curl");
+        set_err(o, tr("Could not start curl"));
         return false;
     }
     return true;
@@ -189,7 +190,7 @@ bool oauth_refresh_start(struct oauth *o, const char *client, const char *tenant
     memset(o, 0, sizeof(*o));
     o->fd = -1;
     if (!oauth_valid_client(client)) {
-        set_err(o, "The application (client) ID is not what Microsoft gives out: letters, digits and - only");
+        set_err(o, tr("The application (client) ID is not what Microsoft gives out: letters, digits and - only"));
         return false;
     }
     snprintf(o->client, sizeof(o->client), "%s", client);
@@ -202,7 +203,7 @@ bool oauth_refresh_start(struct oauth *o, const char *client, const char *tenant
     explicit_bzero(body, sizeof(body));
     explicit_bzero(rt, sizeof(rt));
     if (!ok)
-        set_err(o, "Could not start curl");
+        set_err(o, tr("Could not start curl"));
     return ok;
 }
 
@@ -249,12 +250,12 @@ bool oauth_google_start(struct oauth *o, const char *client, const char *secret)
 {
     google_init(o, client, secret);
     if (!oauth_valid_client(client) || !secret[0] || strspn(secret, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != strlen(secret)) {
-        set_err(o, "Give the client ID and the client secret of your Google app, with a space between them");
+        set_err(o, tr("Give the client ID and the client secret of your Google app, with a space between them"));
         return false;
     }
     uint8_t rnd[48];
     if (!random_bytes(rnd, sizeof(rnd))) {
-        set_err(o, "No random numbers");
+        set_err(o, tr("No random numbers"));
         return false;
     }
     b64url(rnd, 32, o->verifier, sizeof(o->verifier));
@@ -269,7 +270,7 @@ bool oauth_google_start(struct oauth *o, const char *client, const char *secret)
     if (fd < 0 || bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0 || listen(fd, 2) < 0 || getsockname(fd, (struct sockaddr *)&sa, &sl) < 0) {
         if (fd >= 0)
             close(fd);
-        set_err(o, "Could not listen for the answer of the browser");
+        set_err(o, tr("Could not listen for the answer of the browser"));
         return false;
     }
     o->lfd = fd;
@@ -292,7 +293,7 @@ bool oauth_google_refresh(struct oauth *o, const char *client, const char *secre
 {
     google_init(o, client, secret);
     if (!oauth_valid_client(client)) {
-        set_err(o, "The client ID is not what Google gives out");
+        set_err(o, tr("The client ID is not what Google gives out"));
         return false;
     }
     char cl[300], se[200], rt[OAUTH_TOK * 3 + 8], body[OAUTH_TOK * 3 + 700];
@@ -304,7 +305,7 @@ bool oauth_google_refresh(struct oauth *o, const char *client, const char *secre
     explicit_bzero(body, sizeof(body));
     explicit_bzero(rt, sizeof(rt));
     if (!ok)
-        set_err(o, "Could not start curl");
+        set_err(o, tr("Could not start curl"));
     return ok;
 }
 
@@ -362,7 +363,7 @@ static void google_answer(struct oauth *o)
     o->lfd = -1;
     if (!good) {
         char m[160];
-        snprintf(m, sizeof(m), "Google did not sign you in%s%.60s", err[0] ? ": " : "", err);
+        snprintf(m, sizeof(m), tr("Google did not sign you in%s%.60s"), err[0] ? ": " : "", err);
         set_err(o, m);
         return;
     }
@@ -375,7 +376,7 @@ static void google_answer(struct oauth *o)
     urlenc(redir, re, sizeof(re));
     snprintf(body, sizeof(body), "client_id=%s&client_secret=%s&grant_type=authorization_code&code=%s&code_verifier=%s&redirect_uri=%s", cl, se, dc, vf, re);
     if (!run(o, 2, "token", body))
-        set_err(o, "Could not start curl");
+        set_err(o, tr("Could not start curl"));
     explicit_bzero(body, sizeof(body));
     explicit_bzero(dc, sizeof(dc));
 }
@@ -386,7 +387,7 @@ static void poll_token(struct oauth *o)
     urlenc(o->device, dc, sizeof(dc));
     snprintf(body, sizeof(body), "client_id=%s&grant_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Agrant-type%%3Adevice_code&device_code=%s", o->client, dc);
     if (!run(o, 2, "token", body))
-        set_err(o, "Could not start curl");
+        set_err(o, tr("Could not start curl"));
     explicit_bzero(body, sizeof(body));
     explicit_bzero(dc, sizeof(dc));
 }
@@ -418,7 +419,7 @@ static void take_token(struct oauth *o)
             set_err(o, m);
         }
     } else {
-        set_err(o, o->len ? "The answer was not understood" : "No answer (is the net up?)");
+        set_err(o, o->len ? tr("The answer was not understood") : tr("No answer (is the net up?)"));
     }
     explicit_bzero(t, sizeof(t));
 }
@@ -460,10 +461,10 @@ int oauth_poll(struct oauth *o)
                 char d[200], m[260];
                 if (json_str(o->buf, "error_description", d, sizeof(d))) {
                     d[strcspn(d, "\r\n")] = 0;
-                    snprintf(m, sizeof(m), "Microsoft says: %.200s", d);
+                    snprintf(m, sizeof(m), tr("Microsoft says: %.200s"), d);
                     set_err(o, m);
                 } else {
-                    set_err(o, o->len ? "Microsoft's answer was not understood" : "No answer from Microsoft (is the net up?)");
+                    set_err(o, o->len ? tr("Microsoft's answer was not understood") : tr("No answer from Microsoft (is the net up?)"));
                 }
             }
         } else {
@@ -477,7 +478,7 @@ int oauth_poll(struct oauth *o)
         if (time(NULL) >= o->expires) {
             close(o->lfd);
             o->lfd = -1;
-            set_err(o, "The sign-in ran out: start again");
+            set_err(o, tr("The sign-in ran out: start again"));
         } else {
             google_answer(o);
         }
@@ -486,7 +487,7 @@ int oauth_poll(struct oauth *o)
     if (o->state == OAUTH_CODE && o->job != 3) {
         time_t now = time(NULL);
         if (now >= o->expires)
-            set_err(o, "The code ran out: start again");
+            set_err(o, tr("The code ran out: start again"));
         else if (now >= o->next)
             poll_token(o);
     }

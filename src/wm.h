@@ -368,6 +368,9 @@ void lm_wm_gadget_zoom(struct lm_wm *wm, int id, int pct);        /* a card was 
 void lm_wm_gadget_zoom_text(const struct lm_wm *wm, char *out, size_t n);
 void lm_wm_gadget_close(struct lm_wm *wm, int id);                /* off, and its file says so */
 void lm_wm_gadget_reset(struct lm_wm *wm, int id);                 /* default size, docked again */
+void lm_wm_gadget_desktop(struct lm_wm *wm, const char *name, bool all);   /* on every workspace, or only on the one in view */
+void lm_wm_gadget_desktop_text(const struct lm_wm *wm, char *out, size_t n);       /* ",name,name,": the cards on every workspace */
+bool lm_wm_gadget_bring(struct lm_wm *wm, int id);                 /* a card that is on another workspace comes to this one */
 void lm_wm_gadget_refresh(struct lm_wm *wm, int id);             /* the program of the gadget looks at the world again (SIGUSR1) */
 void lm_wm_focus_back(struct lm_wm *wm);                         /* the keyboard goes to the top window again (a gadget lets go of it) */                       /* the gadgets that are switched on are started (main.c, not on the headless backend) */
 void lm_wm_set_gadget_id(struct lm_wm *wm, int id, bool visible);

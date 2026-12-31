@@ -83,6 +83,7 @@ struct app {
     struct wlwin win;
     enum kind kind;
     struct lm_loop *loop;
+    char on_all[512];                   /* the setting `gadget-desktop`: ",name,name," = the cards on every workspace */
     char zoom_text[512];                /* the setting `gadget-zoom` ("SEQ:name=pct,...": the last order for a glued stack) ... */
     int zoom_order;                     /* ... the number of the order we have dealt with ... */
     bool zoom_seen;                     /* ... and whether the first burst of settings (it carries an old order) is over */
@@ -3412,6 +3413,10 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
         snprintf(a->zoom_text, sizeof(a->zoom_text), "%s", args[1].s);
         return;
     }
+    if (!strcmp(k, "gadget-desktop")) {
+        snprintf(a->on_all, sizeof(a->on_all), "%s", args[1].s);
+        return;
+    }
     if (!strcmp(k, "audio-profiles")) {
         snprintf(a->profiles, sizeof(a->profiles), "%s", args[1].s);
         a->win.redraw = true;
@@ -3549,6 +3554,25 @@ static bool zoom_press(struct app *a)
     return true;
 }
 
+/* Is this card on every workspace? */
+static bool on_every_desktop(const struct app *a)
+{
+    char key[64];
+    snprintf(key, sizeof(key), ",%s,", kind_name(a->kind));
+    return strstr(a->on_all, key) != NULL;
+}
+
+/* The right button: the zoom, then where the card is. */
+static void card_menu_open(struct app *a)
+{
+    char menu[400];
+    snprintf(menu, sizeof(menu), "%s\n%s",
+             a->zoom >= ZOOM_MAX ? tr("~Bigger\nSmaller\nNormal size (100 %)") : a->zoom <= ZOOM_MIN ? tr("Bigger\n~Smaller\nNormal size (100 %)") : tr("Bigger\nSmaller\nNormal size (100 %)"),
+             on_every_desktop(a) ? tr("Only on this workspace") : tr("Show on all workspaces"));
+    a->menu_kind = 0;
+    wlwin_menu(&a->win, menu);
+}
+
 static void menu_event(struct wlwin *w, int index)
 {
     struct app *a = w->data;
@@ -3569,6 +3593,11 @@ static void menu_event(struct wlwin *w, int index)
         zoom_step(a, -1);
     else if (index == 2)
         zoom_user(a, 100);
+    else if (index == 3) {
+        char v[64];
+        snprintf(v, sizeof(v), "%s %s", kind_name(a->kind), on_every_desktop(a) ? "here" : "all");
+        send_set(a, "gadget-desktop", v);
+    }
 }
 
 static uint32_t edges_at(const struct wlwin *w, double x, double y)
@@ -3650,8 +3679,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         mixer_wheel(a, lm_fixed_to_double(args[2].f));
     } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 273) {
         if (args[3].u == 1) {
-            a->menu_kind = 0;
-            wlwin_menu(w, a->zoom >= ZOOM_MAX ? tr("~Bigger\nSmaller\nNormal size (100 %)") : a->zoom <= ZOOM_MIN ? tr("Bigger\n~Smaller\nNormal size (100 %)") : tr("Bigger\nSmaller\nNormal size (100 %)"));
+            card_menu_open(a);
         }
     } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
         if (args[3].u == 0) {                                       /* released */

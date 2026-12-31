@@ -2243,6 +2243,43 @@ class TestGadget(Base):
         ctl.click(x + w - 60, y + 10)
         self.assertEqual(overlap(), clip_top)
 
+    def test_a_card_stays_on_the_workspace_where_it_was_switched_on(self):
+        def meta(code):                                           # Super+code
+            ctl.key(KEY_LEFTMETA, True)
+            ctl.tap(code)
+            ctl.key(KEY_LEFTMETA, False)
+            ctl.sync()
+
+        def go(ws):
+            meta(KEY_1 + ws)
+
+        self.addCleanup(lambda: go(0))
+        ctl.cmd('gadget 0')
+        go(1)
+        ctl.cmd('gadget 1')
+        x, y, w, h = self.rect()
+        ctl.abs(5, 300)
+        ctl.gadget_settle()
+
+        def shown(ws):
+            go(ws)
+            time.sleep(0.6)                                       # (the workspace animation)
+            return self.is_card(ctl.dump(os.path.join(tmp, 'gadws.ppm')).px(x + w // 2, y + h - 6))
+
+        self.assertTrue(shown(1))
+        self.assertFalse(shown(0))
+        go(1)
+        ctl.cmd('setraw gadget-desktop clipboard all')             # the card's menu: Show on all workspaces
+        self.assertTrue(shown(0))
+        self.assertTrue(shown(2))
+        ctl.cmd('setraw gadget-desktop clipboard here')            # ... Only on this workspace
+        self.assertTrue(shown(2))
+        self.assertFalse(shown(1))
+        go(3)
+        meta(34)                                                  # Super+G: a card that is elsewhere comes here, it is not switched off
+        self.assertTrue(shown(3))
+        self.assertFalse(shown(2))
+
     def test_history_is_limited_and_multiline_text_is_kept(self):
         for i in range(55):
             ctl.cmd('clip add item %d' % i)
@@ -52769,7 +52806,7 @@ class TestCctv(Base):
             return TestMixer.menu_entries(c, again=None)
         names = [e[0] for e in menu()]
         self.assertEqual([n.lstrip('~') for n in names], ['Pause', 'Sound on', 'Take a picture', 'Record', 'Fill the card', 'Connect again', 'Open Cameras',
-                                                          'Close', 'Take this card off the desktop', 'I am home: no alert mails'])
+                                                          'Close', 'Take this card off the desktop', 'I am home: no alert mails', 'Only on this workspace'])
         c.tap(1)                                                            # (Esc closes the menu)
         until(lambda: 'open=0' in c.cmd('dockmenu')[0], 'the menu closed')
         # the steering arrows show while the pointer is on the card; one held moves the camera, let go stops it

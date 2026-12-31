@@ -5558,6 +5558,8 @@ struct card {
     int moving;                             /* the arrow held (0..3, DIRECTION), -1 = none */
     bool in;                                /* the pointer is on the card: the arrows show */
     struct lm_rect pic;                     /* where the picture was painted */
+    uint32_t settings;
+    char on_all[512];                       /* the setting `gadget-desktop`: the cards on every workspace */
     char note[160];                         /* a word in the title row for a few seconds ("Saved", why a picture failed) */
     int64_t note_until;
 };
@@ -5665,13 +5667,23 @@ static void card_setting(struct wlc *c, uint32_t id, uint32_t op, const union lm
     struct card *k = data;
     if (op == LM_MELLAGUI_SETTINGS_V1_EVT_VALUE && !strcmp(args[0].s, "screen-off"))
         k->screen_off = !strcmp(args[1].s, "1");
+    if (op == LM_MELLAGUI_SETTINGS_V1_EVT_VALUE && !strcmp(args[0].s, "gadget-desktop"))
+        snprintf(k->on_all, sizeof(k->on_all), "%s", args[1].s);
+}
+
+static bool card_on_all(const struct card *k)
+{
+    char name[48], key[52];
+    card_name(k->cam->name, name, sizeof(name));
+    snprintf(key, sizeof(key), ",%s,", name);
+    return strstr(k->on_all, key) != NULL;
 }
 
 static void card_global(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
 {
     (void)ver;
     if (!strcmp(iface, "mellagui_settings_v1"))
-        wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, card_setting, w->data);
+        ((struct card *)w->data)->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, card_setting, w->data);
 }
 
 /* Asks the camera's thread for the small stream, or for nothing. A refused login is not tried again by this (`again` = the menu's Connect again). */
@@ -5876,7 +5888,7 @@ static void card_rec_poll(struct card *k)
     k->rec = NULL;
 }
 
-enum { CM_PAUSE, CM_SOUND, CM_PICTURE, CM_RECORD, CM_FILL, CM_AGAIN, CM_OPEN, CM_CLOSE, CM_REMOVE, CM_HOME };
+enum { CM_PAUSE, CM_SOUND, CM_PICTURE, CM_RECORD, CM_FILL, CM_AGAIN, CM_OPEN, CM_CLOSE, CM_REMOVE, CM_HOME, CM_DESK };
 
 static void card_pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
 {
@@ -5915,6 +5927,8 @@ static void card_pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
                  live && !k->paused && !k->snap ? "" : "~", live || k->rec ? "" : "~", k->rec ? tr("Stop recording") : tr("Record"),
                  k->fill ? tr("Show the whole picture") : tr("Fill the card"), stuck && !k->paused && !k->asleep ? "" : "~",
                  cctv_home(k->conf) ? tr("I am away: alert mails on") : tr("I am home: no alert mails"));
+        size_t used = strlen(menu);
+        snprintf(menu + used, sizeof(menu) - used, "\n%s", card_on_all(k) ? tr("Only on this workspace") : tr("Show on all workspaces"));
         wlwin_menu(w, menu);
         return;
     }
@@ -5981,6 +5995,14 @@ static void card_menu(struct wlwin *w, int index)
         cctv_home_set(k->conf, !cctv_home(k->conf));
         w->redraw = true;
         break;
+    case CM_DESK: {
+        char v[80], name[48];
+        card_name(k->cam->name, name, sizeof(name));
+        snprintf(v, sizeof(v), "%s %s", name, card_on_all(k) ? "here" : "all");
+        if (k->settings)
+            WLC_SEND(k->win.c, k->settings, LM_MELLAGUI_SETTINGS_V1_REQ_SET, { .s = "gadget-desktop" }, { .s = v });
+        break;
+    }
     case CM_REMOVE:
         card_remove(k->cam->name);
         w->running = false;

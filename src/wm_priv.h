@@ -501,6 +501,8 @@ struct lm_wm {
     struct {                    /* the desktop gadgets, indexed by enum lm_gadget_id */
         bool visible;
         bool placed;            /* false: docked top right (default); true: x/y chosen by dragging */
+        bool at_start;          /* started with the compositor and not mapped yet */
+        int home;               /* its workspace when there is no gadgets folder: -1 all, 1.. a workspace, 0 not said */
         int32_t x, y, w, h;
         uint32_t click_time;
     } gad[LM_GADGET_TOTAL];

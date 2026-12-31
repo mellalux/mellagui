@@ -16,6 +16,7 @@
  *   sound           0 | 1                      beeps for sticky keys
  *   gadget          0 | 1                      clipboard gadget on the desktop (Super+G)
  *   mixer           0 | 1                      volume mixer gadget on the desktop (Super+V)
+ *   gadget-desktop  NAME all | NAME here       a card: on every workspace / only on the one in view; read = ",name," of those on all
  *   sysinfo         0 | 1                      system monitor gadget: CPU, memory, temperature (Super+S)
 
  *   saver           0 | 1                      start the screensaver (mellagui-matrix, [commands] saver) when nothing was touched for saver-minutes

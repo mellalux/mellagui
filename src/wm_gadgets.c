@@ -2,7 +2,7 @@
  *
  * A gadget is a program of its own (`mellagui-gadget NAME`, or any program), one process each, and a file NAME.conf in the gadgets folder says how it is
  * run and whether it starts (`autostart`). Four names are known without a file (clipboard, mixer, system, smart): they also have a setting each (`gadget` /
- * `mixer` / `sysinfo` / `smart`, Super+G / V / S / H) that starts and ends them at once, and that writes the file's `autostart`. Its window (app id "mellagui.gadget.NAME") has a role in the wm: no frame, always under every ordinary window, on every workspace, not
+ * `mixer` / `sysinfo` / `smart`, Super+G / V / S / H) that starts and ends them at once, and that writes the file's `autostart`. Its window (app id "mellagui.gadget.NAME") has a role in the wm: no frame, always under every ordinary window, on the workspace where it was switched on or on all of them (the card's menu), not
  * focused by a click (a click only raises it above the other cards: gadget_raise), listed nowhere (win_is_gadget). The card is docked at the top
  * right under the panel, one below the other in the order of the ids, until the user moves it (the program asks for a move with xdg_toplevel.move;
  * the place is remembered by wm_places.c like every program's).
@@ -140,11 +140,12 @@ static void ext_read_file(const char *dir, const char *file)
     ext[n_ext++] = g;
 }
 
-/* Writes `autostart` into the file of a known name, keeping its other lines (a new file names the program, so it is like any other gadget's). */
-static void conf_remember(int id, bool on)
+/* Writes `key = value` into NAME.conf in the gadgets folder, keeping its other lines. A file that is not there is written only when `create` is set
+ * (it names the program, so it is like any other gadget's; without that a card started by hand would get a file and start with the compositor). */
+static bool conf_write(const char *name, const char *key, const char *value, bool create)
 {
-    if (id < 0 || id >= LM_GADGET_COUNT + n_ext || !gadget_dir[0])
-        return;
+    if (!gadget_dir[0])
+        return false;
     for (char *p = gadget_dir + 1; ; p++)                       /* the folders on the way */
         if (*p == '/' || !*p) {
             char keep = *p;
@@ -155,7 +156,7 @@ static void conf_remember(int id, bool on)
                 break;
         }
     char path[700], tmp[720], text[4096], line[EXT_CMD + 40];
-    snprintf(path, sizeof(path), "%s/%s.conf", gadget_dir, gadget_name(id));
+    snprintf(path, sizeof(path), "%s/%s.conf", gadget_dir, name);
     snprintf(tmp, sizeof(tmp), "%s.%d.tmp", path, (int)getpid());
     size_t n = 0;
     FILE *f = fopen(path, "r");
@@ -164,7 +165,9 @@ static void conf_remember(int id, bool on)
         while (*k == ' ' || *k == '\t')
             k++;
         size_t len = strlen(line);
-        if (strncmp(k, "autostart", 9) && n + len + 2 < sizeof(text)) {
+        size_t kl = strlen(key);
+        bool same = !strncmp(k, key, kl) && (k[kl] == ' ' || k[kl] == '\t' || k[kl] == '=');
+        if (!same && n + len + 2 < sizeof(text)) {
             memcpy(text + n, line, len);
             n += len;
             if (line[len - 1] != '\n')
@@ -173,20 +176,119 @@ static void conf_remember(int id, bool on)
     }
     if (f)
         fclose(f);
+    else if (create)
+        n = (size_t)snprintf(text, sizeof(text), "# A desktop gadget; autostart says whether it is on.\ncommand = mellagui-gadget %s\n", name);
     else
-        n = (size_t)snprintf(text, sizeof(text), "# A desktop gadget; autostart says whether it is on.\ncommand = mellagui-gadget %s\n", gadget_name(id));
+        return false;
     FILE *out = fopen(tmp, "w");
     if (!out)
-        return;
-    bool ok = fwrite(text, 1, n, out) == n && fprintf(out, "autostart = %s\n", on ? "yes" : "no") > 0;
+        return false;
+    bool ok = fwrite(text, 1, n, out) == n && fprintf(out, "%s = %s\n", key, value) > 0;
     ok = fclose(out) == 0 && ok;
     if (!ok || rename(tmp, path) < 0) {
         lm_warn("gadgets: cannot write %s", path);
         unlink(tmp);
+        return false;
+    }
+    return true;
+}
+
+static void conf_remember(int id, bool on)
+{
+    if (id < 0 || id >= LM_GADGET_COUNT + n_ext)
+        return;
+    if (conf_write(gadget_name(id), "autostart", on ? "yes" : "no", true) && id < LM_GADGET_COUNT)
+        over[id].autostart = on;
+}
+
+/* ---- the workspace a card is on -------------------------------------------------------------------------------------------- */
+
+/* A card's workspace is kept as `desktop = all | 1..8` in its file (without a gadgets folder: in wm->gad[].home). DESK_ALL = every workspace,
+ * 0 = never said, else the workspace counted from 1. */
+#define DESK_ALL (-1)
+
+static int desk_read(const struct lm_wm *wm, const char *name)
+{
+    int id = lm_wm_gadget_by_name(wm, name);
+    if (!gadget_dir[0])
+        return id >= 0 ? wm->gad[id].home : 0;
+    char path[700], line[EXT_CMD + 40], val[16];
+    snprintf(path, sizeof(path), "%s/%s.conf", gadget_dir, name);
+    FILE *f = fopen(path, "r");
+    int desk = 0;
+    while (f && fgets(line, sizeof(line), f))
+        if (sscanf(line, " desktop = %15s", val) == 1) {
+            int n = atoi(val);
+            desk = !strcmp(val, "all") ? DESK_ALL : n >= 1 && n <= LM_MAX_WORKSPACES ? n : 0;
+        }
+    if (f)
+        fclose(f);
+    return desk;
+}
+
+static void desk_write(struct lm_wm *wm, const char *name, int desk)
+{
+    int id = lm_wm_gadget_by_name(wm, name);
+    if (id >= 0)
+        wm->gad[id].home = desk;
+    char val[16];
+    if (desk == DESK_ALL)
+        snprintf(val, sizeof(val), "all");
+    else
+        snprintf(val, sizeof(val), "%d", desk);
+    conf_write(name, "desktop", val, false);
+}
+
+static void desk_apply(struct lm_wm *wm, struct lm_window *w, int desk)
+{
+    w->all_ws = desk == DESK_ALL;
+    w->workspace = desk > 0 ? LM_MIN(desk, ws_count(wm)) - 1 : wm->workspace;
+}
+
+/* Is the card on the workspace in view (or on all of them)? */
+static bool card_shown(const struct lm_wm *wm, const struct lm_window *w)
+{
+    return win_is_gadget(w) && win_visible(wm, w);
+}
+
+/* The menu's "Show on all workspaces" (`all`) / "Only on this workspace" (the one in view). */
+void lm_wm_gadget_desktop(struct lm_wm *wm, const char *name, bool all)
+{
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link) {
+        if (!win_is_gadget(w) || !w->mapped || strcmp(w->app_id + 16, name))
+            continue;
+        struct lm_rect before = frame_outer(w);
+        desk_apply(wm, w, all ? DESK_ALL : wm->workspace + 1);
+        desk_write(wm, name, all ? DESK_ALL : wm->workspace + 1);
+        damage_rect(wm, &before);
+        damage_frame(wm, w);
+        update_outputs(wm, w);
+        gadgets_redock(wm);
+        refresh_pointer(wm);
         return;
     }
-    if (id < LM_GADGET_COUNT)
-        over[id].autostart = on;
+}
+
+/* The names of the cards that are on every workspace, ",name,name,": what the cards' menus go by (setting `gadget-desktop`). */
+void lm_wm_gadget_desktop_text(const struct lm_wm *wm, char *out, size_t n)
+{
+    size_t o = (size_t)snprintf(out, n, ",");
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link)
+        if (win_is_gadget(w) && w->mapped && w->all_ws && o < n)
+            o += (size_t)snprintf(out + o, n - o, "%s,", w->app_id + 16);
+}
+
+/* A card that is on, but on another workspace, is brought to the one in view (its shortcut). False = it needs no bringing. */
+bool lm_wm_gadget_bring(struct lm_wm *wm, int id)
+{
+    struct lm_window *w = lm_wm_gadget_visible_id(wm, id) ? gadget_window(wm, id) : NULL;
+    if (!w || win_visible(wm, w))
+        return false;
+    lm_wm_gadget_desktop(wm, gadget_name(id), false);
+    lm_settings_changed(wm->srv->settings);
+    return true;
 }
 
 bool lm_wm_gadgets_have_folder(void)
@@ -309,25 +411,26 @@ static int gadget_rank(const struct lm_window *w)
     return LM_GADGET_COUNT + n_ext;                             /* (a card nobody listed: after the others) */
 }
 
-/* The docked cards (not moved by the user) stack downwards from the top right in the order of the ids; when the next one does not fit below the
- * previous one it starts a new column to its left. Run whenever a gadget window comes or goes. */
-void gadgets_redock(struct lm_wm *wm)
+/* Where the next docked card goes: its right edge, its top, the width of the column so far. */
+struct dock_at { int x, y, colw; };
+
+/* Docks the cards of one set: those on every workspace (`ws` < 0) or those of workspace `ws` alone. */
+static void redock_set(struct lm_wm *wm, const struct lm_output *o, int ws, struct dock_at *at)
 {
-    struct lm_output *o = gadget_output(wm);
-    if (!o)
-        return;
-    int margin = GADGET_MARGIN, x = o->x + o->width - margin, y = o->y + LM_PANEL_HEIGHT + margin, colw = 0;
+    int margin = GADGET_MARGIN;
     for (int rank = 0; rank <= LM_GADGET_COUNT + n_ext; rank++) {
         struct lm_window *w;
         lm_list_for_each(w, &wm->windows, link) {
             if (!win_is_gadget(w) || !w->mapped || WIN(w)->gad_placed || gadget_rank(w) != rank)
                 continue;
-            if (y + w->height > o->y + o->height - margin && colw > 0) {
-                x -= colw + margin;                             /* a small screen: a new column to the left */
-                y = o->y + LM_PANEL_HEIGHT + margin;
-                colw = 0;
+            if (ws < 0 ? !w->all_ws : w->all_ws || w->workspace != ws)
+                continue;
+            if (at->y + w->height > o->y + o->height - margin && at->colw > 0) {
+                at->x -= at->colw + margin;                     /* a small screen: a new column to the left */
+                at->y = o->y + LM_PANEL_HEIGHT + margin;
+                at->colw = 0;
             }
-            int nx = x - w->width, ny = y;
+            int nx = at->x - w->width, ny = at->y;
             if (nx != w->x || ny != w->y) {
                 struct lm_rect before = frame_outer(w);
                 w->x = nx;
@@ -336,9 +439,25 @@ void gadgets_redock(struct lm_wm *wm)
                 damage_frame(wm, w);
                 update_outputs(wm, w);
             }
-            y += w->height + margin;
-            colw = LM_MAX(colw, w->width);
+            at->y += w->height + margin;
+            at->colw = LM_MAX(at->colw, w->width);
         }
+    }
+}
+
+/* The docked cards (not moved by the user) stack downwards from the top right in the order of the ids; when the next one does not fit below the
+ * previous one it starts a new column to its left. The cards that are on every workspace come first, each workspace's own cards go on from there.
+ * Run whenever a gadget window comes or goes. */
+void gadgets_redock(struct lm_wm *wm)
+{
+    struct lm_output *o = gadget_output(wm);
+    if (!o)
+        return;
+    struct dock_at all = { o->x + o->width - GADGET_MARGIN, o->y + LM_PANEL_HEIGHT + GADGET_MARGIN, 0 };
+    redock_set(wm, o, -1, &all);
+    for (int ws = 0; ws < ws_count(wm); ws++) {
+        struct dock_at at = all;
+        redock_set(wm, o, ws, &at);
     }
 }
 
@@ -373,8 +492,19 @@ void gadget_map(struct lm_wm *wm, struct lm_window *w)
         if (gw > 0 && (gw != w->width || gh != w->height))
             send_configure(wm, w, gw, gh);
     }
+    /* The workspace: the one its file says. A card that started with the compositor and says none is on all of them, one that was switched on
+     * now is on the one in view. */
+    const char *name = w->app_id + 16;
+    int desk = desk_read(wm, name);
+    bool at_start = rank < LM_GADGET_COUNT + n_ext && wm->gad[rank].at_start;
+    if (!desk) {
+        desk = at_start ? DESK_ALL : wm->workspace + 1;
+        desk_write(wm, name, desk);
+    }
+    if (at_start)
+        wm->gad[rank].at_start = false;
     w->mapped = true;
-    w->workspace = wm->workspace;
+    desk_apply(wm, w, desk);
     w->minimized = false;
     lm_list_remove(&w->link);
     lm_list_insert(&wm->windows, &w->link);                     /* the bottom of the stack: above the wallpaper, below every window */
@@ -382,6 +512,7 @@ void gadget_map(struct lm_wm *wm, struct lm_window *w)
     update_outputs(wm, w);
     damage_frame(wm, w);
     refresh_pointer(wm);
+    lm_settings_changed(wm->srv->settings);                     /* (`gadget-desktop`) */
 }
 
 /* ---- the programs -------------------------------------------------------------------------------------------------------------- */
@@ -452,8 +583,10 @@ void lm_wm_gadgets_start(struct lm_wm *wm, bool headless)
         /* The clipboard card is on by default: the headless backend (the tests) starts it only when asked, the others are on only when asked anyway. */
         if (headless && i == LM_GADGET_CLIPBOARD && !getenv("MELLAGUI_GADGETS_PRELOAD"))
             wm->gad[i].visible = false;
-        else
+        else {
+            wm->gad[i].at_start = true;
             proc_start(wm, i);
+        }
     }
 }
 
@@ -487,7 +620,7 @@ void gadget_glue_begin(struct lm_wm *wm, struct lm_window *win)
         const struct lm_window *cur = queue[qh++];
         struct lm_window *other;
         lm_list_for_each(other, &wm->windows, link) {
-            if (other == win || !win_is_gadget(other) || !other->mapped || glued_to_grab(wm, other) || wm->glue.n >= LM_GADGET_TOTAL)
+            if (other == win || !card_shown(wm, other) || glued_to_grab(wm, other) || wm->glue.n >= LM_GADGET_TOTAL)
                 continue;
             bool touches = abs(other->y - (cur->y + cur->height)) <= 2 && other->x < cur->x + cur->width && other->x + other->width > cur->x;
             if (!touches)
@@ -526,7 +659,7 @@ static void gadget_snap(struct lm_wm *wm, const struct lm_window *self, const st
     TRY_Y(o->y + o->height - h);
     struct lm_window *other;
     lm_list_for_each(other, &wm->windows, link) {
-        if (other == self || !win_is_gadget(other) || !other->mapped || glued_to_grab(wm, other))
+        if (other == self || !card_shown(wm, other) || glued_to_grab(wm, other))
             continue;
         struct lm_rect pr = lm_rect_make(other->x, other->y, other->width, other->height);
         bool vover = y < pr.y + pr.h + GADGET_SNAP && y + h > pr.y - GADGET_SNAP;
@@ -572,7 +705,7 @@ static int32_t gadget_snap_line(struct lm_wm *wm, const struct lm_window *self, 
     }
     struct lm_window *other;
     lm_list_for_each(other, &wm->windows, link) {
-        if (other == self || !win_is_gadget(other) || !other->mapped)
+        if (other == self || !card_shown(wm, other))
             continue;
         struct lm_rect pr = lm_rect_make(other->x, other->y, other->width, other->height);
         if (vertical && lo < pr.y + pr.h + GADGET_SNAP && hi > pr.y - GADGET_SNAP) {
@@ -702,7 +835,7 @@ static int gadget_stack(struct lm_wm *wm, struct lm_window *origin, struct lm_wi
     for (int head = 0; head < n; head++) {
         struct lm_window *other;
         lm_list_for_each(other, &wm->windows, link) {
-            if (!win_is_gadget(other) || !other->mapped || n >= LM_GADGET_TOTAL)
+            if (!card_shown(wm, other) || n >= LM_GADGET_TOTAL)
                 continue;
             bool seen = false;
             for (int i = 0; i < n; i++)
@@ -855,11 +988,14 @@ void lm_wm_set_gadget_id(struct lm_wm *wm, int id, bool visible)
     if (id < 0 || id >= LM_GADGET_COUNT + n_ext || wm->gad[id].visible == visible)
         return;
     wm->gad[id].visible = visible;
-    if (visible)
-        proc_start(wm, id);
-    else
-        proc_stop(id);
+    wm->gad[id].at_start = false;
     conf_remember(id, visible);
+    if (visible) {
+        desk_write(wm, gadget_name(id), wm->workspace + 1);     /* a card that is switched on comes to the workspace in view */
+        proc_start(wm, id);
+    } else {
+        proc_stop(id);
+    }
     lm_settings_changed(wm->srv->settings);                     /* the panel's checkbox follows Super+G / V / S / H */
 }
 

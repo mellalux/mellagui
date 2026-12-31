@@ -193,7 +193,7 @@ void panel_info(const struct lm_wm *wm, struct lm_output *o, struct lm_panel_inf
     p->current_workspace = wm->workspace;
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link)
-        if (w->mapped)
+        if (w->mapped && !win_is_gadget(w))
             p->workspace_occupied |= 1u << w->workspace;
     p->hover_workspace = wm->hover_panel_ws;
     p->hover_launcher = wm->hover_launcher;
@@ -755,8 +755,8 @@ void lm_wm_switch_workspace(struct lm_wm *wm, int ws)
     wm->workspace = ws;
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link) {
-        if (win_is_gadget(w) || win_is_desktop(w) || win_is_pet(w) || window_on_all(w))
-            w->workspace = ws;                                  /* the gadgets, the desktop, Tom and the windows the user put there are on every workspace */
+        if (win_is_desktop(w) || win_is_pet(w) || window_on_all(w))
+            w->workspace = ws;                                  /* the desktop, Tom and the windows and cards the user put there are on every workspace */
         update_outputs(wm, w);
     }
     lm_render_set_workspace(wm->srv->render, ws);               /* (its own wallpaper, if it has one) */
@@ -2263,7 +2263,7 @@ void open_shot(struct lm_wm *wm)
 
 void move_to_workspace(struct lm_wm *wm, struct lm_window *w, int ws)
 {
-    if (ws < 0 || ws >= ws_count(wm) || w->workspace == ws)
+    if (ws < 0 || ws >= ws_count(wm) || w->workspace == ws || win_is_gadget(w))
         return;
     struct lm_rect r = frame_outer(w);
     lm_xdg_dismiss_popups(w->surface);
@@ -2469,7 +2469,7 @@ static bool run_keybind(struct lm_wm *wm, const struct lm_keybind *kb, bool pres
     }
     case LM_ACT_GADGET_TOGGLE: {                                        /* gadget-toggle NAME: a built-in card or one from the gadgets folder */
         int g = lm_wm_gadget_by_name(wm, kb->arg);
-        if (g >= 0)
+        if (g >= 0 && !lm_wm_gadget_bring(wm, g))
             lm_wm_set_gadget_id(wm, g, !wm->gad[g].visible);
         break;
     }
@@ -2478,11 +2478,13 @@ static bool run_keybind(struct lm_wm *wm, const struct lm_keybind *kb, bool pres
             lm_input_cycle_layout(wm->srv->input, kb->action == LM_ACT_LAYOUT_PREV ? -1 : 1);
         break;
     case LM_ACT_GADGET_CLIPBOARD:
-        lm_wm_set_gadget(wm, !wm->gad[LM_GADGET_CLIPBOARD].visible);
+        if (!lm_wm_gadget_bring(wm, LM_GADGET_CLIPBOARD))
+            lm_wm_set_gadget(wm, !wm->gad[LM_GADGET_CLIPBOARD].visible);
         break;
     case LM_ACT_CLIPBOARD_PICK: {               /* pick from the clipboard history with the arrow keys: the card gets the keyboard */
         if (!wm->gad[LM_GADGET_CLIPBOARD].visible)
             lm_wm_set_gadget(wm, true);
+        lm_wm_gadget_bring(wm, LM_GADGET_CLIPBOARD);
         struct lm_window *cw = gadget_window(wm, LM_GADGET_CLIPBOARD);
         if (cw) {
             gadget_raise(wm, cw);                           /* (another card may lie partly over it) */
@@ -2491,9 +2493,18 @@ static bool run_keybind(struct lm_wm *wm, const struct lm_keybind *kb, bool pres
         }
         break;
     }
-    case LM_ACT_GADGET_MIXER: lm_wm_set_gadget_id(wm, LM_GADGET_MIXER, !wm->gad[LM_GADGET_MIXER].visible); break;
-    case LM_ACT_GADGET_SYSTEM: lm_wm_set_gadget_id(wm, LM_GADGET_SYSTEM, !wm->gad[LM_GADGET_SYSTEM].visible); break;
-    case LM_ACT_GADGET_SMART: lm_wm_set_gadget_id(wm, LM_GADGET_SMART, !wm->gad[LM_GADGET_SMART].visible); break;
+    case LM_ACT_GADGET_MIXER:
+        if (!lm_wm_gadget_bring(wm, LM_GADGET_MIXER))
+            lm_wm_set_gadget_id(wm, LM_GADGET_MIXER, !wm->gad[LM_GADGET_MIXER].visible);
+        break;
+    case LM_ACT_GADGET_SYSTEM:
+        if (!lm_wm_gadget_bring(wm, LM_GADGET_SYSTEM))
+            lm_wm_set_gadget_id(wm, LM_GADGET_SYSTEM, !wm->gad[LM_GADGET_SYSTEM].visible);
+        break;
+    case LM_ACT_GADGET_SMART:
+        if (!lm_wm_gadget_bring(wm, LM_GADGET_SMART))
+            lm_wm_set_gadget_id(wm, LM_GADGET_SMART, !wm->gad[LM_GADGET_SMART].visible);
+        break;
     case LM_ACT_CLOSE:
         if (f) lm_wm_window_close(f);
         break;

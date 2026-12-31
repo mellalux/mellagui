@@ -261,12 +261,15 @@ static int load_std_tables(struct jpeg *j)
     p4 = p4 * F2F(-0.390180644f); \
     t3 += p1 + p4; t2 += p2 + p3; t1 += p2 + p4; t0 += p1 + p3;
 
+static int clamp_to(int v, int m) { return v < -m ? -m : v > m ? m : v; }
 static uint8_t clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
 
 /* d: 64 dequantized coefficients in natural order -> an 8x8 block of samples written with the given stride. */
-static void idct_block(uint8_t *out, int stride, const int *d)
+static void idct_block(uint8_t *out, int stride, const int *in)
 {
-    int val[64];
+    int val[64], d[64];
+    for (int i = 0; i < 64; i++)                /* a real 8-bit picture stays well inside these; a damaged one must not overflow the sums */
+        d[i] = clamp_to(in[i], 2048);
     for (int i = 0; i < 8; i++) {
         if (!d[i + 8] && !d[i + 16] && !d[i + 24] && !d[i + 32] && !d[i + 40] && !d[i + 48] && !d[i + 56]) {
             int dc = d[i] * 4;
@@ -286,7 +289,9 @@ static void idct_block(uint8_t *out, int stride, const int *d)
         }
     }
     for (int r = 0; r < 8; r++) {
-        const int *v = val + r * 8;
+        int *v = val + r * 8;
+        for (int i = 0; i < 8; i++)
+            v[i] = clamp_to(v[i], 16384);
         uint8_t *o = out + r * stride;
         IDCT_1D(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7])
         x0 += 65536 + (128 << 17);
@@ -322,7 +327,7 @@ static int decode_block_seq(struct jpeg *j, struct comp *c, int bx, int by)
     if (t < 0 || t > 11)
         return -1;
     int diff = t ? extend(get_bits(j, t), t) : 0;
-    c->dc_pred += diff;
+    c->dc_pred = clamp_to(c->dc_pred + diff, 32767);     /* (a damaged file adds up without end) */
     blk[0] = c->dc_pred * q[0];
     for (int k = 1; k < 64;) {
         int rs = huff_decode(j, ha);
@@ -353,7 +358,7 @@ static int decode_block_prog(struct jpeg *j, struct comp *c, int16_t *b, const s
             if (t < 0 || t > 11)
                 return -1;
             int diff = t ? extend(get_bits(j, t), t) : 0;
-            c->dc_pred += diff;
+            c->dc_pred = clamp_to(c->dc_pred + diff, 32767);     /* (a damaged file adds up without end) */
             b[0] = (int16_t)(c->dc_pred * (1 << s->al));
         } else if (get_bit(j)) {
             b[0] = (int16_t)(b[0] | (1 << s->al));

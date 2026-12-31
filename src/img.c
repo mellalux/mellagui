@@ -381,7 +381,8 @@ static int decode_png(const uint8_t *d, size_t len, struct lm_image *img, char *
                 idat = t;
                 idat_cap = nc;
             }
-            memcpy(idat + idat_len, body, n);
+            if (n)                                      /* (an empty one before any other: idat is still NULL) */
+                memcpy(idat + idat_len, body, n);
             idat_len += n;
         } else if (!memcmp(type, "IEND", 4)) {
             seen_iend = 1;

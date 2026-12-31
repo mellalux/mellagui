@@ -425,8 +425,8 @@ time_t mm_date(const char *s)
     if (!isdigit((unsigned char)*p))
         return 0;
     int day = 0;
-    while (isdigit((unsigned char)*p))
-        day = day * 10 + (*p++ - '0');
+    for (; isdigit((unsigned char)*p); p++)
+        day = day < 100000 ? day * 10 + (*p - '0') : day;         /* (too long a number stays too large, not wrapped) */
     while (*p == ' ' || *p == '-')
         p++;
     int mon = -1;
@@ -440,10 +440,8 @@ time_t mm_date(const char *s)
     while (*p == ' ' || *p == '-')
         p++;
     int year = 0, yl = 0;
-    while (isdigit((unsigned char)*p)) {
-        year = year * 10 + (*p++ - '0');
-        yl++;
-    }
+    for (; isdigit((unsigned char)*p); p++, yl++)
+        year = year < 100000 ? year * 10 + (*p - '0') : year;
     if (yl == 2)
         year += year < 50 ? 2000 : 1900;
     else if (yl == 3)
@@ -465,7 +463,8 @@ time_t mm_date(const char *s)
     int zone = 0;
     if ((*p == '+' || *p == '-') && isdigit((unsigned char)p[1])) {
         int v = (int)strtol(p + 1, NULL, 10);
-        zone = (v / 100 * 60 + v % 100) * 60 * (*p == '-' ? -1 : 1);
+        if (v >= 0 && v <= 2400)                            /* (anything else is no zone, and could overflow) */
+            zone = (v / 100 * 60 + v % 100) * 60 * (*p == '-' ? -1 : 1);
     } else if (isalpha((unsigned char)*p)) {
         static const struct { const char *n; int h; } Z[] = { { "est", -5 }, { "edt", -4 }, { "cst", -6 }, { "cdt", -5 }, { "mst", -7 }, { "mdt", -6 },
                                                               { "pst", -8 }, { "pdt", -7 } };
@@ -473,7 +472,7 @@ time_t mm_date(const char *s)
             if (!strncasecmp(p, Z[i].n, 3))
                 zone = Z[i].h * 3600;
     }
-    if (day < 1 || day > 31 || hh > 24 || mi > 59 || ss > 60 || year < 1970 || year > 2200)
+    if (day < 1 || day > 31 || hh < 0 || hh > 24 || mi < 0 || mi > 59 || ss < 0 || ss > 60 || year < 1970 || year > 2200)
         return 0;
     int64_t t = days_from_civil(year, (unsigned)mon + 1, (unsigned)day) * 86400 + hh * 3600 + mi * 60 + ss - zone;
     return t > 0 ? (time_t)t : 0;
@@ -1906,6 +1905,8 @@ int mm_selftest(void)
     CHECK(mm_date("1 Jul 2003 08:52 GMT") == 1057049520);
     CHECK(mm_date("17-Jul-1996 02:44:25 -0700") == 837596665);
     CHECK(mm_date("garbage") == 0 && mm_date(NULL) == 0);
+    CHECK(mm_date("999999999999 Jul 2003 08:52 GMT") == 0 && mm_date("1 Jul 999999999999 08:52 GMT") == 0);    /* numbers that do not fit an int */
+    CHECK(mm_date("1 Jul 2003 08:-2000000000 GMT") == 0 && mm_date("1 Jul 2003 08:52 +999999999") == 1057049520);
 
     char nm[100], ad[100];
     mm_address("\"Hans M\xc3\xbc" "ller, Jr.\" <hans@example.com>, b@c.d", nm, sizeof(nm), ad, sizeof(ad));

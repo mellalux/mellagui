@@ -5041,6 +5041,10 @@ class TestClients(Base):
         self.assertIn('urn:btih:' + h, j['magnet link'])
         self.assertTrue(j['size'].startswith('2.0 GiB'), j['size'])
         self.assertEqual(j['file list'][0], 'a/x.bin  (1000 B)')
+        # the name is the last thing in the file and has no NUL after it: the info line takes only its bytes
+        open(os.path.join(d, 'e.torrent'), 'wb').write(b'd4:infod6:lengthi1e4:name1:aee')
+        rc, out, line = run(os.path.join(d, 'e.torrent'))
+        self.assertEqual((rc, line), (0, 'Torrent, a, 1 B, 1 file'))
         open(os.path.join(d, 'd.torrent'), 'wb').write(b'd4:spami1ee')
         self.assertEqual(run(os.path.join(d, 'd.torrent'))[0], 1)
         # a Jupyter notebook: a Markdown page of the cells
@@ -12465,7 +12469,8 @@ class TestLock(Base):
                 time.sleep(0.05)
             self.assertEqual(st['message'], message)
 
-        _, c, _ = self.start('lock-eyes', file=os.path.join(d, 'lock.conf'), env={'MELLAGUI_FACE_BIN': fake})
+        _, c, _ = self.start('lock-eyes', file=os.path.join(d, 'lock.conf'), env={'MELLAGUI_FACE_BIN': fake,
+                                  'MELLAGUI_TOBII_REPLAY': os.devnull})           # (a tracker is there, whatever this machine has)
         c.cmd('lock set - pin 1357 0 0 0')                           # (no standby: it would allow an automatic look again)
         c.cmd('lock face 1357 1')
         c.cmd('lock now')
@@ -12500,7 +12505,8 @@ class TestLock(Base):
         os.makedirs(d)
         with open(os.path.join(d, 'face.prints'), 'w') as f:
             f.write('x')
-        _, c, _ = self.start('lock-on', file=os.path.join(d, 'lock.conf'), env={'MELLAGUI_FACE_BIN': fake})
+        _, c, _ = self.start('lock-on', file=os.path.join(d, 'lock.conf'), env={'MELLAGUI_FACE_BIN': fake,
+                                  'MELLAGUI_TOBII_REPLAY': os.devnull})           # (a tracker is there, whatever this machine has)
         c.cmd('lock set - pin 1357 0 0 0')
         c.cmd('lock face 1357 1')
         c.cmd('lock now')
@@ -16910,7 +16916,7 @@ class TestTray(Base):
         wl = cl.wl
         tray = wl.bind('mellagui_tray_v1')
         its = [self.item(cl, tray)[1] for _ in range(6)]
-        self.assertEqual(len(self.items()), 4, 'more than 4 items of one client are shown')
+        self.assertEqual(len(self.items()), 5, 'more than 5 items of one client are shown')
         shm = Shm(wl, 200 * 200 * 4)
         big = shm.buffer(100, 100, argb=0xffff00ff)                           # too big: ignored, the program is not punished
         wl.request(its[0], 'set_icon', big)
@@ -22649,6 +22655,70 @@ class TestDu(Base):
         time.sleep(0.05)
         ctl.click(x, y)
         self.wait_title('big - Disk usage')
+
+class TestDamagedFiles(unittest.TestCase):
+    """Files made to trip a reader up, given to the viewer's --decode (no compositor needed)."""
+    VIEW = os.environ.get('MELLAGUI_VIEW_BIN', os.path.join(ROOT, 'build', 'mellagui-view'))
+
+    def decode(self, name, data):
+        if not os.path.exists(self.VIEW):
+            self.skipTest('mellagui-view not built')
+        d = tempfile.mkdtemp(prefix='damaged-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        with open(os.path.join(d, name), 'wb') as f:
+            f.write(data)
+        return subprocess.run([self.VIEW, '--decode', os.path.join(d, name), os.path.join(d, 'out.ppm')], capture_output=True, text=True, timeout=20)
+
+    def test_h264_cropping_that_would_wrap_round_is_refused(self):
+        def ue(v):
+            b = bin(v + 1)[2:]
+            return '0' * (len(b) - 1) + b
+        def nal(head, bits):
+            bits += '1'
+            bits += '0' * (-len(bits) % 8)
+            out, zeros = bytearray([head]), 0
+            for i in range(0, len(bits), 8):
+                c = int(bits[i:i + 8], 2)
+                if zeros >= 2 and c <= 3:
+                    out.append(3)
+                    zeros = 0
+                out.append(c)
+                zeros = zeros + 1 if c == 0 else 0
+            return bytes(out)
+        # baseline, one macroblock; twice frame_crop_right_offset does not fit an int and made the picture 1016 wide
+        sps = nal(0x67, format(66, '08b') + '0' * 8 + format(30, '08b') + ue(0) + ue(0) + ue(2) + ue(1) + '0' + ue(0) + ue(0) + '1' + '1' + '1' +
+                  ue(0) + ue((2 ** 32 - 1000) // 2) + ue(0) + ue(0) + '0')
+        pps = nal(0x68, ue(0) + ue(0) + '00' + ue(0) + ue(0) + ue(0) + '000' + '111' + '000')
+        def box(kind, body):
+            return struct.pack('>I', 8 + len(body)) + kind + body
+        def table(kind, *words):
+            return box(kind, struct.pack('>%dI' % (1 + len(words)), 0, *words))
+        entry = bytearray(78)
+        entry[24:28] = struct.pack('>HH', 16, 16)
+        avcc = bytes([1, 66, 0, 30, 0xff, 0xe1]) + struct.pack('>H', len(sps)) + sps + b'\x01' + struct.pack('>H', len(pps)) + pps
+        ftyp = box(b'ftyp', b'isom' + bytes(4) + b'isom')
+        sample = b'\x00\x00\x00\x02\x65\x80'
+
+        def moov(offset):
+            stbl = (box(b'stsd', struct.pack('>II', 0, 1) + box(b'avc1', bytes(entry) + box(b'avcC', avcc))) + table(b'stts', 1, 1, 100) +
+                    table(b'stsz', len(sample), 1) + table(b'stsc', 1, 1, 1, 1) + table(b'stco', 1, offset))
+            mdia = (box(b'mdhd', struct.pack('>6I', 0, 0, 0, 1000, 100, 0)) + box(b'hdlr', bytes(8) + b'vide' + bytes(13)) +
+                    box(b'minf', box(b'stbl', stbl)))
+            return box(b'moov', box(b'trak', box(b'mdia', mdia)))
+
+        offset = len(ftyp) + len(moov(0)) + 8
+        r = self.decode('crop.mp4', ftyp + moov(offset) + box(b'mdat', sample))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('damaged or unusual SPS', r.stderr)
+
+    def test_png_with_an_empty_data_chunk_first(self):
+        def chunk(kind, body):
+            return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+        png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) + chunk(b'IDAT', b'') +
+               chunk(b'IDAT', zlib.compress(b'\x00\x10\x20\x30')) + chunk(b'IEND', b''))
+        r = self.decode('empty.png', png)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
 
 class TestViewer(Base):
     """mellagui-view in a window: browsing, zoom, title."""
@@ -39632,7 +39702,7 @@ class TestKeys(Base):
             self.assertIn(want, t)
         self.assertIn('Super+Shift+R = reload-config', t)
         self.assertIn('Super+Slash = exec mellagui-keys', t)
-        self.assertEqual(len(t), 64)
+        self.assertEqual(len(t), 76)
         listed = []                                             # the shortcut list's values hold every binding
         for i in range(11):
             c.cmd('setting keys-help-%d' % i)                   # (a value of several lines: the first one comes as "ok ...")
@@ -39683,7 +39753,7 @@ class TestKeys(Base):
         t = self.table(c)
         self.assertIn('Super+Q = close', t)                     # the default survives every rejected line
         self.assertIn('Ctrl+Alt+T = terminal', t)
-        self.assertEqual(len(t), 65)
+        self.assertEqual(len(t), 77)
         self.assertTrue(alive_p(p))
 
 
@@ -43036,7 +43106,7 @@ class TestKeysEdit(Base):
 
     def test_pages_list_the_table_in_order(self):
         c = self.start('mellagui-ke1')
-        self.assertEqual(self.get(c, 'keys-count'), '64')
+        self.assertEqual(self.get(c, 'keys-count'), '76')
         first = self.rows(c, 0)
         self.assertEqual(len(first), 10)
         self.assertEqual(first[0], ('Super+Enter', 'terminal'))
@@ -43044,8 +43114,9 @@ class TestKeysEdit(Base):
         self.assertEqual(len(self.rows(c, 3)), 10)
         self.assertEqual(len(self.rows(c, 4)), 10)
         self.assertEqual(len(self.rows(c, 5)), 10)
-        self.assertEqual(len(self.rows(c, 6)), 4)
-        self.assertEqual(self.rows(c, 99), self.rows(c, 6))                   # a page past the end is the last one
+        self.assertEqual(len(self.rows(c, 6)), 10)
+        self.assertEqual(len(self.rows(c, 7)), 6)
+        self.assertEqual(self.rows(c, 99), self.rows(c, 7))                   # a page past the end is the last one
         self.assertIn('close', self.get(c, 'keys-actions').split())
         self.assertNotIn('none', self.get(c, 'keys-actions').split())
 
@@ -43068,13 +43139,13 @@ class TestKeysEdit(Base):
         self.assertNotIn('Alt+F4', open(self.path).read())
         c.cmd('setraw keys-reset 1')
         self.assertEqual(open(self.path).read(), '# top\n[menu]\nA = echo a\n\n[theme]\naccent = #ff0000\n')
-        self.assertEqual(self.get(c, 'keys-count'), '64')
+        self.assertEqual(self.get(c, 'keys-count'), '76')
 
     def test_the_file_and_section_are_created(self):
         c = self.start('mellagui-ke3')
         c.cmd('setraw keys-set Super+X%sexec true' % self.US)
         self.assertEqual(open(self.path).read(), '[keys]\nSuper+X = exec true\n')
-        self.assertEqual(self.get(c, 'keys-count'), '65')
+        self.assertEqual(self.get(c, 'keys-count'), '77')
 
     def test_refused(self):
         c = self.start('mellagui-ke4', '[keys]\nSuper+T = run\n')

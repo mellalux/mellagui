@@ -102,21 +102,23 @@ struct lm_h264dec *lm_h264dec_create(const uint8_t *sps, size_t sps_len, const u
     if (lm_br_ue(&r, &v) < 0 || v < 1 || v > 1)
         { snprintf(err, errsz, "not supported: more than one reference picture"); goto fail; }
     lm_br_get(&r, 1);                                               /* gaps_in_frame_num */
-    if (lm_br_ue(&r, &v) < 0)
+    if (lm_br_ue(&r, &v) < 0 || v >= 512)
         goto bad_sps;
     d->mbw = (int)v + 1;
-    if (lm_br_ue(&r, &v) < 0)
+    if (lm_br_ue(&r, &v) < 0 || v >= 512)
         goto bad_sps;
     d->mbh = (int)v + 1;
     if (!lm_br_get(&r, 1))
         { snprintf(err, errsz, "not supported: interlaced video"); goto fail; }
     lm_br_get(&r, 1);                                               /* direct_8x8_inference_flag */
-    if (d->mbw > 512 || d->mbh > 512 || (long)d->mbw * d->mbh > 65536)       /* at most 4096 x 4096 */
+    if ((long)d->mbw * d->mbh > 65536)                                       /* at most 4096 x 4096 */
         goto bad_sps;
     int cl = 0, cr = 0, ct = 0, cb = 0;
     if (lm_br_get(&r, 1)) {
         uint32_t a, b2, c, e2;
         if (lm_br_ue(&r, &a) < 0 || lm_br_ue(&r, &b2) < 0 || lm_br_ue(&r, &c) < 0 || lm_br_ue(&r, &e2) < 0)
+            goto bad_sps;
+        if (a > 4096 || b2 > 4096 || c > 4096 || e2 > 4096)         /* a huge one would wrap round and make the picture wider than it is */
             goto bad_sps;
         cl = (int)a * 2;
         cr = (int)b2 * 2;

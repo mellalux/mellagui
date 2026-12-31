@@ -13,7 +13,6 @@
 "created" = "loodud"
 "created by" = "looja"
 ",\"... %d more files\"" = ",\"... veel %d faili\""
-"Torrent, %.60s, %s, %d file" "Torrent, %.60s, %s, %d files" = "Torrent, %.60s, %s, %d fail" "Torrent, %.60s, %s, %d faili"
 "Torrent, %.*s, %s, %d file" "Torrent, %.*s, %s, %d files" = "Torrent, %.*s, %s, %d fail" "Torrent, %.*s, %s, %d faili"
 "... (more lines)\n" = "... (veel ridu)\n"
 "\n*(the rest of the notebook is not shown)*\n" = "\n*(ülejäänud märkmikku ei näidata)*\n"

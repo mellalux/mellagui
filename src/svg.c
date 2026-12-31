@@ -968,7 +968,7 @@ static void path_parse(struct path *pa, const char *d, double tol)
         else if (C == 'C') ok = svg_num(&p, &v[0]) && svg_num(&p, &v[1]) && svg_num(&p, &v[2]) && svg_num(&p, &v[3]) && svg_num(&p, &v[4]) && svg_num(&p, &v[5]);
         else if (C == 'S' || C == 'Q') ok = svg_num(&p, &v[0]) && svg_num(&p, &v[1]) && svg_num(&p, &v[2]) && svg_num(&p, &v[3]);
         else if (C == 'A') {
-            bool la, sw;
+            bool la = false, sw = false;
             ok = svg_num(&p, &v[0]) && svg_num(&p, &v[1]) && svg_num(&p, &v[2]) && svg_flag(&p, &la) && svg_flag(&p, &sw) && svg_num(&p, &v[5]) && svg_num(&p, &v[6]);
             v[3] = la;
             v[4] = sw;

@@ -679,9 +679,8 @@ char *torrent_json(const uint8_t *d, size_t n, char *info, size_t infon)
         sb_add(&o, "]", 1);
     }
     sb_add(&o, "}", 1);
-    snprintf(info, infon, trn("Torrent, %.60s, %s, %d file", "Torrent, %.60s, %s, %d files", nfiles), name && name->t == B_STR ? (const char *)name->s : "", hs, nfiles);
-    if (name && name->t == B_STR && name->sl < 60)
-        snprintf(info, infon, trn("Torrent, %.*s, %s, %d file", "Torrent, %.*s, %s, %d files", nfiles), (int)name->sl, (const char *)name->s, hs, nfiles);
+    int nl = name && name->t == B_STR ? (int)(name->sl < 60 ? name->sl : 60) : 0;   /* (the name is not NUL ended: it lies in the file's bytes) */
+    snprintf(info, infon, trn("Torrent, %.*s, %s, %d file", "Torrent, %.*s, %s, %d files", nfiles), nl, nl ? (const char *)name->s : "", hs, nfiles);
     bv_free(&top);
     if (o.full) {
         free(o.s);

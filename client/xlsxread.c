@@ -562,7 +562,7 @@ struct styles {
 static void parse_workbook(const char *buf, size_t len, struct sheetref *refs, int *n, bool *d1904)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 };
     *n = 0;
     *d1904 = false;
@@ -593,7 +593,7 @@ static void parse_workbook(const char *buf, size_t len, struct sheetref *refs, i
 static int parse_rels(const char *buf, size_t len, struct rel *rels, int max)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 };
     int n = 0;
     while (xml_next(&x, &e) != XE_END) {
@@ -657,7 +657,7 @@ static char *resolve_target(const char *target)
 static void parse_styles(const char *buf, size_t len, struct styles *st)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 }, b = { 0 };
     struct { int id, kind; } custom[256];
     int ncustom = 0;
@@ -780,7 +780,7 @@ static int col_of(const char *ref)
 static void parse_sheet(const char *buf, size_t len, const struct styles *st, bool d1904, int max_rows, int max_cols, struct grid *g)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 }, v = { 0 }, f = { 0 }, t = { 0 };
     bool in_data = false, in_row = false, in_c = false, in_v = false, in_f = false, in_is = false, in_t = false, in_rph = false;
     int rownum = 0, prevcol = -1, col = 0, style = 0;
@@ -930,7 +930,7 @@ static void parse_sheet(const char *buf, size_t len, const struct styles *st, bo
 static void parse_sst(const char *buf, size_t len, char **sst, const uint8_t *need, long count)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf t = { 0 };
     long idx = 0;
     bool in_t = false, in_rph = false;
@@ -2072,7 +2072,7 @@ static char *ods_fallback(const char *vtype, const char *val, const char *date, 
 static void ods_parse(const char *buf, size_t len, int sel, bool allow_hidden, int max_rows, int max_cols, struct ods_out *o)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 }, text = { 0 }, tmp = { 0 }, vt = { 0 }, val = { 0 }, date = { 0 }, tim = { 0 }, boolv = { 0 }, str = { 0 }, formula = { 0 };
     char hid_style[ODS_STYLES][48];
     int nhid = 0;
@@ -3581,7 +3581,7 @@ static int style_level(const char *name)
 static int parse_dstyles(const char *buf, size_t len, struct dstyle *st, int max)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 };
     int n = 0;
     char cur[64] = "";
@@ -3606,7 +3606,7 @@ static int parse_dstyles(const char *buf, size_t len, struct dstyle *st, int max
 static void parse_dnum(const char *buf, size_t len, struct dnum *dn)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 };
     int cur_abs = -1, cur_lvl = -1, cur_num = -1;
     for (int i = 0; i < 256; i++)
@@ -3649,7 +3649,7 @@ static bool val_off(struct xev *e, struct xbuf *a)
 static void docx_convert(struct docb *db, const char *buf, size_t len, const struct dstyle *st, int nst, const struct dnum *dn)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 }, tx = { 0 };
     tx.limit = 1u << 20;
     int skip = 0;
@@ -3746,7 +3746,7 @@ struct ostyle {
 static void odf_convert(struct docb *db, const char *buf, size_t len, bool presentation)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 }, tx = { 0 }, tmp = { 0 };
     tx.limit = 1u << 20;
     tmp.limit = 1u << 20;
@@ -3888,7 +3888,7 @@ static void odf_convert(struct docb *db, const char *buf, size_t len, bool prese
 static void pptx_convert(struct docb *db, const char *buf, size_t len)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 }, tx = { 0 };
     tx.limit = 1u << 20;
     bool in_t = false, title = false, nobullet = false, rb = false, ri = false, junk = false;
@@ -3983,7 +3983,7 @@ static bool ci_name(const struct xev *e, const char *n)
 static void epub_convert(struct docb *db, const char *buf, size_t len)
 {
     struct xml x = { buf, buf + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf tx = { 0 }, tmp = { 0 }, a = { 0 };
     tx.limit = 1u << 20;
     tmp.limit = 1u << 20;
@@ -4115,7 +4115,7 @@ static int epub_convert_book(const struct zip *z, struct docb *db, char *title, 
     char opf[512] = "";
     {
         struct xml x = { cx, cx + len };
-        struct xev e;
+        struct xev e = { 0 };
         struct xbuf a = { 0 };
         while (xml_next(&x, &e) != XE_END)
             if (is(&e, "rootfile") && (e.kind == XE_OPEN || e.kind == XE_SELF) && xattr(&e, "full-path", &a)) {
@@ -4141,7 +4141,7 @@ static int epub_convert_book(const struct zip *z, struct docb *db, char *title, 
     char **spine = calloc(1000, sizeof(char *));
     int nspine = 0;
     struct xml x = { ox, ox + len };
-    struct xev e;
+    struct xev e = { 0 };
     struct xbuf a = { 0 }, t = { 0 };
     bool in_title = false, in_author = false;
     title[0] = author[0] = 0;

@@ -158,7 +158,7 @@ All three are the client's own doing; the compositor only knows the tree's app i
 ## New Year's countdown (client/mellagui-newyear.c)
 
 The compositor starts it at every login (`src/main.c`, not headless, not the login screen); one instance waits (lock in
-`$XDG_RUNTIME_DIR`). `mellagui-newyear` sleeps with no window until 23:59:00 of 31 December, counts the seconds down, sends fireworks up at midnight for 90 s and exits;
+`$XDG_RUNTIME_DIR`). `mellagui-newyear` sleeps with no window until 23:59:00 of 31 December, counts the seconds down, sends fireworks up at midnight for an hour and exits;
 The desktop's Tom goes and lies down under a sofa at the bottom right (`$XDG_RUNTIME_DIR/mellagui-newyear.sofa`, read by mellagui-tom; the window is painted over him). `--now` is a rehearsal (midnight in 12 s). It takes no pointer and holds an idle
 inhibitor. It borrows the disco ball's app id `mellagui.disco` (painted over everything by `wm_pet.c`, so a running compositor needs no restart):
 it is not shown while the ball is on, and is hidden like the pets under a full screen window, the overview and the lock screen.

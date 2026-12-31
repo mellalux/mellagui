@@ -27,7 +27,7 @@
 #include "wlwin.h"
 
 #define MAX_SPARKS 2600
-#define SHOW_S 90.0                     /* how long the fireworks go on */
+#define SHOW_S 3600.0                   /* how long the fireworks go on */
 #define FADE_S 6.0
 
 struct spark {
@@ -241,7 +241,7 @@ int main(int argc, char **argv)
     struct tm tm;
     localtime_r(&t, &tm);
     static struct app a;
-    a.year = tm.tm_year + 1901;
+    a.year = tm.tm_year + (now_mode && tm.tm_mon == 0 ? 1900 : 1901);       /* (a rehearsal in January: the year that has just begun) */
     struct tm next = { .tm_year = tm.tm_year + 1, .tm_mday = 1, .tm_isdst = -1 };
     time_t target = now_mode ? t + 12 : mktime(&next);
     wlwin_argb();

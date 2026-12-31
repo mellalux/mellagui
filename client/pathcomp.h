@@ -26,7 +26,7 @@ static inline void lm_resolve_path(const char *base, const char *text, char *out
     else if (text[0] == '/')
         len = snprintf(out, sz, "%s", text);
     else
-        snprintf(out, sz, "%.*s%s%.*s", (int)(sz / 2), base, base[1] ? "/" : "", (int)(sz / 2) - 2, text);
+        snprintf(out, sz, "%.*s%s%.*s", (int)(sz / 2), base, base[0] && base[1] ? "/" : "", (int)(sz / 2) - 2, text);
     if (sz && (len < 0 || (size_t)len >= sz))
         out[0] = 0;
 }

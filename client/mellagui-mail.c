@@ -8548,9 +8548,7 @@ static void oauth_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 #define RL_ROW 26
 #define RL_VIS 4
 
-static const char *const RL_FIELD[3] = { "From", "To", "Subject" };
-
-/* the same as they stand on the screen (the calculator's "From" / "To" mean something else) */
+/* the fields of a rule (the calculator's "From" / "To" mean something else) */
 static const char *rl_field(int k)
 {
     return k == 0 ? trc("mail", "From") : k == 1 ? trc("mail", "To") : trc("mail", "Subject");

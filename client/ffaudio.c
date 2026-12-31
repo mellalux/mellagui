@@ -15,6 +15,7 @@
 #include "img.h"
 #include "util.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 #include <poll.h>
 
 struct ffaudio {
@@ -88,7 +89,7 @@ struct ffaudio *ffaudio_start(const char *path, uint64_t start_ms, int player, c
     find_players();
     const char *ff = ffpipe_ffmpeg_path();
     if (!ff || player < 0 || player >= g_n) {
-        snprintf(err, errsz, "no sound: %s", ff ? "no player" : "no ffmpeg");
+        snprintf(err, errsz, tr("no sound: %s"), ff ? tr("no player") : tr("no ffmpeg"));
         return NULL;
     }
     int pcm[2], st[2];
@@ -145,7 +146,7 @@ struct ffaudio *ffaudio_start(const char *path, uint64_t start_ms, int player, c
         waitpid(fpid, NULL, 0);
         if (ppid > 0)
             waitpid(ppid, NULL, 0);
-        snprintf(err, errsz, "cannot start %s", ffaudio_player_name(player));
+        snprintf(err, errsz, tr("cannot start %s"), ffaudio_player_name(player));
         return NULL;
     }
     setpgid(ppid, fpid);
@@ -283,13 +284,13 @@ bool ffaudio_probe(const char *path, struct ffaudio_info *info, char *err, size_
     memset(info, 0, sizeof(*info));
     const char *ff = ffpipe_ffmpeg_path();
     if (!ff) {
-        snprintf(err, errsz, "Sound files need ffmpeg (it is not installed)");
+        snprintf(err, errsz, tr("Sound files need ffmpeg (it is not installed)"));
         return false;
     }
     char *argv[] = { (char *)ff, (char *)"-hide_banner", (char *)"-nostdin", (char *)"-i", (char *)path, NULL };
     char *text = capture(argv, false, 65536, NULL);
     if (!text) {
-        snprintf(err, errsz, "cannot run ffmpeg");
+        snprintf(err, errsz, tr("cannot run ffmpeg"));
         return false;
     }
     bool audio = false;
@@ -338,7 +339,7 @@ bool ffaudio_probe(const char *path, struct ffaudio_info *info, char *err, size_
     }
     free(text);
     if (!audio) {
-        snprintf(err, errsz, "No sound track in this file");
+        snprintf(err, errsz, tr("No sound track in this file"));
         return false;
     }
     return true;

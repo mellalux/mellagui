@@ -1,0 +1,8 @@
+# MellaGUI: eesti keel, ffaudio
+
+"no sound: %s" = "heli puudub: %s"
+"no player" = "mängijat pole"
+"no ffmpeg" = "ffmpeg puudub"
+"Sound files need ffmpeg (it is not installed)" = "Helifailide jaoks on vaja ffmpeg-i (see pole paigaldatud)"
+"cannot run ffmpeg" = "ffmpeg-i ei saa käivitada"
+"No sound track in this file" = "Selles failis pole helirada"

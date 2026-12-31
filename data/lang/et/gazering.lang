@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, gazering
+
+"Gaze bubble\tCalibration: the gaze was found on only %d of %d dots." = "Pilgumull\tKalibreerimine: pilk leiti ainult %d punktil %d-st."
+"Gaze bubble\tCalibration: the eyes did not move from dot to dot, try again." = "Pilgumull\tKalibreerimine: silmad ei liikunud punktilt punktile, proovi uuesti."
+"Gaze bubble\tCalibration was off by %.0f %% of the screen, try again." = "Pilgumull\tKalibreerimine eksis %.0f %% ekraanist, proovi uuesti."
+"Gaze bubble\tLook at each dot until it moves." = "Pilgumull\tVaata iga punkti, kuni see liigub."
+"Gaze bubble\tThe eye tracker does not answer." = "Pilgumull\tSilmajälgija ei vasta."

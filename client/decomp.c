@@ -1,4 +1,5 @@
 #include "decomp.h"
+#include "../src/lang.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -714,7 +715,7 @@ long lm_xz_prefix(const uint8_t *in, size_t inlen, uint8_t *out, size_t cap, int
                     lzma2 = true;
                 else {
                     if (why)
-                        *why = "An xz file with a filter (BCJ, delta ...) before LZMA2 is not read.";
+                        *why = tr("An xz file with a filter (BCJ, delta ...) before LZMA2 is not read.");
                     free(NULL);
                     return any || w ? (long)w : -1;
                 }

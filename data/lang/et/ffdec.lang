@@ -1,0 +1,5 @@
+# MellaGUI: eesti keel, ffdec
+
+"no video stream in this file" = "selles failis pole videovoogu"
+"cannot tell the size of the picture" = "pildi suurust ei saa teada"
+"cannot start ffmpeg: %s" = "ffmpeg ei käivitu: %s"

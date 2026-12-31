@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "loop.h"
+#include "../src/lang.h"
 
 #define RING_FRAMES (AUDIOCAP_RATE * 6)         /* six seconds: the caller drains it every few milliseconds */
 
@@ -107,7 +108,7 @@ bool audiocap_available(void)
 static bool start_source(struct audiocap *a, const char *spec, const char *label, char *err, size_t en)
 {
     if (strncmp(spec, "pulse:", 6) != 0 || !spec[6]) {
-        snprintf(err, en, "the %s source \"%s\" can only be read by ffmpeg", label, spec);
+        snprintf(err, en, tr("the %s source \"%s\" can only be read by ffmpeg"), label, spec);
         return false;
     }
     const char *prog = getenv("MELLAGUI_PAREC");
@@ -153,7 +154,7 @@ static bool start_source(struct audiocap *a, const char *spec, const char *label
     if (k == (ssize_t)sizeof(e)) {
         waitpid(pid, NULL, 0);
         close(out[0]);
-        snprintf(err, en, "cannot start %s: %s (the sound needs parec, or ffmpeg)", prog, strerror(e));
+        snprintf(err, en, tr("cannot start %s: %s (the sound needs parec, or ffmpeg)"), prog, strerror(e));
         return false;
     }
     struct source *s = &a->src[a->n];
@@ -162,7 +163,7 @@ static bool start_source(struct audiocap *a, const char *spec, const char *label
         kill(pid, SIGTERM);
         waitpid(pid, NULL, 0);
         close(out[0]);
-        snprintf(err, en, "out of memory");
+        snprintf(err, en, tr("out of memory"));
         return false;
     }
     s->owner = a;
@@ -176,18 +177,18 @@ struct audiocap *audiocap_start(const char *system_src, const char *mic_src, cha
 {
     struct audiocap *a = calloc(1, sizeof(*a));
     if (!a) {
-        snprintf(err, en, "out of memory");
+        snprintf(err, en, tr("out of memory"));
         return NULL;
     }
     pthread_mutex_init(&a->lock, NULL);
     err[0] = 0;
     char e2[160] = "";
     if (system_src)
-        start_source(a, system_src, "computer sound", e2, sizeof(e2));
+        start_source(a, system_src, tr("computer sound"), e2, sizeof(e2));
     if (mic_src)
         start_source(a, mic_src, "microphone", e2, sizeof(e2));
     if (a->n == 0) {
-        snprintf(err, en, "%s", e2[0] ? e2 : "no sound source");
+        snprintf(err, en, "%s", e2[0] ? e2 : tr("no sound source"));
         pthread_mutex_destroy(&a->lock);
         free(a);
         return NULL;

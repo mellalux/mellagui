@@ -1,0 +1,9 @@
+# MellaGUI: eesti keel, ffpipe
+
+"ffmpeg with libx264 is not installed" = "libx264-ga ffmpeg pole paigaldatud"
+"needs ffmpeg with libx264" = "vaja on libx264-ga ffmpeg-i"
+"not a file" = "pole fail"
+"the name is too long" = "nimi on liiga pikk"
+"cannot start ffmpeg" = "ffmpeg ei käivitu"
+"ffmpeg could not convert it" = "ffmpeg ei suutnud seda teisendada"
+"cannot write %s" = "%s ei saa kirjutada"

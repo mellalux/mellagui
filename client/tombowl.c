@@ -18,6 +18,7 @@
 #include "../src/protocol.h"
 #include "../src/util.h"
 #include "../src/wlc.h"
+#include "../src/lang.h"
 
 #define EAT_S 14.0              /* a cat empties it in this */
 #define STALE_S 240.0           /* food nobody eats is cleared away */
@@ -300,7 +301,7 @@ int bowl_main(void)
 	if (wlwin_connect(&b.win, "mellagui-bowl", &ops, &b) < 0 || !b.settings)
 		return 1;
 	wlc_roundtrip(b.win.c);
-	if (wlwin_open(&b.win, "Food bowl", "mellagui.bowl", BOWL_W, BOWL_H, BOWL_W, BOWL_H) < 0)
+	if (wlwin_open(&b.win, N_("Food bowl"), "mellagui.bowl", BOWL_W, BOWL_H, BOWL_W, BOWL_H) < 0)
 		return 1;
 	set_input(&b);
 	bool was_seen = false;

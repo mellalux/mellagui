@@ -1,0 +1,3 @@
+# MellaGUI: eesti keel, decomp
+
+"An xz file with a filter (BCJ, delta ...) before LZMA2 is not read." = "Filtriga (BCJ, delta ...) enne LZMA2-te xz-faili ei loeta."

@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "lang.h"
 #include "tomsnow.h"
 #include "tomrain.h"
 #include "wlwin.h"
@@ -361,7 +362,7 @@ int snow_main(void)
 	}
 	int span = s.span, high = s.high;
 	s.nflakes = 0;
-	if (wlwin_open(&s.win, "Snow", "mellagui.snow", span, high, span, high) < 0)
+	if (wlwin_open(&s.win, N_("Snow"), "mellagui.snow", span, high, span, high) < 0)
 		return 1;
 	wlwin_input_through(&s.win);
 	struct sigaction sa = { .sa_handler = on_end };

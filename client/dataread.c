@@ -1,6 +1,7 @@
 #include "dataread.h"
 
 #include "json.h"
+#include "../src/lang.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -320,7 +321,7 @@ char *bplist_json(const uint8_t *d, size_t n, char *info, size_t infon)
         free(o.s);
         return NULL;
     }
-    snprintf(info, infon, "Binary property list, version %.2s, %llu objects", (const char *)d + 6, (unsigned long long)nobj);
+    snprintf(info, infon, tr("Binary property list, version %.2s, %llu objects"), (const char *)d + 6, (unsigned long long)nobj);
     return o.s;
 }
 
@@ -504,7 +505,7 @@ static const struct bv *bd_get(const struct bv *d, const char *k)
 
 static void human(long long n, char *o, size_t cap, bool exact)
 {
-    static const char *const u[] = { "B", "KiB", "MiB", "GiB", "TiB" };
+    static const char *const u[] = { "B", N_("KiB"), N_("MiB"), N_("GiB"), N_("TiB") };
     double v = (double)n;
     int k = 0;
     while (v >= 1024 && k < 4) {
@@ -577,7 +578,7 @@ char *torrent_json(const uint8_t *d, size_t n, char *info, size_t infon)
     char hex[41];
     for (int i = 0; i < 20; i++)
         snprintf(hex + 2 * i, 3, "%02x", h[i]);
-    kv_text(&o, &first, "info hash", hex);
+    kv_text(&o, &first, tr("info hash"), hex);
     {
         struct sb m = { 0 };
         sb_printf(&m, "magnet:?xt=urn:btih:%s", hex);
@@ -591,7 +592,7 @@ char *torrent_json(const uint8_t *d, size_t n, char *info, size_t infon)
             pct_encode(&m, an->s, an->sl);
         }
         if (m.s)
-            kv_text(&o, &first, "magnet link", m.s);
+            kv_text(&o, &first, tr("magnet link"), m.s);
         free(m.s);
     }
     /* sizes and files */
@@ -610,25 +611,25 @@ char *torrent_json(const uint8_t *d, size_t n, char *info, size_t infon)
     }
     char hs[80];
     human(total, hs, sizeof(hs), true);
-    kv_text(&o, &first, "size", hs);
+    kv_text(&o, &first, tr("size"), hs);
     sb_printf(&o, ",\"files\":%d", nfiles);
-    const struct bv *pl = bd_get(inf, "piece length"), *pieces = bd_get(inf, "pieces");
+    const struct bv *pl = bd_get(inf, tr("piece length")), *pieces = bd_get(inf, "pieces");
     if (pl && pl->t == B_INT && pieces && pieces->t == B_STR) {
         char t[120];
-        snprintf(t, sizeof(t), "%zu pieces of %lld bytes", pieces->sl / 20, pl->i);
-        kv_text(&o, &first, "pieces", t);
+        snprintf(t, sizeof(t), tr("%zu pieces of %lld bytes"), pieces->sl / 20, pl->i);
+        kv_text(&o, &first, tr("pieces"), t);
     }
     const struct bv *priv = bd_get(inf, "private");
-    kv_text(&o, &first, "private", priv && priv->t == B_INT && priv->i == 1 ? "yes" : "no");
-    const struct bv *cd = bd_get(&top, "creation date");
+    kv_text(&o, &first, tr("private"), priv && priv->t == B_INT && priv->i == 1 ? tr("yes") : tr("no"));
+    const struct bv *cd = bd_get(&top, tr("creation date"));
     if (cd && cd->t == B_INT) {
         char t[48];
         iso_time((double)cd->i, t, sizeof(t));
-        kv_text(&o, &first, "created", t);
+        kv_text(&o, &first, tr("created"), t);
     }
-    const struct bv *cb = bd_get(&top, "created by"), *cm = bd_get(&top, "comment");
+    const struct bv *cb = bd_get(&top, tr("created by")), *cm = bd_get(&top, "comment");
     if (cb && cb->t == B_STR)
-        kv_str(&o, &first, "created by", cb->s, cb->sl);
+        kv_str(&o, &first, tr("created by"), cb->s, cb->sl);
     if (cm && cm->t == B_STR)
         kv_str(&o, &first, "comment", cm->s, cm->sl);
     /* trackers */
@@ -674,13 +675,13 @@ char *torrent_json(const uint8_t *d, size_t n, char *info, size_t infon)
             free(e.s);
         }
         if (files->n > 500)
-            sb_printf(&o, ",\"... %d more files\"", files->n - 500);
+            sb_printf(&o, tr(",\"... %d more files\""), files->n - 500);
         sb_add(&o, "]", 1);
     }
     sb_add(&o, "}", 1);
-    snprintf(info, infon, "Torrent, %.60s, %s, %d file%s", name && name->t == B_STR ? (const char *)name->s : "", hs, nfiles, nfiles == 1 ? "" : "s");
+    snprintf(info, infon, trn("Torrent, %.60s, %s, %d file", "Torrent, %.60s, %s, %d files", nfiles), name && name->t == B_STR ? (const char *)name->s : "", hs, nfiles);
     if (name && name->t == B_STR && name->sl < 60)
-        snprintf(info, infon, "Torrent, %.*s, %s, %d file%s", (int)name->sl, (const char *)name->s, hs, nfiles, nfiles == 1 ? "" : "s");
+        snprintf(info, infon, trn("Torrent, %.*s, %s, %d file", "Torrent, %.*s, %s, %d files", nfiles), (int)name->sl, (const char *)name->s, hs, nfiles);
     bv_free(&top);
     if (o.full) {
         free(o.s);
@@ -735,7 +736,7 @@ static void nb_fence(struct sb *out, const char *lang, const char *text, size_t 
         const char *nl = memchr(text + i, '\n', n - i);
         size_t l = nl ? (size_t)(nl - (text + i)) : n - i;
         if (++lines > max_lines) {
-            sb_puts(out, "... (more lines)\n");
+            sb_puts(out, tr("... (more lines)\n"));
             break;
         }
         if (l > 400) {
@@ -808,7 +809,7 @@ char *ipynb_markdown(const char *text, size_t n, size_t *len, char *info, size_t
                         sb_puts(&t, "]");
                     }
                 } else if (!strcmp(ot, "error")) {
-                    sb_printf(&t, "%s: %s", json_str(oo, "ename", "Error"), json_str(oo, "evalue", ""));
+                    sb_printf(&t, "%s: %s", json_str(oo, "ename", tr("Error")), json_str(oo, "evalue", ""));
                 }
                 if (t.s)
                     nb_fence(&o, "text", t.s, t.n, 40);
@@ -820,8 +821,8 @@ char *ipynb_markdown(const char *text, size_t n, size_t *len, char *info, size_t
         free(src.s);
     }
     if (o.full)
-        sb_puts(&o, "\n*(the rest of the notebook is not shown)*\n");
-    snprintf(info, infon, "Jupyter notebook%s%s, %d cell%s, %d code", kname[0] ? ", " : "", kname, ncells, ncells == 1 ? "" : "s", ncode);
+        sb_puts(&o, tr("\n*(the rest of the notebook is not shown)*\n"));
+    snprintf(info, infon, trn("Jupyter notebook%s%s, %d cell, %d code", "Jupyter notebook%s%s, %d cells, %d code", ncells), kname[0] ? ", " : "", kname, ncells, ncode);
     json_free(root);
     *len = o.n;
     return o.s ? o.s : strdup("");

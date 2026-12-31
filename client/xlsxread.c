@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include "cptables.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 #include <fcntl.h>
 #include <math.h>
 #include <stdbool.h>
@@ -244,7 +245,7 @@ static int zip_open(struct zip *z, const char *path, char *err, size_t errn)
     uint32_t count = u16(t + at + 10), cdsize = u32(t + at + 12), cdoff = u32(t + at + 16);
     free(t);
     if (count == 0xffff || cdsize == 0xffffffffu || cdoff == 0xffffffffu) {
-        seterr(err, errn, "A ZIP64 file: not read.");
+        seterr(err, errn, tr("A ZIP64 file: not read."));
         zip_close(z);
         return -2;
     }
@@ -307,21 +308,21 @@ static char *zip_read(const struct zip *z, const char *name, size_t cap, size_t 
     if (!e)
         return NULL;
     if (e->flags & 1) {
-        *why = "The workbook is encrypted.";
+        *why = tr("The workbook is encrypted.");
         return NULL;
     }
     if (e->method != 0 && e->method != 8) {
-        *why = "A workbook part with a compression this reader does not know.";
+        *why = tr("A workbook part with a compression this reader does not know.");
         return NULL;
     }
     uint8_t lh[30];
     if (!cli_pread_all(z->fd, lh, 30, e->off) || memcmp(lh, "PK\3\4", 4)) {
-        *why = "A damaged workbook (a part's header).";
+        *why = tr("A damaged workbook (a part's header).");
         return NULL;
     }
     uint64_t data = (uint64_t)e->off + 30 + u16(lh + 26) + u16(lh + 28);
     if (data > z->size || e->csize > z->size - data) {
-        *why = "A damaged workbook (a part runs past the file).";
+        *why = tr("A damaged workbook (a part runs past the file).");
         return NULL;
     }
     size_t want = e->usize < cap ? e->usize : cap;
@@ -348,7 +349,7 @@ static char *zip_read(const struct zip *z, const char *name, size_t cap, size_t 
     free(comp);
     if (got < 0) {
         free(out);
-        *why = "A damaged workbook (a part does not inflate).";
+        *why = tr("A damaged workbook (a part does not inflate).");
         return NULL;
     }
     out[got] = 0;
@@ -1070,7 +1071,7 @@ static int xlsx_read(const char *path, int sheet, int max_rows, int max_cols, st
             if (refs[i].path && (pass == 1 || !refs[i].hidden))
                 shown[nshown++] = i;
     if (nshown == 0) {
-        seterr(err, errn, "A workbook with no worksheets.");
+        seterr(err, errn, tr("A workbook with no worksheets."));
         goto done;
     }
     b->nsheets = nshown;
@@ -1088,7 +1089,7 @@ static int xlsx_read(const char *path, int sheet, int max_rows, int max_cols, st
     for (size_t cap = PART_FIRST;; cap = PART_BIG) {
         char *sh = zip_read(&z, refs[shown[b->sheet]].path, cap, &len, &why);
         if (!sh) {
-            seterr(err, errn, why ? why : "The worksheet is missing from the file.");
+            seterr(err, errn, why ? why : tr("The worksheet is missing from the file."));
             goto done;
         }
         parse_sheet(sh, len, &st, d1904, max_rows, max_cols, &g);
@@ -1217,7 +1218,7 @@ static int cfs_open(struct cfs *f, int fd, char *err, size_t errn)
     f->fsize = (uint64_t)st.st_size;
     unsigned shift = u16(h + 30), mshift = u16(h + 32);
     if ((shift != 9 && shift != 12) || mshift != 6) {
-        seterr(err, errn, "A damaged compound file (sector sizes).");
+        seterr(err, errn, tr("A damaged compound file (sector sizes)."));
         return -2;
     }
     f->ssz = 1u << shift;
@@ -1228,7 +1229,7 @@ static int cfs_open(struct cfs *f, int fd, char *err, size_t errn)
     f->mfstart = u32(h + 60);
     f->nmf = u32(h + 64);
     if (nfatsec == 0 || nfatsec > f->nsect || ndif > f->nsect) {
-        seterr(err, errn, "A damaged compound file (the sector table).");
+        seterr(err, errn, tr("A damaged compound file (the sector table)."));
         return -2;
     }
     uint32_t *ids = malloc((size_t)nfatsec * sizeof(uint32_t));
@@ -1913,20 +1914,20 @@ static int xls_read(const char *path, int sheet, int max_rows, int max_cols, str
         goto done;
     }
     if (biff5) {
-        seterr(err, errn, "An old Excel file (Excel 5 / 95, \"BIFF5\"): not read.");
+        seterr(err, errn, tr("An old Excel file (Excel 5 / 95, \"BIFF5\"): not read."));
         goto done;
     }
     if (cstream_open(&s, &f, wstart, wsize, rstart, rsize) < 0) {
-        seterr(err, errn, "A damaged workbook (its stream cannot be read).");
+        seterr(err, errn, tr("A damaged workbook (its stream cannot be read)."));
         goto done;
     }
     xls_globals(&s, &x);
     if (x.encrypted) {
-        seterr(err, errn, "The workbook is password protected.");
+        seterr(err, errn, tr("The workbook is password protected."));
         goto done;
     }
     if (x.vers != 0x0600) {
-        seterr(err, errn, "An Excel file older than Excel 97: not read.");
+        seterr(err, errn, tr("An Excel file older than Excel 97: not read."));
         goto done;
     }
     shown = calloc((size_t)(x.nsh ? x.nsh : 1), sizeof(int));
@@ -1936,7 +1937,7 @@ static int xls_read(const char *path, int sheet, int max_rows, int max_cols, str
             if (pass == 1 || !x.sh[i].hidden)
                 shown[nshown++] = i;
     if (nshown == 0) {
-        seterr(err, errn, "A workbook with no worksheets.");
+        seterr(err, errn, tr("A workbook with no worksheets."));
         goto done;
     }
     b->nsheets = nshown;
@@ -1945,7 +1946,7 @@ static int xls_read(const char *path, int sheet, int max_rows, int max_cols, str
         b->sheet_name[i] = cell_text(x.sh[shown[i]].name);
     b->sheet = sheet < 0 ? 0 : sheet >= nshown ? nshown - 1 : sheet;
     if (x.sh[shown[b->sheet]].pos >= s.size) {
-        seterr(err, errn, "The worksheet lies beyond the part of the file that was read.");
+        seterr(err, errn, tr("The worksheet lies beyond the part of the file that was read."));
         goto done;
     }
     xls_sheet(&s, x.sh[shown[b->sheet]].pos, &x, max_rows, max_cols, &g);
@@ -2325,7 +2326,7 @@ static int ods_read(const char *path, int sheet, int max_rows, int max_cols, str
     bool all = false;
     int sel = sheet < 0 ? 0 : sheet;
     if (ods_scan(&z, sel, false, max_rows, max_cols, &o, &why) < 0) {
-        seterr(err, errn, why ? why : "The spreadsheet has no content.xml.");
+        seterr(err, errn, why ? why : tr("The spreadsheet has no content.xml."));
         goto done;
     }
     int nvis = 0;
@@ -2344,10 +2345,10 @@ static int ods_read(const char *path, int sheet, int max_rows, int max_cols, str
             goto done;
     }
     if (o.nt == 0) {
-        seterr(err, errn, "A spreadsheet with no sheets.");
+        seterr(err, errn, tr("A spreadsheet with no sheets."));
         goto done;
     }
-    b->kind = "OpenDocument";
+    b->kind = tr("OpenDocument");
     b->nsheets = nvis;
     b->sheet_name = calloc((size_t)nvis, sizeof(char *));
     for (int i = 0, k = 0; i < o.nt && k < nvis; i++)
@@ -2937,7 +2938,7 @@ static char *nb_cell_text(const uint8_t *c, size_t avail, char **strings, uint32
         return id < nstr && strings[id] ? strdup(strings[id]) : strdup("");
     }
     if (flags & 0x10)
-        return strdup("(rich text)");
+        return strdup(tr("(rich text)"));
     if (!have)
         return NULL;
     if (type == 6 && (num == 0 || num == 1))
@@ -3107,7 +3108,7 @@ static int numbers_read(const char *path, int sheet, int max_rows, int max_cols,
     const struct nobj **models = NULL;
     int ntab = 0, captab = 0, result = -2;
     if (nb_load(&nb, &z) < 0) {
-        seterr(err, errn, "A Numbers file whose parts could not be unpacked.");
+        seterr(err, errn, tr("A Numbers file whose parts could not be unpacked."));
         goto done;
     }
     const struct nobj *doc = NULL;
@@ -3150,7 +3151,7 @@ static int numbers_read(const char *path, int sheet, int max_rows, int max_cols,
         for (int k = 0; k < nm; k++) {
             char label[260];
             char *tname = nm > 1 ? nb_name(models_here[k], 4) : NULL;
-            snprintf(label, sizeof(label), "%s%s%s", sname ? sname : "Sheet", tname ? " / " : "", tname ? tname : "");
+            snprintf(label, sizeof(label), "%s%s%s", sname ? sname : tr("Sheet"), tname ? " / " : "", tname ? tname : "");
             free(tname);
             nb_add_tab(&names, &models, &ntab, &captab, cell_text(label), models_here[k]);
         }
@@ -3162,16 +3163,16 @@ static int numbers_read(const char *path, int sheet, int max_rows, int max_cols,
             if (nb.o[i].type == 6001) {
                 char *tn = nb_name(&nb.o[i], 4);
                 char label[64];
-                snprintf(label, sizeof(label), "Table %d", ntab + 1);
+                snprintf(label, sizeof(label), tr("Table %d"), ntab + 1);
                 nb_add_tab(&names, &models, &ntab, &captab, tn ? tn : cell_text(label), &nb.o[i]);
             }
     if (!ntab) {
         char msg[200];
-        snprintf(msg, sizeof(msg), "A Numbers file in which no table was recognised (%d objects).", nb.n);
+        snprintf(msg, sizeof(msg), tr("A Numbers file in which no table was recognised (%d objects)."), nb.n);
         seterr(err, errn, msg);
         goto done;
     }
-    b->kind = "Numbers";
+    b->kind = tr("Numbers");
     b->nsheets = ntab;
     b->sheet_name = names;
     names = NULL;
@@ -3544,7 +3545,7 @@ static void db_row_end(struct docb *db)
 static void db_slide(struct docb *db, int n)
 {
     char t[40];
-    snprintf(t, sizeof(t), "\n## Slide %d\n", n);
+    snprintf(t, sizeof(t), tr("\n## Slide %d\n"), n);
     db_outs(db, t);
     db->slides = n;
     db->list_prev = false;
@@ -4398,7 +4399,7 @@ static bool doc_convert(struct docb *db, const uint8_t *wd, size_t wdn, const ui
     if (nfib < 0xc1 || !tbl) {                                              /* Word 6 / 95 */
         uint32_t fmin = u32(wd + 0x18), fmac = u32(wd + 0x1c);
         if (fmin < 0x40 || fmac > wdn || fmac <= fmin) {
-            seterr(err, errn, "The text of this old Word document cannot be found.");
+            seterr(err, errn, tr("The text of this old Word document cannot be found."));
             return false;
         }
         const uint16_t *cpt = sumcp == 1250 ? k_cp1250 : sumcp == 1251 ? k_cp1251 : sumcp == 1253 ? k_cp1253 : sumcp == 1254 ? k_cp1254 : sumcp == 1257 ? k_cp1257 : sumcp == 1252 ? NULL : lid_codepage(u16(wd + 6));
@@ -4428,11 +4429,11 @@ static bool doc_convert(struct docb *db, const uint8_t *wd, size_t wdn, const ui
         return false;
     uint32_t fc_clx = u32(wd + fcl + 2 + 33 * 8), lcb_clx = u32(wd + fcl + 2 + 33 * 8 + 4);
     if ((u16(wd + 10) & 0x0100)) {
-        seterr(err, errn, "The document is encrypted.");
+        seterr(err, errn, tr("The document is encrypted."));
         return false;
     }
     if ((uint64_t)fc_clx + lcb_clx > tbn || lcb_clx < 5) {
-        seterr(err, errn, "The text table of the document is missing.");
+        seterr(err, errn, tr("The text table of the document is missing."));
         return false;
     }
     const uint8_t *clx = tbl + fc_clx;
@@ -4561,14 +4562,14 @@ static int ole_document(const char *path, struct docb *db, char *what, size_t wh
     size_t wn = 0, tn = 0, pn = 0;
     uint8_t *wd = ole_stream(&f, "WordDocument", 64u << 20, &wn);
     if (wd) {
-        snprintf(what, whatn, "Word document (97-2003)");
+        snprintf(what, whatn, tr("Word document (97-2003)"));
         bool second = wn > 11 && (u16(wd + 10) & 0x0200);
         uint8_t *tbl = ole_stream(&f, second ? "1Table" : "0Table", 64u << 20, &tn);
         if (doc_convert(db, wd, wn, tbl, tn, ole_summary_codepage(&f), err, errn))
             result = 0;
         else {
             if (!err[0])
-                seterr(err, errn, "The text of the document cannot be read.");
+                seterr(err, errn, tr("The text of the document cannot be read."));
             result = -2;
         }
         free(tbl);
@@ -4576,7 +4577,7 @@ static int ole_document(const char *path, struct docb *db, char *what, size_t wh
     } else {
         uint8_t *pp = ole_stream(&f, "PowerPoint Document", 128u << 20, &pn);
         if (pp) {
-            snprintf(what, whatn, "Presentation (97-2003)");
+            snprintf(what, whatn, tr("Presentation (97-2003)"));
             bool in_slides = false;
             int tt = 1;
             /* a presentation saved again and again keeps its older documents in the stream: the LAST DocumentContainer is the present one */
@@ -4910,7 +4911,7 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
                     if (rb && cli_pread_all(fd2, rb, (size_t)st2.st_size, 0)) {
                         rb[st2.st_size] = 0;
                         rtf_convert(&ob, rb, (size_t)st2.st_size);
-                        snprintf(what2, sizeof(what2), "Rich Text document");
+                        snprintf(what2, sizeof(what2), tr("Rich Text document"));
                         res = 0;
                     }
                     free(rb);
@@ -4920,7 +4921,7 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
             }
             if (res == 0) {
                 if (ob.full)
-                    db_outs(&ob, "\n*(the rest of the document is not shown)*\n");
+                    db_outs(&ob, tr("\n*(the rest of the document is not shown)*\n"));
                 *md = ob.out.s ? ob.out.s : strdup("");
                 *mdlen = ob.out.n;
                 ob.out.s = NULL;
@@ -4950,10 +4951,10 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
     free(mt);
     const char *what = NULL;
     if (zip_find(&z, "word/document.xml")) {
-        what = "Word document";
+        what = tr("Word document");
         char *dx = zip_read(&z, "word/document.xml", PART_BIG, &len, &why);
         if (!dx) {
-            seterr(err, errn, why ? why : "The document part cannot be read.");
+            seterr(err, errn, why ? why : tr("The document part cannot be read."));
             result = -2;
             goto done;
         }
@@ -4980,7 +4981,7 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
         free(dn);
         result = 0;
     } else if (zip_find(&z, "ppt/slides/slide1.xml")) {
-        what = "Presentation";
+        what = tr("Presentation");
         char **names = NULL;
         int nn = 0;
         for (int i = 0; i < z.n && nn < 500; i++) {
@@ -5005,19 +5006,19 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
     } else if (zip_find(&z, "META-INF/container.xml") && mt_epub) {
         char title[200], author[120];
         int ch = 0;
-        what = "EPUB book";
+        what = tr("EPUB book");
         if (epub_convert_book(&z, &db, title, sizeof(title), author, sizeof(author), &ch, &why) < 0) {
-            seterr(err, errn, why ? why : "An EPUB whose reading order cannot be found.");
+            seterr(err, errn, why ? why : tr("An EPUB whose reading order cannot be found."));
             result = -2;
             goto done;
         }
-        snprintf(epubinfo, sizeof(epubinfo), "EPUB book%s%.80s%s%.60s, %d chapter%s", title[0] ? ", " : "", title, author[0] ? " - " : "", author, ch, ch == 1 ? "" : "s");
+        snprintf(epubinfo, sizeof(epubinfo), trn("EPUB book%s%.80s%s%.60s, %d chapter", "EPUB book%s%.80s%s%.60s, %d chapters", ch), title[0] ? ", " : "", title, author[0] ? " - " : "", author, ch);
         result = 0;
     } else if ((odt || odp) && zip_find(&z, "content.xml")) {
-        what = odp ? "Presentation" : "Text document";
+        what = odp ? tr("Presentation") : tr("Text document");
         char *cx = zip_read(&z, "content.xml", PART_BIG, &len, &why);
         if (!cx) {
-            seterr(err, errn, why ? why : "The document part cannot be read.");
+            seterr(err, errn, why ? why : tr("The document part cannot be read."));
             result = -2;
             goto done;
         }
@@ -5027,7 +5028,7 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
     }
     if (result == 0) {
         if (db.full)
-            db_outs(&db, "\n*(the rest of the document is not shown)*\n");
+            db_outs(&db, tr("\n*(the rest of the document is not shown)*\n"));
         *md = db.out.s ? db.out.s : strdup("");
         *mdlen = db.out.n;
         db.out.s = NULL;
@@ -5063,6 +5064,6 @@ int xl_read(const char *path, int sheet, int max_rows, int max_cols, struct xl_b
             r = numbers_read(path, sheet, max_rows, max_cols, b, err, errn);      /* ... or an Apple Numbers package */
     }
     if (r == 0)
-        b->kind = b->kind ? b->kind : "Excel";
+        b->kind = b->kind ? b->kind : tr("Excel");
     return r;
 }

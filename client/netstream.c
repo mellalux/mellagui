@@ -25,6 +25,7 @@
 #include "sftp.h"
 #include "util.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define CHUNK (256 * 1024)
 #define IDLE_MS 60000
@@ -43,7 +44,7 @@ bool netstream_start(const struct smb_conn *c, const char *share, const char *pa
     for (size_t i = 0; i < sizeof(field) / sizeof(field[0]); i++) {
         size_t l = strlen(field[i]) + 1;
         if (n + l > sizeof(in)) {
-            snprintf(err, errsz, "The path is too long");
+            snprintf(err, errsz, tr("The path is too long"));
             return false;
         }
         memcpy(in + n, field[i], l);
@@ -53,14 +54,14 @@ bool netstream_start(const struct smb_conn *c, const char *share, const char *pa
     ssize_t sl = readlink("/proc/self/exe", self, sizeof(self) - 1);
     int to[2], from[2];
     if (sl <= 0 || pipe2(to, O_CLOEXEC) < 0) {
-        snprintf(err, errsz, "The helper cannot be started");
+        snprintf(err, errsz, tr("The helper cannot be started"));
         return false;
     }
     self[sl] = 0;
     if (pipe2(from, O_CLOEXEC) < 0) {
         close(to[0]);
         close(to[1]);
-        snprintf(err, errsz, "The helper cannot be started");
+        snprintf(err, errsz, tr("The helper cannot be started"));
         return false;
     }
     /* a helper that ends early must not end us: SIGPIPE is held back in this thread (the file manager's preview calls from a thread of its own) */
@@ -115,7 +116,7 @@ bool netstream_start(const struct smb_conn *c, const char *share, const char *pa
         snprintf(url, urlsz, "%s", line + 3);
         return true;
     }
-    snprintf(err, errsz, "%s", !strncmp(line, "error ", 6) ? line + 6 : "The server does not answer");
+    snprintf(err, errsz, "%s", !strncmp(line, "error ", 6) ? line + 6 : tr("The server does not answer"));
     return false;
 }
 
@@ -156,7 +157,7 @@ static bool smb_load(char *err, size_t errsz)
     const char *name = getenv("MELLAGUI_SMBLIB");
     void *lib = dlopen(name && *name ? name : "libsmbclient.so.0", RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
-        snprintf(err, errsz, "libsmbclient is not installed");
+        snprintf(err, errsz, tr("libsmbclient is not installed"));
         return false;
     }
     *(void **)&S.init = dlsym(lib, "smbc_init");
@@ -167,7 +168,7 @@ static bool smb_load(char *err, size_t errsz)
     *(void **)&S.read = dlsym(lib, "smbc_read");
     *(void **)&S.close = dlsym(lib, "smbc_close");
     if (!S.init || !S.open || !S.lseek || !S.read || !S.close || S.init(auth, 0) < 0) {
-        snprintf(err, errsz, "libsmbclient cannot be used");
+        snprintf(err, errsz, tr("libsmbclient cannot be used"));
         dlclose(lib);
         return false;
     }
@@ -198,7 +199,7 @@ static bool smb_begin(char *err, size_t errsz)
         snprintf(url, sizeof(url), "smb://%s/%s/%s", host, share, path);
     S.fd = S.open(url, O_RDONLY, 0);
     if (S.fd < 0) {
-        snprintf(err, errsz, "%s", errno == EACCES || errno == EPERM ? "Access denied" : errno == ENOENT ? "Not found" : strerror(errno));
+        snprintf(err, errsz, "%s", errno == EACCES || errno == EPERM ? tr("Access denied") : errno == ENOENT ? tr("Not found") : strerror(errno));
         return false;
     }
     off_t end = S.lseek(S.fd, 0, SEEK_END);
@@ -385,11 +386,11 @@ static bool sftp_spawn(void)
 static bool sftp_begin(char *err, size_t errsz)
 {
     if (!sftp_target_ok(F.user, F.host)) {
-        snprintf(err, errsz, "That is not a usable server or user name");
+        snprintf(err, errsz, tr("That is not a usable server or user name"));
         return false;
     }
     if (!sftp_spawn()) {
-        snprintf(err, errsz, "ssh cannot be started");
+        snprintf(err, errsz, tr("ssh cannot be started"));
         return false;
     }
     uint8_t b[PATH_MAX + 32];
@@ -410,7 +411,7 @@ static bool sftp_begin(char *err, size_t errsz)
     int t = sftp_next();
     if (t == FX_STATUS && P.mlen >= 8) {
         uint32_t code = get32(P.msg + 4);
-        snprintf(err, errsz, "%s", code == 2 ? "Not found" : code == 3 ? "Access denied" : "The server does not open the file");
+        snprintf(err, errsz, "%s", code == 2 ? tr("Not found") : code == 3 ? tr("Access denied") : tr("The server does not open the file"));
         sftp_end();
         return false;
     }
@@ -436,7 +437,7 @@ no_server:;
     if (P.said[0])
         sftp_explain(P.said, err, errsz, &login);
     else
-        snprintf(err, errsz, "The server does not answer");
+        snprintf(err, errsz, tr("The server does not answer"));
     sftp_end();
     return false;
 }
@@ -670,7 +671,7 @@ int netstream_serve_main(void)
     size_t at = 0;
     for (int i = 0; i < 8; i++) {
         if (at >= len)
-            return say_error("Nothing to open");
+            return say_error(tr("Nothing to open"));
         field[i] = in + at;
         at += strlen(field[i]) + 1;
     }
@@ -695,7 +696,7 @@ int netstream_serve_main(void)
     if (ls < 0 || bind(ls, (struct sockaddr *)&sa, sizeof(sa)) < 0 || listen(ls, 16) < 0 || getsockname(ls, (struct sockaddr *)&sa, &sl) < 0 ||
         getrandom(rnd, sizeof(rnd), 0) != (ssize_t)sizeof(rnd)) {
         src_end();
-        return say_error("No local connection can be offered");
+        return say_error(tr("No local connection can be offered"));
     }
     g_port = ntohs(sa.sin_port);
     for (int i = 0; i < 16; i++)

@@ -2,6 +2,7 @@
 
 #include "../src/img.h"
 #include "../src/ttf.h"
+#include "../src/lang.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -174,7 +175,7 @@ static const char *const k_w2tags[63] = {
     "cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post", "cvt ", "fpgm", "glyf", "loca", "prep", "CFF ", "VORG", "EBDT", "EBLC", "gasp", "hdmx", "kern",
     "LTSH", "PCLT", "VDMX", "vhea", "vmtx", "BASE", "GDEF", "GPOS", "GSUB", "EBSC", "JSTF", "MATH", "CBDT", "CBLC", "COLR", "CPAL", "SVG ", "sbix", "acnt", "avar",
     "bdat", "bloc", "bsln", "cvar", "fdsc", "feat", "fmtx", "fvar", "gvar", "hsty", "just", "lcar", "mort", "morx", "opbd", "prop", "trak", "Zapf", "Silf", "Glat",
-    "Gloc", "Feat", "Sill",
+    "Gloc", "Feat", N_("Sill"),
 };
 
 struct w2table {
@@ -389,12 +390,12 @@ typedef int (*brotli_fn)(size_t, const uint8_t *, size_t *, uint8_t *);
 static uint8_t *woff2_to_sfnt(const uint8_t *in, size_t n, size_t *outn, char *err, size_t errn)
 {
     if (n < 48) {
-        seterr(err, errn, "A damaged WOFF 2 font.");
+        seterr(err, errn, tr("A damaged WOFF 2 font."));
         return NULL;
     }
     uint32_t flavor = be32(in + 4), nt = be16(in + 12), comp_size = be32(in + 20);
     if (flavor == 0x74746366 || nt == 0 || nt > 128) {
-        seterr(err, errn, "A WOFF 2 font collection: not read.");
+        seterr(err, errn, tr("A WOFF 2 font collection: not read."));
         return NULL;
     }
     struct cur c = { in + 48, in + n, false };
@@ -421,7 +422,7 @@ static uint8_t *woff2_to_sfnt(const uint8_t *in, size_t n, size_t *outn, char *e
     }
     if (c.bad || (size_t)(in + n - c.p) < comp_size) {
         free(tb);
-        seterr(err, errn, "A damaged WOFF 2 font (its table directory).");
+        seterr(err, errn, tr("A damaged WOFF 2 font (its table directory)."));
         return NULL;
     }
     static void *lib;
@@ -433,7 +434,7 @@ static uint8_t *woff2_to_sfnt(const uint8_t *in, size_t n, size_t *outn, char *e
     }
     if (!brotli) {
         free(tb);
-        seterr(err, errn, "A WOFF 2 font needs the system's libbrotlidec, which is not installed.");
+        seterr(err, errn, tr("A WOFF 2 font needs the system's libbrotlidec, which is not installed."));
         return NULL;
     }
     uint8_t *raw = malloc(unpacked ? unpacked : 1);
@@ -441,7 +442,7 @@ static uint8_t *woff2_to_sfnt(const uint8_t *in, size_t n, size_t *outn, char *e
     if (!raw || brotli(comp_size, c.p, &rawn, raw) != 1 || rawn != unpacked) {
         free(raw);
         free(tb);
-        seterr(err, errn, "A WOFF 2 font whose data does not unpack.");
+        seterr(err, errn, tr("A WOFF 2 font whose data does not unpack."));
         return NULL;
     }
     size_t pos = 0;
@@ -556,7 +557,7 @@ static uint8_t *woff2_to_sfnt(const uint8_t *in, size_t n, size_t *outn, char *e
         }
     }
     if (!out)
-        seterr(err, errn, "A damaged WOFF 2 font (its glyph data).");
+        seterr(err, errn, tr("A damaged WOFF 2 font (its glyph data)."));
     free(raw);
     free(glyf.p);
     free(loca.p);
@@ -660,10 +661,10 @@ struct probe {
 };
 
 static const struct probe k_scripts[] = {
-    { "Latin", { 'A', 'z', 0xe9, 0 } }, { "Latin Extended", { 0x100, 0x141, 0x15f, 0 } }, { "Estonian", { 0xd5, 0xf5, 0x160, 0x17e } },
-    { "Cyrillic", { 0x416, 0x44f, 0, 0 } }, { "Greek", { 0x3a9, 0x3b1, 0, 0 } }, { "Hebrew", { 0x5d0, 0, 0, 0 } }, { "Arabic", { 0x639, 0, 0, 0 } },
-    { "Devanagari", { 0x905, 0, 0, 0 } }, { "Thai", { 0xe01, 0, 0, 0 } }, { "Hiragana", { 0x3042, 0, 0, 0 } }, { "Hangul", { 0xd55c, 0, 0, 0 } },
-    { "CJK", { 0x4e2d, 0, 0, 0 } }, { "Symbols", { 0x20ac, 0x2192, 0x2260, 0 } }, { "Box drawing", { 0x2500, 0x2588, 0, 0 } }, { "Emoji", { 0x1f600, 0, 0, 0 } },
+    { N_("Latin"), { 'A', 'z', 0xe9, 0 } }, { N_("Latin Extended"), { 0x100, 0x141, 0x15f, 0 } }, { N_("Estonian"), { 0xd5, 0xf5, 0x160, 0x17e } },
+    { N_("Cyrillic"), { 0x416, 0x44f, 0, 0 } }, { N_("Greek"), { 0x3a9, 0x3b1, 0, 0 } }, { N_("Hebrew"), { 0x5d0, 0, 0, 0 } }, { N_("Arabic"), { 0x639, 0, 0, 0 } },
+    { N_("Devanagari"), { 0x905, 0, 0, 0 } }, { N_("Thai"), { 0xe01, 0, 0, 0 } }, { N_("Hiragana"), { 0x3042, 0, 0, 0 } }, { N_("Hangul"), { 0xd55c, 0, 0, 0 } },
+    { "CJK", { 0x4e2d, 0, 0, 0 } }, { N_("Symbols"), { 0x20ac, 0x2192, 0x2260, 0 } }, { N_("Box drawing"), { 0x2500, 0x2588, 0, 0 } }, { N_("Emoji"), { 0x1f600, 0, 0, 0 } },
 };
 
 static void scripts_text(const struct lm_ttf *f, char *o, size_t cap)
@@ -787,7 +788,7 @@ static int font_read_impl(const char *path, struct font_info *fi, char *err, siz
         uint8_t *s = woff_to_sfnt(d, n, &sn);
         free(d);
         if (!s) {
-            seterr(err, errn, "A damaged WOFF font.");
+            seterr(err, errn, tr("A damaged WOFF font."));
             return -2;
         }
         d = s;
@@ -804,7 +805,7 @@ static int font_read_impl(const char *path, struct font_info *fi, char *err, siz
     size_t no, nl, ho, hl, mo, ml, oo, ol, po, pl;
     if (!sfnt_table(d, n, base, "head", &ho, &hl) || !sfnt_table(d, n, base, "maxp", &mo, &ml) || hl < 54 || ml < 6) {
         free(d);
-        seterr(err, errn, "A font file without its basic tables.");
+        seterr(err, errn, tr("A font file without its basic tables."));
         return -2;
     }
     fi->units = (int)be16(d + ho + 18);

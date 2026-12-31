@@ -1,0 +1,18 @@
+# MellaGUI: eesti keel, parquet
+
+"an encoding (%d) that is not read" = "kodeering (%d), mida ei loeta"
+"compressed with %s: not read" = "tihendatud %s abil: ei loeta"
+"an unknown codec" = "tundmatu koodek"
+"a page cannot be read" = "lehekülge ei saa lugeda"
+"a page header is damaged" = "lehekülje päis on rikutud"
+"a page is cut off" = "lehekülg on poolik"
+"a page does not decompress" = "lehekülg ei paki lahti"
+"a dictionary that is too big" = "liiga suur sõnastik"
+"a dictionary that cannot be read" = "sõnastik, mida ei saa lugeda"
+"a data page cannot be read" = "andmelehekülge ei saa lugeda"
+"the footer of the file is damaged" = "faili jalus on rikutud"
+"the footer cannot be read" = "jalust ei saa lugeda"
+"the metadata of the file is damaged" = "faili metaandmed on rikutud"
+"a row group does not match the schema" = "reagrupp ei vasta skeemile"
+"fewer values than rows" = "väärtusi on vähem kui ridu"
+"column %s: %s" = "veerg %s: %s"

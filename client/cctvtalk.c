@@ -151,7 +151,7 @@ static void *talk_thread(void *ud)
     char err[160] = "";
     struct audiocap *cap = audiocap_start(NULL, ffpipe_audio_source(true), err, sizeof(err));
     if (!cap) {
-        finish(t, true, !err[0] || !strcmp(err, "no sound source") ? tr("There is no microphone to use (the input is off in the settings?)") : err);
+        finish(t, true, !err[0] || !strcmp(err, tr("no sound source")) ? tr("There is no microphone to use (the input is off in the settings?)") : err);
         return NULL;
     }
     struct dv_session s;

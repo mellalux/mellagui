@@ -1,5 +1,6 @@
 #define _FILE_OFFSET_BITS 64
 #include "elfread.h"
+#include "../src/lang.h"
 
 #include <fcntl.h>
 #include <stdbool.h>
@@ -360,18 +361,18 @@ static char *elf_json(struct file *f, const uint8_t *eh, char *info, size_t info
     struct jb b = { 0 };
     bool first = true;
     jb_add(&b, "{", 1);
-    const char *tname = type == 1 ? "relocatable object" : type == 2 ? "executable" : type == 3 ? "shared object / position independent executable" : type == 4 ? "core dump" : "other";
+    const char *tname = type == 1 ? tr("relocatable object") : type == 2 ? "executable" : type == 3 ? tr("shared object / position independent executable") : type == 4 ? tr("core dump") : "other";
     char interp[256] = "";
     for (unsigned i = 0; i < nph; i++)
         if (ph[i].type == 3 && ph[i].filesz < sizeof(interp) && ph[i].filesz > 0)
             rd_str(f, ph[i].off, interp, sizeof(interp));
     bool is_dyn_exe = type == 3 && interp[0];
-    jb_kvf(&b, &first, "format", "ELF %d-bit %s endian", f->is64 ? 64 : 32, f->big ? "big" : "little");
-    jb_kvf(&b, &first, "type", "%s", type == 3 && !interp[0] ? "shared library" : type == 3 ? "position independent executable (PIE)" : tname);
+    jb_kvf(&b, &first, "format", tr("ELF %d-bit %s endian"), f->is64 ? 64 : 32, f->big ? "big" : "little");
+    jb_kvf(&b, &first, "type", "%s", type == 3 && !interp[0] ? tr("shared library") : type == 3 ? tr("position independent executable (PIE)") : tname);
     jb_kvf(&b, &first, "machine", "%s", machine_name(machine));
     jb_kvf(&b, &first, "abi", "%s (version %u)", osabi_name(eh[7]), eh[8]);
     if (entry)
-        jb_kvf(&b, &first, "entry point", "0x%llx", (unsigned long long)entry);
+        jb_kvf(&b, &first, tr("entry point"), "0x%llx", (unsigned long long)entry);
     if (interp[0])
         jb_kv(&b, &first, "interpreter", interp);
     /* the dynamic section */
@@ -457,7 +458,7 @@ static char *elf_json(struct file *f, const uint8_t *eh, char *info, size_t info
                     for (uint32_t k = 0; k < dsz; k++)
                         snprintf(buildid + 2 * k, 3, "%02x", nb[desco + k]);
                 } else if (nt == 1 && dsz >= 16 && g32(f, nb + desco) == 0) {
-                    snprintf(abitag, sizeof(abitag), "Linux %u.%u.%u", g32(f, nb + desco + 4), g32(f, nb + desco + 8), g32(f, nb + desco + 12));
+                    snprintf(abitag, sizeof(abitag), tr("Linux %u.%u.%u"), g32(f, nb + desco + 4), g32(f, nb + desco + 8), g32(f, nb + desco + 12));
                 }
             }
             o = desco + ((dsz + 3u) & ~3u);
@@ -465,9 +466,9 @@ static char *elf_json(struct file *f, const uint8_t *eh, char *info, size_t info
         free(nb);
     }
     if (buildid[0])
-        jb_kv(&b, &first, "build id", buildid);
+        jb_kv(&b, &first, tr("build id"), buildid);
     if (abitag[0])
-        jb_kv(&b, &first, "minimum kernel", abitag);
+        jb_kv(&b, &first, tr("minimum kernel"), abitag);
     /* symbols: stripped?, the protections that show as symbols */
     bool has_symtab = false, has_debug = false, canary = false, fortify = false;
     unsigned ndynsym = 0, nsymtab = 0;
@@ -512,12 +513,12 @@ static char *elf_json(struct file *f, const uint8_t *eh, char *info, size_t info
             nx = !(ph[i].flags & 1);
         }
     }
-    jb_kv(&b, &first, "stripped", has_symtab ? "no (has a symbol table)" : "yes (no symbol table)");
+    jb_kv(&b, &first, "stripped", has_symtab ? tr("no (has a symbol table)") : tr("yes (no symbol table)"));
     if (has_symtab)
-        jb_kvf(&b, &first, "symbols", "%u in the symbol table, %u dynamic", nsymtab, ndynsym);
+        jb_kvf(&b, &first, "symbols", tr("%u in the symbol table, %u dynamic"), nsymtab, ndynsym);
     else if (ndynsym)
         jb_kvf(&b, &first, "symbols", "%u dynamic", ndynsym);
-    jb_kv(&b, &first, "debug information", has_debug ? "yes" : "no");
+    jb_kv(&b, &first, tr("debug information"), has_debug ? "yes" : "no");
     /* the compiler's comment */
     for (unsigned i = 0; i < nsec; i++)
         if (!strcmp(SEC_NAME(&sec[i]), ".comment") && sec[i].size && sec[i].size < 4096) {
@@ -547,13 +548,13 @@ static char *elf_json(struct file *f, const uint8_t *eh, char *info, size_t info
         jb_kv(&b, &f2, "PIE", pie ? "yes" : "no");
         jb_kv(&b, &f2, "RELRO", relro ? (bind_now ? "full" : "partial") : "no");
         jb_kv(&b, &f2, "BIND_NOW", bind_now ? "yes" : "no");
-        jb_kv(&b, &f2, "non-executable stack", !have_stack ? "unknown (no PT_GNU_STACK)" : nx ? "yes" : "no");
-        jb_kv(&b, &f2, "stack protector", canary ? "yes" : "no");
+        jb_kv(&b, &f2, tr("non-executable stack"), !have_stack ? tr("unknown (no PT_GNU_STACK)") : nx ? "yes" : "no");
+        jb_kv(&b, &f2, tr("stack protector"), canary ? "yes" : "no");
         jb_kv(&b, &f2, "FORTIFY", fortify ? "yes" : "no");
         jb_add(&b, "}", 1);
     }
     if (nph) {
-        jb_key(&b, &first, "program headers");
+        jb_key(&b, &first, tr("program headers"));
         jb_add(&b, "[", 1);
         for (unsigned i = 0; i < nph; i++) {
             char fl[4], t[200];
@@ -571,7 +572,7 @@ static char *elf_json(struct file *f, const uint8_t *eh, char *info, size_t info
         jb_add(&b, "[", 1);
         for (unsigned i = 0; i < nsec; i++) {
             char t[300];
-            snprintf(t, sizeof(t), "%s %s size %llu addr 0x%llx offset 0x%llx%s%s%s", SEC_NAME(&sec[i])[0] ? SEC_NAME(&sec[i]) : "(none)", sh_type_name(sec[i].type), (unsigned long long)sec[i].size,
+            snprintf(t, sizeof(t), tr("%s %s size %llu addr 0x%llx offset 0x%llx%s%s%s"), SEC_NAME(&sec[i])[0] ? SEC_NAME(&sec[i]) : "(none)", sh_type_name(sec[i].type), (unsigned long long)sec[i].size,
                      (unsigned long long)sec[i].addr, (unsigned long long)sec[i].off, sec[i].flags & 2 ? " alloc" : "", sec[i].flags & 1 ? " write" : "", sec[i].flags & 4 ? " exec" : "");
             if (i)
                 jb_add(&b, ",", 1);
@@ -581,7 +582,7 @@ static char *elf_json(struct file *f, const uint8_t *eh, char *info, size_t info
     }
     jb_add(&b, "}", 1);
     snprintf(info, infon, "ELF %d-bit %s %s%s%s", f->is64 ? 64 : 32, machine_name(machine),
-             type == 3 && !interp[0] ? "shared library" : type == 3 ? "PIE executable" : tname, interp[0] || needed->n ? ", dynamically linked" : type == 2 ? ", static" : "",
+             type == 3 && !interp[0] ? tr("shared library") : type == 3 ? tr("PIE executable") : tname, interp[0] || needed->n ? tr(", dynamically linked") : type == 2 ? ", static" : "",
              has_symtab ? "" : ", stripped");
     (void)eflags;
     free(needed);
@@ -609,14 +610,14 @@ static const char *pe_subsystem(unsigned s)
 {
     switch (s) {
     case 1: return "native";
-    case 2: return "Windows GUI";
-    case 3: return "Windows console";
+    case 2: return tr("Windows GUI");
+    case 3: return tr("Windows console");
     case 5: return "OS/2 console";
-    case 7: return "POSIX console";
-    case 9: return "Windows CE";
-    case 10: return "EFI application";
-    case 11: return "EFI boot service driver";
-    case 12: return "EFI runtime driver";
+    case 7: return tr("POSIX console");
+    case 9: return tr("Windows CE");
+    case 10: return tr("EFI application");
+    case 11: return tr("EFI boot service driver");
+    case 12: return tr("EFI runtime driver");
     case 14: return "Xbox";
     default: return "other";
     }
@@ -650,21 +651,21 @@ static char *pe_json(struct file *f, char *info, size_t infon)
     bool first = true;
     jb_add(&b, "{", 1);
     bool dll = chars & 0x2000;
-    jb_kvf(&b, &first, "format", "PE (%s)", pe32plus ? "PE32+" : "PE32");
-    jb_kvf(&b, &first, "type", "%s", dll ? "dynamic link library" : (chars & 2) ? "executable" : "object");
+    jb_kvf(&b, &first, "format", tr("PE (%s)"), pe32plus ? "PE32+" : "PE32");
+    jb_kvf(&b, &first, "type", "%s", dll ? tr("dynamic link library") : (chars & 2) ? "executable" : "object");
     jb_kvf(&b, &first, "machine", "%s", pe_machine(machine));
     jb_kvf(&b, &first, "subsystem", "%s", pe_subsystem(subsystem));
-    jb_kvf(&b, &first, "entry point (RVA)", "0x%llx", (unsigned long long)entry);
-    jb_kvf(&b, &first, "image base", "0x%llx", (unsigned long long)image_base);
+    jb_kvf(&b, &first, tr("entry point (RVA)"), "0x%llx", (unsigned long long)entry);
+    jb_kvf(&b, &first, tr("image base"), "0x%llx", (unsigned long long)image_base);
     if (stamp) {
         time_t t = (time_t)stamp;
         struct tm tm;
         gmtime_r(&t, &tm);
         jb_kvf(&b, &first, "linked", "%04d-%02d-%02d %02d:%02d:%02d UTC", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
     }
-    jb_kvf(&b, &first, "ASLR (dynamic base)", "%s", (dllchars & 0x40) ? "yes" : "no");
-    jb_kvf(&b, &first, "DEP (NX compatible)", "%s", (dllchars & 0x100) ? "yes" : "no");
-    jb_kvf(&b, &first, "control flow guard", "%s", (dllchars & 0x4000) ? "yes" : "no");
+    jb_kvf(&b, &first, tr("ASLR (dynamic base)"), "%s", (dllchars & 0x40) ? "yes" : "no");
+    jb_kvf(&b, &first, tr("DEP (NX compatible)"), "%s", (dllchars & 0x100) ? "yes" : "no");
+    jb_kvf(&b, &first, tr("control flow guard"), "%s", (dllchars & 0x4000) ? "yes" : "no");
     /* sections */
     struct { char name[9]; uint32_t vsize, vaddr, rawsize, rawptr, chars; } secs[96];
     unsigned ns = 0;
@@ -720,7 +721,7 @@ static char *pe_json(struct file *f, char *info, size_t infon)
         jb_add(&b, "[", 1);
         for (unsigned i = 0; i < ns; i++) {
             char t[256];
-            snprintf(t, sizeof(t), "%.8s virtual size %u at 0x%x, file size %u%s%s%s", secs[i].name, secs[i].vsize, secs[i].vaddr, secs[i].rawsize, secs[i].chars & 0x20000000 ? " exec" : "",
+            snprintf(t, sizeof(t), tr("%.8s virtual size %u at 0x%x, file size %u%s%s%s"), secs[i].name, secs[i].vsize, secs[i].vaddr, secs[i].rawsize, secs[i].chars & 0x20000000 ? " exec" : "",
                      secs[i].chars & 0x40000000 ? " read" : "", secs[i].chars & 0x80000000u ? " write" : "");
             if (i)
                 jb_add(&b, ",", 1);

@@ -2,6 +2,7 @@
 
 #include "../src/img.h"
 #include "zstddec.h"
+#include "../src/lang.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -908,7 +909,7 @@ static bool data_page(struct cc *c, const uint8_t *body, size_t blen, int nvals,
             if (!vals[i]) goto done;
         }
     } else {
-        snprintf(c->err, sizeof(c->err), "an encoding (%d) that is not read", enc);
+        snprintf(c->err, sizeof(c->err), tr("an encoding (%d) that is not read"), enc);
         goto done;
     }
     size_t k = 0;
@@ -943,7 +944,7 @@ static const char *read_chunk(struct cc *c)
 {
     const struct chunk *ch = c->ch;
     if (ch->codec < 0 || ch->codec > 7 || ch->codec == 3) {
-        snprintf(c->err, sizeof(c->err), "compressed with %s: not read", ch->codec == 3 ? "LZO" : "an unknown codec");
+        snprintf(c->err, sizeof(c->err), tr("compressed with %s: not read"), ch->codec == 3 ? "LZO" : tr("an unknown codec"));
         return c->err;
     }
     long long off = ch->dict_off > 0 && ch->dict_off < ch->data_off ? ch->dict_off : ch->data_off;
@@ -952,7 +953,7 @@ static const char *read_chunk(struct cc *c)
     while (seen < ch->nvals && c->filled < c->need && off > 0 && off < c->fsize && guard++ < 100000) {
         size_t hn = (size_t)(c->fsize - off < 16384 ? c->fsize - off : 16384);
         uint8_t *hb = read_at(c->fd, off, hn);
-        if (!hb) { snprintf(c->err, sizeof(c->err), "a page cannot be read"); return c->err; }
+        if (!hb) { snprintf(c->err, sizeof(c->err), tr("a page cannot be read")); return c->err; }
         struct tr t = { hb, hb + hn, false };
         long long type = -1, usize = 0, csize = 0;
         long long nvals = 0, enc = 0, rep_len = 0, def_len = 0, num_dict = 0;
@@ -983,16 +984,16 @@ static const char *read_chunk(struct cc *c)
         size_t hl = (size_t)(t.p - hb);
         bool bad = t.bad || usize < 0 || csize < 0 || (unsigned long long)usize > MAX_PAGE || (unsigned long long)csize > MAX_PAGE;
         free(hb);
-        if (bad) { snprintf(c->err, sizeof(c->err), "a page header is damaged"); return c->err; }
+        if (bad) { snprintf(c->err, sizeof(c->err), tr("a page header is damaged")); return c->err; }
         uint8_t *raw = read_at(c->fd, off + (long long)hl, (size_t)csize);
         off += (long long)hl + csize;
-        if (!raw) { snprintf(c->err, sizeof(c->err), "a page is cut off"); return c->err; }
+        if (!raw) { snprintf(c->err, sizeof(c->err), tr("a page is cut off")); return c->err; }
         if (type == 2 || type == 0) {                                   /* a dictionary page / a v1 data page: the whole body is compressed */
             uint8_t *body = decompress(ch->codec, raw, (size_t)csize, (size_t)usize);
             free(raw);
-            if (!body) { snprintf(c->err, sizeof(c->err), "a page does not decompress"); return c->err; }
+            if (!body) { snprintf(c->err, sizeof(c->err), tr("a page does not decompress")); return c->err; }
             if (type == 2) {
-                if (num_dict < 0 || num_dict > MAX_DICT) { free(body); snprintf(c->err, sizeof(c->err), "a dictionary that is too big"); return c->err; }
+                if (num_dict < 0 || num_dict > MAX_DICT) { free(body); snprintf(c->err, sizeof(c->err), tr("a dictionary that is too big")); return c->err; }
                 if (c->dict) {                                          /* (a second dictionary page replaces the first) */
                     free_strs(c->dict, c->ndict);
                     c->dict = NULL;
@@ -1011,15 +1012,15 @@ static const char *read_chunk(struct cc *c)
                 }
                 c->ndict = (size_t)num_dict;
                 free(body);
-                if (!okd) { snprintf(c->err, sizeof(c->err), "a dictionary that cannot be read"); return c->err; }
+                if (!okd) { snprintf(c->err, sizeof(c->err), tr("a dictionary that cannot be read")); return c->err; }
             } else {
                 bool okp = data_page(c, body, (size_t)usize, (int)nvals, (int)enc, false, 0, 0);
                 free(body);
-                if (!okp) { if (!c->err[0]) snprintf(c->err, sizeof(c->err), "a data page cannot be read"); return c->err; }
+                if (!okp) { if (!c->err[0]) snprintf(c->err, sizeof(c->err), tr("a data page cannot be read")); return c->err; }
                 seen += nvals;
             }
         } else if (type == 3) {                                         /* v2: the levels are outside the compression */
-            if (rep_len < 0 || def_len < 0 || rep_len + def_len > csize || rep_len + def_len > usize) { free(raw); snprintf(c->err, sizeof(c->err), "a page header is damaged"); return c->err; }
+            if (rep_len < 0 || def_len < 0 || rep_len + def_len > csize || rep_len + def_len > usize) { free(raw); snprintf(c->err, sizeof(c->err), tr("a page header is damaged")); return c->err; }
             size_t lv = (size_t)(rep_len + def_len), vlen = (size_t)usize - lv;
             uint8_t *body = malloc((size_t)usize ? (size_t)usize : 1);
             bool okp = body != NULL;
@@ -1035,7 +1036,7 @@ static const char *read_chunk(struct cc *c)
             free(raw);
             if (okp) okp = data_page(c, body, (size_t)usize, (int)nvals, (int)enc, true, (long)rep_len, (long)def_len);
             free(body);
-            if (!okp) { if (!c->err[0]) snprintf(c->err, sizeof(c->err), "a data page cannot be read"); return c->err; }
+            if (!okp) { if (!c->err[0]) snprintf(c->err, sizeof(c->err), tr("a data page cannot be read")); return c->err; }
             seen += nvals;
         } else {
             free(raw);                                                  /* an index page: nothing */
@@ -1087,12 +1088,12 @@ int pq_read(const char *path, int max_rows, struct pq_table *t, char *err, size_
     uint32_t fl = le32(tail);
     if (fl > MAX_FOOTER || (off_t)fl + 8 > fsz) {
         close(fd);
-        snprintf(err, errn, "the footer of the file is damaged");
+        snprintf(err, errn, tr("the footer of the file is damaged"));
         return -2;
     }
     uint8_t *foot = read_at(fd, fsz - 8 - (off_t)fl, fl);
-    if (!foot) { close(fd); snprintf(err, errn, "the footer cannot be read"); return -2; }
-    struct tr tr = { foot, foot + fl, false };
+    if (!foot) { close(fd); snprintf(err, errn, tr("the footer cannot be read")); return -2; }
+    struct tr th = { foot, foot + fl, false };
     struct se *schema = malloc(MAX_SCHEMA * sizeof(*schema));
     struct rg *rgs = malloc(sizeof(*rgs));
     int nschema = 0;
@@ -1106,29 +1107,29 @@ int pq_read(const char *path, int max_rows, struct pq_table *t, char *err, size_
         int last = 0, id, ty;
         const uint8_t *rg_pos[MAX_RGS];
         int rg_n = 0;
-        while (tr_field(&tr, &last, &id, &ty)) {
+        while (tr_field(&th, &last, &id, &ty)) {
             if (id == 2 && ty == 9) {
-                int et, n = tr_list(&tr, &et);
-                for (int i = 0; i < n && !tr.bad; i++) {
+                int et, n = tr_list(&th, &et);
+                for (int i = 0; i < n && !th.bad; i++) {
                     struct se s;
-                    parse_schema_el(&tr, &s);
+                    parse_schema_el(&th, &s);
                     if (nschema < MAX_SCHEMA) schema[nschema++] = s;
                 }
             } else if (id == 3) {
-                total = tr_zz(&tr);
+                total = tr_zz(&th);
             } else if (id == 4 && ty == 9) {
-                int et, n = tr_list(&tr, &et);
-                for (int i = 0; i < n && !tr.bad; i++) {
-                    if (rg_n < MAX_RGS) rg_pos[rg_n++] = tr.p;
-                    tr_skip(&tr, 12, 0);
+                int et, n = tr_list(&th, &et);
+                for (int i = 0; i < n && !th.bad; i++) {
+                    if (rg_n < MAX_RGS) rg_pos[rg_n++] = th.p;
+                    tr_skip(&th, 12, 0);
                 }
             } else if (id == 6) {
                 size_t n;
-                const uint8_t *b = tr_bin(&tr, &n);
+                const uint8_t *b = tr_bin(&th, &n);
                 if (b) snprintf(t->created_by, sizeof(t->created_by), "%.*s", (int)(n < sizeof(t->created_by) - 1 ? n : sizeof(t->created_by) - 1), b);
-            } else tr_skip(&tr, ty, 0);
+            } else tr_skip(&th, ty, 0);
         }
-        if (tr.bad || nschema < 2) { snprintf(err, errn, "the metadata of the file is damaged"); goto out; }
+        if (th.bad || nschema < 2) { snprintf(err, errn, tr("the metadata of the file is damaged")); goto out; }
         walk(schema, nschema, 0, 0, 0, 0, "", leaves, &nl);
         t->total_rows = total;
         t->row_groups = rg_n;
@@ -1140,7 +1141,7 @@ int pq_read(const char *path, int max_rows, struct pq_table *t, char *err, size_
         for (int g = 0; g < rg_n && rows < max_rows; g++) {
             struct tr gt = { rg_pos[g], foot + fl, false };
             parse_rg(&gt, rgs);
-            if (gt.bad || rgs->ncols != nl) { snprintf(err, errn, "a row group does not match the schema"); goto out; }
+            if (gt.bad || rgs->ncols != nl) { snprintf(err, errn, tr("a row group does not match the schema")); goto out; }
             int take = rgs->nrows < max_rows - rows ? (int)rgs->nrows : max_rows - rows;
             if (take <= 0) continue;
             char ***cols = calloc((size_t)nl, sizeof(char **));
@@ -1149,8 +1150,8 @@ int pq_read(const char *path, int max_rows, struct pq_table *t, char *err, size_
                 cols[c] = calloc((size_t)take, sizeof(char *));
                 struct cc cc = { .fd = fd, .fsize = fsz, .ch = &rgs->col[c], .se = &schema[leaves[c].se], .lf = &leaves[c], .out = cols[c], .need = take };
                 why = read_chunk(&cc);
-                if (!why && cc.filled < take) why = "fewer values than rows";
-                if (why) snprintf(err, errn, "column %s: %s", leaves[c].name, why);
+                if (!why && cc.filled < take) why = tr("fewer values than rows");
+                if (why) snprintf(err, errn, tr("column %s: %s"), leaves[c].name, why);
                 if (cc.dict) free_strs(cc.dict, cc.ndict);
                 free(cc.acc);
             }

@@ -30,8 +30,10 @@ screen recorder, camera, Bluetooth, monitor, processes and services, login scree
 equalizer. Then mail, Paint, Draw, the server settings (with its helper), network cameras (cctv), TV, smart home, synth,
 Blocks and the cellar (with its editor). What is sent to Claude by the games (the prompts) stays English: not on screen. Left English on
 purpose: logs, `--help` and other command line output, the control socket, protocol errors, comments written into
-configuration files; also not marked: the error texts of the file format readers (`NOT_GUI` in `tools/i18n.py`), and
-messages that come from other programs (lpstat, CUPS).
+configuration files, and messages that come from other programs (lpstat, CUPS, ffmpeg). The file format readers (the
+previews of certificates, programs, fonts, tables, documents), the sound / video / network-file errors, the gaze
+calibration's notifications and Tom's presents are translated too; CPU, system and format names are not. A text that the
+code compares (`"no sound source"` in `cctvtalk.c`) is compared through `tr()` as well.
 
 **Where a text is translated**: mostly at the literal (`tr()`). The settings panel keeps its widgets' texts English
 (its help is found by them) and translates in `draw_text`; a width there is `lm_font_text_width(tr(x))`. Static tables

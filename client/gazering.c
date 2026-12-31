@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 
 #include "gazering.h"
+#include "../src/lang.h"
 
 #define TERMS GAZE_TERMS
 
@@ -175,11 +176,11 @@ static void calibrated(struct gaze *g)
     }
     char why[160];                                          /* say which half failed: the tracker not finding the gaze, or a fit that is too far off */
     if (g->n < 7)
-        snprintf(why, sizeof(why), "Gaze bubble\tCalibration: the gaze was found on only %d of %d dots.", g->n, GAZE_DOTS);
+        snprintf(why, sizeof(why), tr("Gaze bubble\tCalibration: the gaze was found on only %d of %d dots."), g->n, GAZE_DOTS);
     else if (!ok)                                           /* (no curve at all: the same gaze for every dot) */
-        snprintf(why, sizeof(why), "Gaze bubble\tCalibration: the eyes did not move from dot to dot, try again.");
+        snprintf(why, sizeof(why), tr("Gaze bubble\tCalibration: the eyes did not move from dot to dot, try again."));
     else
-        snprintf(why, sizeof(why), "Gaze bubble\tCalibration was off by %.0f %% of the screen, try again.", err * 100);
+        snprintf(why, sizeof(why), tr("Gaze bubble\tCalibration was off by %.0f %% of the screen, try again."), err * 100);
     fprintf(stderr, "gaze: calibration failed, %d of %d dots, error %.3f\n", g->n, GAZE_DOTS, ok ? err : -1.0);
     g->send(g->data, "notify", why);
     if (conf_load(g->kx, g->ky))
@@ -231,12 +232,12 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
                 g->on_at = 0;
                 g->n = g->m = 0;
                 g->since = now;
-                g->send(g->data, "notify", "Gaze bubble\tLook at each dot until it moves.");
+                g->send(g->data, "notify", tr("Gaze bubble\tLook at each dot until it moves."));
             } else {
                 run(g);
             }
         } else if (now - g->since > 6) {
-            g->send(g->data, "notify", "Gaze bubble\tThe eye tracker does not answer.");
+            g->send(g->data, "notify", tr("Gaze bubble\tThe eye tracker does not answer."));
             gaze_stop(g);
         } else if (now - g->said > 0.5) {
             set(g, "on");

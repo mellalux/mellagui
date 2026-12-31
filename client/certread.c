@@ -1,6 +1,7 @@
 #include "certread.h"
 
 #include "../src/sha256.h"
+#include "../src/lang.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -335,7 +336,7 @@ static void key_text(const struct asn *alg, const uint8_t *keybits, size_t keyle
         if (keylen && asn_next(&q, qe, &seq) && is_tag(&seq, 0, 16)) {
             const uint8_t *r = seq.val, *re = seq.val + seq.vlen;
             if (asn_next(&r, re, &n) && is_tag(&n, 0, 2)) {
-                snprintf(o, cap, "RSA, %d bit", bit_length(n.val, n.vlen));
+                snprintf(o, cap, tr("RSA, %d bit"), bit_length(n.val, n.vlen));
                 return;
             }
         }
@@ -488,7 +489,7 @@ static void extensions_json(const struct asn *exts, struct jb *b, char *san, siz
             jb_str(b, t, strlen(t));
         } else {
             char t[40];
-            snprintf(t, sizeof(t), "(%zu bytes, not decoded)", val.vlen);
+            snprintf(t, sizeof(t), tr("(%zu bytes, not decoded)"), val.vlen);
             jb_str(b, t, strlen(t));
         }
         free(v.s);
@@ -502,11 +503,11 @@ static void describe_validity(const struct tm *nb, const struct tm *na, char *st
     struct tm a = *na, f = *nb;
     time_t exp = timegm(&a), from = timegm(&f), now = time(NULL);
     if (now > exp)
-        snprintf(status, cap, "EXPIRED %ld days ago", (long)((now - exp) / 86400));
+        snprintf(status, cap, tr("EXPIRED %ld days ago"), (long)((now - exp) / 86400));
     else if (now < from)
-        snprintf(status, cap, "not valid yet (%ld days to go)", (long)((from - now) / 86400));
+        snprintf(status, cap, tr("not valid yet (%ld days to go)"), (long)((from - now) / 86400));
     else
-        snprintf(status, cap, "valid, %ld days left", (long)((exp - now) / 86400));
+        snprintf(status, cap, tr("valid, %ld days left"), (long)((exp - now) / 86400));
 }
 
 /* An X.509 certificate (DER) as a JSON object. */
@@ -595,7 +596,7 @@ static bool cert_item(const uint8_t *der, size_t len, struct jb *b, char *info, 
     char vs[16];
     snprintf(vs, sizeof(vs), "%d", version);
     jb_kv(b, &first, "version", vs);
-    jb_kv(b, &first, "selfSigned", !strcmp(subj, iss) ? "yes (subject = issuer)" : "no");
+    jb_kv(b, &first, "selfSigned", !strcmp(subj, iss) ? tr("yes (subject = issuer)") : tr("no"));
     if (ext.s) {
         jb_key(b, &first, "extensions");
         jb_add(b, ext.s, ext.n);
@@ -651,7 +652,7 @@ static bool crl_item(const uint8_t *der, size_t len, struct jb *b, char *info, s
     bool first = true;
     char n[24];
     jb_add(b, "{", 1);
-    jb_kv(b, &first, "type", "Certificate revocation list");
+    jb_kv(b, &first, "type", tr("Certificate revocation list"));
     jb_kv(b, &first, "issuer", iss);
     jb_kv(b, &first, "thisUpdate", t1);
     jb_kv(b, &first, "nextUpdate", t2);
@@ -660,7 +661,7 @@ static bool crl_item(const uint8_t *der, size_t len, struct jb *b, char *info, s
     jb_kv(b, &first, "signatureAlgorithm", salg);
     jb_add(b, "}", 1);
     if (!info[0])
-        snprintf(info, infon, "Certificate revocation list, %.60s, %ld revoked", iss, revoked);
+        snprintf(info, infon, tr("Certificate revocation list, %.60s, %ld revoked"), iss, revoked);
     return true;
 }
 
@@ -690,13 +691,13 @@ static bool csr_item(const uint8_t *der, size_t len, struct jb *b, char *info, s
         snprintf(salg, sizeof(salg), "%s", oid_name(&o, k_algs, sizeof(k_algs) / sizeof(k_algs[0]), obuf, sizeof(obuf)));
     bool first = true;
     jb_add(b, "{", 1);
-    jb_kv(b, &first, "type", "Certificate request");
+    jb_kv(b, &first, "type", tr("Certificate request"));
     jb_kv(b, &first, "subject", subj);
     jb_kv(b, &first, "publicKey", ks);
     jb_kv(b, &first, "signatureAlgorithm", salg);
     jb_add(b, "}", 1);
     if (!info[0])
-        snprintf(info, infon, "Certificate request, %.80s", subj);
+        snprintf(info, infon, tr("Certificate request, %.80s"), subj);
     return true;
 }
 
@@ -707,7 +708,7 @@ static bool key_item(const uint8_t *der, size_t len, const char *label, struct j
     const uint8_t *p = der, *end = der + len;
     struct asn seq, a, c;
     char ks[120] = "";
-    const char *type = "Public key";
+    const char *type = tr("Public key");
     if (!asn_next(&p, end, &seq) || !is_tag(&seq, 0, 16))
         return false;
     const uint8_t *q = seq.val, *qe = seq.val + seq.vlen;
@@ -722,7 +723,7 @@ static bool key_item(const uint8_t *der, size_t len, const char *label, struct j
         if (!asn_next(&q, qe, &b2))
             return false;
         if (is_tag(&b2, 0, 16)) {                                       /* PKCS#8: { version, AlgorithmIdentifier, OCTET STRING } */
-            type = "Private key";
+            type = tr("Private key");
             key_text(&b2, NULL, 0, ks, sizeof(ks));
             if (!strncmp(ks, "RSA", 3) && asn_next(&q, qe, &c) && is_tag(&c, 0, 4)) {
                 const uint8_t *ip = c.val;
@@ -731,15 +732,15 @@ static bool key_item(const uint8_t *der, size_t len, const char *label, struct j
                     const uint8_t *r = inner.val, *re = inner.val + inner.vlen;
                     struct asn ver, n;
                     if (asn_next(&r, re, &ver) && asn_next(&r, re, &n) && is_tag(&n, 0, 2))
-                        snprintf(ks, sizeof(ks), "RSA, %d bit", bit_length(n.val, n.vlen));
+                        snprintf(ks, sizeof(ks), tr("RSA, %d bit"), bit_length(n.val, n.vlen));
                 }
             }
         } else if (is_tag(&b2, 0, 2)) {                                 /* RSA: { version, n, ... } private or { n, e } public */
             bool priv = (label && strstr(label, "PRIVATE")) || (!label && a.vlen <= 1);
-            type = priv ? "Private key" : "Public key";
-            snprintf(ks, sizeof(ks), "RSA, %d bit", priv ? bit_length(b2.val, b2.vlen) : bit_length(a.val, a.vlen));
+            type = priv ? tr("Private key") : tr("Public key");
+            snprintf(ks, sizeof(ks), tr("RSA, %d bit"), priv ? bit_length(b2.val, b2.vlen) : bit_length(a.val, a.vlen));
         } else if (is_tag(&b2, 0, 4)) {                                 /* ECPrivateKey: { 1, OCTET STRING, [0] curve, ... } */
-            type = "Private key";
+            type = tr("Private key");
             snprintf(ks, sizeof(ks), "EC");
             while (asn_next(&q, qe, &c))
                 if (is_tag(&c, 2, 0)) {
@@ -760,7 +761,7 @@ static bool key_item(const uint8_t *der, size_t len, const char *label, struct j
     jb_kv(b, &first, "type", type);
     jb_kv(b, &first, "key", ks);
     if (!strcmp(type, "Private key"))
-        jb_kv(b, &first, "note", "the key itself is not shown");
+        jb_kv(b, &first, "note", tr("the key itself is not shown"));
     jb_add(b, "}", 1);
     if (!info[0])
         snprintf(info, infon, "%s, %s", type, ks);
@@ -813,21 +814,21 @@ static bool item_from_der(const uint8_t *der, size_t len, const char *label, str
         if (strstr(label, "X509 CRL"))
             return crl_item(der, len, b, info, infon);
         if (!strcmp(label, "CERTIFICATE") || !strcmp(label, "TRUSTED CERTIFICATE") || !strcmp(label, "X509 CERTIFICATE"))
-            return cert_item(der, len, b, info, infon, "Certificate");
+            return cert_item(der, len, b, info, infon, tr("Certificate"));
         if (strstr(label, "ENCRYPTED PRIVATE KEY") || strstr(label, "OPENSSH PRIVATE KEY") || strstr(label, "DH PARAMETERS")) {
             bool first = true;
             jb_add(b, "{", 1);
-            jb_kv(b, &first, "type", strstr(label, "ENCRYPTED") ? "Private key (encrypted)" : strstr(label, "OPENSSH") ? "Private key (OpenSSH format)" : "DH parameters");
+            jb_kv(b, &first, "type", strstr(label, "ENCRYPTED") ? tr("Private key (encrypted)") : strstr(label, "OPENSSH") ? tr("Private key (OpenSSH format)") : tr("DH parameters"));
             if (strstr(label, "PRIVATE"))
-                jb_kv(b, &first, "note", "the key itself is not shown");
+                jb_kv(b, &first, "note", tr("the key itself is not shown"));
             jb_add(b, "}", 1);
             if (!info[0])
-                snprintf(info, infon, "%s", strstr(label, "ENCRYPTED") ? "Private key (encrypted)" : strstr(label, "OPENSSH") ? "Private key (OpenSSH format)" : "DH parameters");
+                snprintf(info, infon, "%s", strstr(label, "ENCRYPTED") ? tr("Private key (encrypted)") : strstr(label, "OPENSSH") ? tr("Private key (OpenSSH format)") : tr("DH parameters"));
             return true;
         }
         return key_item(der, len, label, b, info, infon);
     }
-    return cert_item(der, len, b, info, infon, "Certificate") || crl_item(der, len, b, info, infon) || csr_item(der, len, b, info, infon) ||
+    return cert_item(der, len, b, info, infon, tr("Certificate")) || crl_item(der, len, b, info, infon) || csr_item(der, len, b, info, infon) ||
            key_item(der, len, NULL, b, info, infon);
 }
 
@@ -876,11 +877,11 @@ char *cert_json(const unsigned char *buf, size_t n, char *info, size_t infon)
         if (encrypted) {
             bool first = true;
             jb_add(&one, "{", 1);
-            jb_kv(&one, &first, "type", "Private key (encrypted)");
-            jb_kv(&one, &first, "note", "the key itself is not shown");
+            jb_kv(&one, &first, "type", tr("Private key (encrypted)"));
+            jb_kv(&one, &first, "note", tr("the key itself is not shown"));
             jb_add(&one, "}", 1);
             if (!info[0])
-                snprintf(info, infon, "Private key (encrypted)");
+                snprintf(info, infon, tr("Private key (encrypted)"));
             ok = true;
         } else if (der) {
             ok = item_from_der(der, dn, label, &one, info, infon);
@@ -911,7 +912,7 @@ char *cert_json(const unsigned char *buf, size_t n, char *info, size_t infon)
         jb_add(&res, out->s, out->n);
         jb_add(&res, "]", 1);
         char more[120];
-        snprintf(more, sizeof(more), "%s (first of %d)", info, count);
+        snprintf(more, sizeof(more), tr("%s (first of %d)"), info, count);
         snprintf(info, infon, "%s", more);
         free(out->s);
         return res.s;

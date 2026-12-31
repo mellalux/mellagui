@@ -1,5 +1,6 @@
 /* vecbool.c - see vecbool.h */
 #include "vecbool.h"
+#include "../src/lang.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -356,14 +357,14 @@ static struct vd_obj *attempt(const struct vd_obj *const *obj, int n, int op, co
 {
     struct work w = { 0 };
     struct vd_obj *o = NULL;
-    *why = "Too much to work out";
+    *why = tr("Too much to work out");
     if (n < 2 || n > MAX_SHAPES) {
-        *why = n < 2 ? "Select two shapes or more" : "Too many shapes at once";
+        *why = n < 2 ? tr("Select two shapes or more") : tr("Too many shapes at once");
         return NULL;
     }
     for (int i = 0; i < n; i++)
         if (obj[i]->img) {
-            *why = "A picture cannot be joined or cut";
+            *why = tr("A picture cannot be joined or cut");
             goto done;
         }
     for (int i = 0; i < n && !w.full; i++) {
@@ -385,7 +386,7 @@ static struct vd_obj *attempt(const struct vd_obj *const *obj, int n, int op, co
                 area += fabs((a.x - w.seg[before].flat[0].x) * (b.y - w.seg[before].flat[0].y) - (b.x - w.seg[before].flat[0].x) * (a.y - w.seg[before].flat[0].y));
             }
         if (!w.full && !(area > 0.5)) {
-            *why = "A line has no area to work with";
+            *why = tr("A line has no area to work with");
             goto done;
         }
     }
@@ -434,7 +435,7 @@ static struct vd_obj *attempt(const struct vd_obj *const *obj, int n, int op, co
         any = any || p->keep;
     }
     if (!any) {
-        *why = "Nothing would be left";
+        *why = tr("Nothing would be left");
         goto done;
     }
     o = vd_obj_copy(obj[0]);
@@ -447,7 +448,7 @@ static struct vd_obj *attempt(const struct vd_obj *const *obj, int n, int op, co
         if (!string_up(&w, o)) {
             vd_obj_free(o);
             o = NULL;
-            *why = "These outlines could not be worked out (try moving one a little)";
+            *why = tr("These outlines could not be worked out (try moving one a little)");
             *unclosed = true;
         } else {
             for (int i = 0; i < o->nsub; i++)

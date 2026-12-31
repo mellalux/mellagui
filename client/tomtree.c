@@ -17,6 +17,7 @@
 #include "../src/protocol.h"
 #include "../src/util.h"
 #include "../src/wlc.h"
+#include "../src/lang.h"
 
 static void today(int *year, int *month, int *day)
 {
@@ -556,7 +557,7 @@ static void on_grip(struct wlwin *win, int how)
 			char *slash = n > 0 ? (prog[n] = 0, strrchr(prog, '/')) : NULL;
 			strcpy(slash ? slash + 1 : prog, "mellagui-notify");
 			setenv("MELLAGUI_NOTIFY_FROM", "Tom", 1);
-			execl(prog, prog, "Merry Christmas!", "A golden fish, from Tom. He would like the box back.", (char *)NULL);
+			execl(prog, prog, tr("Merry Christmas!"), tr("A golden fish, from Tom. He would like the box back."), (char *)NULL);
 			_exit(127);
 		}
 		_exit(0);
@@ -611,7 +612,7 @@ int tree_main(void)
 	if (!t.settings)
 		return 1;
 	wlc_roundtrip(t.win.c);
-	if (wlwin_open(&t.win, "Christmas tree", "mellagui.tree", TREE_W, TREE_H, TREE_W, TREE_H) < 0)
+	if (wlwin_open(&t.win, N_("Christmas tree"), "mellagui.tree", TREE_W, TREE_H, TREE_W, TREE_H) < 0)
 		return 1;
 	signal(SIGCHLD, SIG_DFL);
 	struct sigaction sa = { .sa_handler = on_end };

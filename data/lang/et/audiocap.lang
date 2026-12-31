@@ -1,0 +1,6 @@
+# MellaGUI: eesti keel, audiocap
+
+"the %s source \"%s\" can only be read by ffmpeg" = "%s allikat \"%s\" saab lugeda ainult ffmpeg"
+"cannot start %s: %s (the sound needs parec, or ffmpeg)" = "%s ei käivitu: %s (heli jaoks on vaja parec-i või ffmpeg-i)"
+"computer sound" = "arvuti heli"
+"no sound source" = "heliallikat pole"

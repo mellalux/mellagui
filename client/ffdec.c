@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "ffpipe.h"
+#include "../src/lang.h"
 
 struct ffdec {
     pid_t pid;
@@ -33,7 +34,7 @@ bool ffdec_probe(const char *path, struct ffdec_info *info, char *err, size_t er
 {
     const char *ff = ffpipe_ffmpeg_path();
     if (!ff) {
-        snprintf(err, errsz, "ffmpeg is not installed");
+        snprintf(err, errsz, tr("ffmpeg is not installed"));
         return false;
     }
     int out[2];
@@ -72,7 +73,7 @@ bool ffdec_probe(const char *path, struct ffdec_info *info, char *err, size_t er
     info->has_audio = strstr(buf, "Audio: ") != NULL;
     const char *v = strstr(buf, "Video: ");
     if (!v) {
-        snprintf(err, errsz, "no video stream in this file");
+        snprintf(err, errsz, tr("no video stream in this file"));
         return false;
     }
     v += 7;
@@ -94,7 +95,7 @@ bool ffdec_probe(const char *path, struct ffdec_info *info, char *err, size_t er
         }
     }
     if (!info->w) {
-        snprintf(err, errsz, "cannot tell the size of the picture");
+        snprintf(err, errsz, tr("cannot tell the size of the picture"));
         return false;
     }
     return true;
@@ -104,7 +105,7 @@ struct ffdec *ffdec_open(const char *path, int w, int h, int src_w, int src_h, i
 {
     const char *ff = ffpipe_ffmpeg_path();
     if (!ff) {
-        snprintf(err, errsz, "ffmpeg is not installed");
+        snprintf(err, errsz, tr("ffmpeg is not installed"));
         return NULL;
     }
     int out[2], status[2];
@@ -152,7 +153,7 @@ struct ffdec *ffdec_open(const char *path, int w, int h, int src_w, int src_h, i
     if (k == (ssize_t)sizeof(e)) {
         waitpid(pid, NULL, 0);
         close(out[0]);
-        snprintf(err, errsz, "cannot start ffmpeg: %s", strerror(e));
+        snprintf(err, errsz, tr("cannot start ffmpeg: %s"), strerror(e));
         return NULL;
     }
     struct ffdec *d = calloc(1, sizeof(*d));

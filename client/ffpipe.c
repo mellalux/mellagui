@@ -1,4 +1,5 @@
 #include "ffpipe.h"
+#include "../src/lang.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -144,7 +145,7 @@ static bool arg_source(struct argvb *a, const char *spec)
 struct ffpipe *ffpipe_start(const char *path, int width, int height, int crf, const struct ffpipe_audio *audio, char *err, size_t errsz)
 {
     if (!ffpipe_available()) {
-        snprintf(err, errsz, "ffmpeg with libx264 is not installed");
+        snprintf(err, errsz, tr("ffmpeg with libx264 is not installed"));
         return NULL;
     }
     int in[2];
@@ -245,7 +246,7 @@ struct ffpipe *ffpipe_start(const char *path, int width, int height, int crf, co
     if (k == (ssize_t)sizeof(e)) {
         waitpid(pid, NULL, 0);
         close(in[1]);
-        snprintf(err, errsz, "cannot start ffmpeg: %s", strerror(e));
+        snprintf(err, errsz, tr("cannot start ffmpeg: %s"), strerror(e));
         return NULL;
     }
     struct ffpipe *p = calloc(1, sizeof(*p));
@@ -253,7 +254,7 @@ struct ffpipe *ffpipe_start(const char *path, int width, int height, int crf, co
         close(in[1]);
         kill(pid, SIGTERM);
         waitpid(pid, NULL, 0);
-        snprintf(err, errsz, "out of memory");
+        snprintf(err, errsz, tr("out of memory"));
         return NULL;
     }
     snprintf(p->path, sizeof(p->path), "%s", path);
@@ -458,23 +459,23 @@ int ffpipe_share(const char *src, const char *out, char *err, size_t errsz)
     const char *ff = ffpipe_ffmpeg_path();
     struct stat st;
     if (!ff || !ffpipe_available()) {
-        snprintf(err, errsz, "needs ffmpeg with libx264");
+        snprintf(err, errsz, tr("needs ffmpeg with libx264"));
         return -1;
     }
     if (stat(src, &st) != 0 || !S_ISREG(st.st_mode)) {
-        snprintf(err, errsz, "not a file");
+        snprintf(err, errsz, tr("not a file"));
         return -1;
     }
     char tmp[PATH_MAX + 16];
     const char *slash = strrchr(out, '/');
     if (snprintf(tmp, sizeof(tmp), "%.*s.%s.part", slash ? (int)(slash + 1 - out) : 0, out, slash ? slash + 1 : out) >= (int)sizeof(tmp)) {
-        snprintf(err, errsz, "the name is too long");
+        snprintf(err, errsz, tr("the name is too long"));
         return -1;
     }
     unlink(tmp);
     pid_t pid = fork();
     if (pid < 0) {
-        snprintf(err, errsz, "cannot start ffmpeg");
+        snprintf(err, errsz, tr("cannot start ffmpeg"));
         return -1;
     }
     if (pid == 0) {
@@ -499,12 +500,12 @@ int ffpipe_share(const char *src, const char *out, char *err, size_t errsz)
     struct stat ns;
     if (r != pid || !WIFEXITED(stt) || WEXITSTATUS(stt) != 0 || stat(tmp, &ns) != 0 || ns.st_size == 0) {
         unlink(tmp);
-        snprintf(err, errsz, "ffmpeg could not convert it");
+        snprintf(err, errsz, tr("ffmpeg could not convert it"));
         return -1;
     }
     if (chmod(tmp, st.st_mode & 0777) != 0 || link(tmp, out) != 0) {       /* (link: never over a file that appeared meanwhile) */
         unlink(tmp);
-        snprintf(err, errsz, "cannot write %s", out);
+        snprintf(err, errsz, tr("cannot write %s"), out);
         return -1;
     }
     unlink(tmp);

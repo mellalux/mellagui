@@ -1,0 +1,7 @@
+# MellaGUI: eesti keel, netstream
+
+"The helper cannot be started" = "Abiprogrammi ei saa käivitada"
+"libsmbclient is not installed" = "libsmbclient pole paigaldatud"
+"The server does not open the file" = "Server ei ava faili"
+"Nothing to open" = "Pole midagi avada"
+"No local connection can be offered" = "Kohalikku ühendust ei saa pakkuda"

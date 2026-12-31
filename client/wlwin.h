@@ -103,6 +103,7 @@ struct wlwin {
     bool argb;                      /* wlwin_argb() was called: the buffer has an alpha channel (transparent corners); it is cleared before every paint */
     uint32_t out_id[8];             /* the wl_outputs bound, and the scale each announced */
     int out_scale[8], nout;
+    int out_mode_w, out_mode_h;     /* the mode of the first output announced, in device pixels (0 until it is told) */
     uint32_t *pixels;
     struct wlwatch watch[2];        /* [0]: the program's folder (wlwin_watch_dir -> ops->watch), [1]: the Open / Save as list's (wlwin_watch_frame, wlpicker.h) */
     unsigned watch_hit;             /* bit 1: the folder of watch[1] changed and the list has not read it again yet */

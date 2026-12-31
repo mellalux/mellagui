@@ -154,3 +154,12 @@ All three are the client's own doing; the compositor only knows the tree's app i
 **A mouse at the bowl stands up to it** (2026-12-16, "hiired söövad pead maas - vale"): while `eating` it rears (`up` 0.9), the head over the rim, munching; the head-down nibble is only for the floor. `--shot FILE.ppm eat`.
 
 * **the dock over the floor** (2026-12-17): `pet_scene(..., floor)` paints snow, tree, bowl and mouse hole under the dock; Tom, the mice and the disco ball stay over it.
+
+## New Year's countdown (client/mellagui-newyear.c)
+
+The compositor starts it at every login (`src/main.c`, not headless, not the login screen); one instance waits (lock in
+`$XDG_RUNTIME_DIR`). `mellagui-newyear` sleeps with no window until 23:59:00 of 31 December, counts the seconds down, sends fireworks up at midnight for 90 s and exits;
+The desktop's Tom goes and lies down under a sofa at the bottom right (`$XDG_RUNTIME_DIR/mellagui-newyear.sofa`, read by mellagui-tom; the window is painted over him). `--now` is a rehearsal (midnight in 12 s). It takes no pointer and holds an idle
+inhibitor. It borrows the disco ball's app id `mellagui.disco` (painted over everything by `wm_pet.c`, so a running compositor needs no restart):
+it is not shown while the ball is on, and is hidden like the pets under a full screen window, the overview and the lock screen.
+No automated test; tried 31.12.2026 on the headless backend at 1600x900 and by the user on the real screen (the start at login not yet).

@@ -3673,6 +3673,50 @@ static void on_pointer(struct wlwin *w, int x, int y, bool over)
 		brain_pointer(&a->brain, (float)x, (float)y, over);
 }
 
+/* New Year's night (client/mellagui-newyear.c): while its sofa is on the screen, its middle's x in $XDG_RUNTIME_DIR/mellagui-newyear.sofa; else -1. */
+static int sofa_read(void)
+{
+	const char *run = getenv("XDG_RUNTIME_DIR");
+	char path[PATH_MAX];
+	int pid = 0, x = -1;
+	snprintf(path, sizeof(path), "%s/mellagui-newyear.sofa", run ? run : "/tmp");
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return -1;
+	if (fscanf(f, "%d %d", &pid, &x) != 2 || pid <= 0 || kill(pid, 0) != 0)          /* (a left-over file of a program that is gone) */
+		x = -1;
+	fclose(f);
+	return x;
+}
+
+/* He goes under that sofa and lies there as long as it stands. Only ever nudges him when he is idle, so what he is in the middle of ends first. */
+static void brain_sofa(struct brain *b, int mid)
+{
+	b->dance_in = 1.0f;
+	b->ball_x = -1.0f;              /* (the sofa's window is a disco ball to the compositor: he is not to jump at it) */
+	if (b->mode != G_STAND || (b->state != T_SIT && b->state != T_WASH && b->state != T_LIE))
+		return;
+	if (b->on > 0) {
+		if (b->state == T_SIT)
+			go_down(b);
+		return;
+	}
+	float to = LM_MIN(LM_MAX((float)mid - TOM_W * 0.5f, 0.0f), room_of(b));
+	bool there = fabsf(to - b->x) < 4.0f;
+	if (b->state == T_LIE) {
+		b->wait = there ? b->time + 100.0f : 0.0f;
+	} else if (there) {
+		b->wait = 1e9f;
+		b->dozes = false;
+		enter(b, T_LIE_DOWN);
+	} else {
+		b->target = to;
+		b->run = fabsf(to - b->x) > 500.0f ? 1.0f : 0.0f;
+		b->goes = true;
+		enter(b, T_RISE);
+	}
+}
+
 static void paint(struct wlwin *w)
 {
 	struct app *a = w->data;
@@ -3926,6 +3970,9 @@ static int run(uint32_t seed)
 		for (int i = 0; i < a.brain.nprey; i++)                 /* (no news = the mouse is still) */
 			if ((float)(now - a.t0) - a.brain.prey_t > 0.35f)
 				a.brain.prey[i].speed *= 0.5f;
+		int sofa = sofa_read();
+		if (sofa >= 0)
+			brain_sofa(&a.brain, sofa);
 		brain_step(&a.brain, dt);
 		if (a.brain.catch_ask) {                                /* he landed from a lunge: did he get one? */
 			a.brain.catch_ask = false;

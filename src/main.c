@@ -832,6 +832,11 @@ int main(int argc, char **argv)
             lm_server_spawn(srv, cmd);
         }
     }
+    if (srv->wm && !srv->config.kiosk && !headless) {                      /* waits, with no window, for the last minute of the year */
+        char ny[1024];
+        if (lm_launch_exists("mellagui-newyear", ny, sizeof(ny)))
+            lm_server_spawn(srv, ny);
+    }
     if (srv->wm && !srv->config.kiosk)
         lm_wm_desktops_sync(srv->wm);                                      /* the icons of ~/Desktop, one program for every monitor (tests start them with MELLAGUI_DESKTOP_PRELOAD) */
     if (srv->wm && !srv->config.kiosk)

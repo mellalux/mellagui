@@ -875,6 +875,10 @@ static void output_event(struct wlc *c, uint32_t id, uint32_t op, const union lm
 {
     (void)c;
     struct wlwin *w = data;
+    if (op == LM_WL_OUTPUT_EVT_MODE && w->nout > 0 && w->out_id[0] == id) {
+        w->out_mode_w = args[1].i;
+        w->out_mode_h = args[2].i;
+    }
     if (op != LM_WL_OUTPUT_EVT_SCALE)
         return;
     for (int i = 0; i < w->nout; i++)

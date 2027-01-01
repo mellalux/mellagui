@@ -49327,6 +49327,20 @@ class TestEyesGadget(Base):
             time.sleep(0.05)
         self.fail('no %r in %r' % (want, text))
 
+    def settled_rect(self, c):
+        """The card's window once it has stopped changing. It opens at the program's own size (340x270), takes the size of its file (290x230) and
+        only then moves to the right edge: a click aimed by an earlier rectangle lands beside its button."""
+        end = time.time() + 10
+        last, since = None, 0.0
+        while time.time() < end:
+            r = c.gadget_rect('eyes')
+            if r != last:
+                last, since = r, time.time()
+            elif r and r[2:] == (290, 230) and time.time() - since >= 0.3:
+                return r
+            time.sleep(0.05)
+        self.fail('the card did not settle: %r' % (last,))
+
     def test_the_card_says_what_the_tracker_sees_of_each_eye(self):
         _, c, _ = self.start('eyes1', (True, 0.6, 0.5, 0.4, 560, 3.0), (False, 0.45, 0.5, 0.4, 570, -1))
         text = self.card(c, 'status=streaming')
@@ -49341,15 +49355,9 @@ class TestEyesGadget(Base):
         self.card(c, 'on=1 status=streaming')
         marker = os.path.join(cfg, 'mellagui', 'eyes-card.off')
         for on in (0, 1):
-            for attempt in range(2):                                    # (now and then the first click does not arrive)
-                x, y, w, _ = c.gadget_rect('eyes')
-                c.click(x + w - 50, y + 13)
-                try:
-                    self.card(c, 'on=%d' % on)
-                    break
-                except AssertionError:
-                    if attempt:
-                        raise
+            x, y, w, _ = self.settled_rect(c)
+            c.click(x + w - 50, y + 13)
+            self.card(c, 'on=%d' % on)
             self.assertEqual(os.path.exists(marker), not on)
 
 
@@ -49363,15 +49371,15 @@ class TestEyesGadget(Base):
             f.write('0.5 0.5 0 0 0 0 0.5 0 -0.3 0 0 0\n')
         with unittest.mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': cfg}):
             _, c, stop = self.start('eyes5', eye, eye)
-            bx, by = map(int, re.search(r'ringbtn=(\d+),(\d+)', self.card(c, 'status=streaming')).groups())
-            x, y = c.gadget_rect('eyes')[:2]
+            x, y = self.settled_rect(c)[:2]
+            bx, by = map(int, re.search(r'ringbtn=(\d+),(\d+)', self.card(c, 'w=290 h=230')).groups())
             c.click(x + bx, y + by)
             self.card(c, 'bubble=on')
             self.assertTrue(os.path.exists(marker))
             stop()
             _, c2, _ = self.start('eyes6', eye, eye)
             self.card(c2, 'bubble=on')
-            x, y = c2.gadget_rect('eyes')[:2]
+            x, y = self.settled_rect(c2)[:2]
             c2.click(x + bx, y + by)
             self.card(c2, 'bubble=off')
             self.assertFalse(os.path.exists(marker))

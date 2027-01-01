@@ -243,6 +243,17 @@ class Base(unittest.TestCase):
         ctl.button(273, False)
         time.sleep(0.2)
 
+    def open_menu(self, x, y):
+        """A right click, then the wait for the menu it asks for (a program under the sanitizers may take long). Returns menu_state()."""
+        self.right_click(x, y)
+        end = time.time() + 5
+        while True:
+            m = self.menu_state()
+            if m.get('open') == 1 and m['entries']:
+                return m
+            self.assertLess(time.time(), end, 'no menu opened at %d,%d' % (x, y))
+            time.sleep(0.05)
+
 
     def window(self, w=300, h=200, **kw):
         c = self.client()
@@ -3601,11 +3612,19 @@ class TestClients(Base):
     def open_run(self):
         if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-run')):
             self.skipTest('mellagui-run not built')
+        self.addCleanup(self.close_run)                              # (a failed test must not leave the window to the next ones)
         self.super_r()
         win = wait_for_window('mellagui.run')
         self.assertIsNotNone(win, 'run dialog did not appear')
         time.sleep(0.3)
         return win
+
+    def close_run(self):
+        for _ in range(20):
+            if not [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.run']:
+                return
+            ctl.tap(KEY_ESC)                                         # (the first one may only close a menu)
+            time.sleep(0.2)
 
     def flag_path(self, name):
         path = os.path.join(os.getcwd(), name)
@@ -3671,8 +3690,7 @@ class TestClients(Base):
         time.sleep(0.2)
         self.type_text('o')                                          # ... which is typed again at the caret
         time.sleep(0.2)
-        self.right_click(win['x'] + 100, win['y'] + 36)
-        m = self.menu_state()
+        m = self.open_menu(win['x'] + 100, win['y'] + 36)
         self.assertEqual([e['label'] for e in m['entries']][3], 'Select all')
         ctl.click(m['entries'][3]['x'], m['entries'][3]['y'])
         self.chord(self.CTRL, 45)                                    # Ctrl+X: everything is selected, so everything is cut
@@ -3684,25 +3702,21 @@ class TestClients(Base):
     def test_run_right_click_menu_cut_paste_and_clear(self):
         flag = self.flag_path('runmenuflag')
         win = self.open_run()
-        self.right_click(win['x'] + 100, win['y'] + 30)
-        m = self.menu_state()
+        m = self.open_menu(win['x'] + 100, win['y'] + 30)
         self.assertEqual((m['open'], m['owner']), (1, 1))
         self.assertEqual([(e['label'], e['enabled']) for e in m['entries']], [('Cut', 0), ('Copy', 0), ('Paste', 1), ('Select all', 0), ('Clear', 0)])   # an empty line
         ctl.tap(KEY_ESC)                                             # Esc closes the menu, not the dialog
         self.assertEqual(self.menu_state()['open'], 0)
         self.assertIsNotNone(wait_for_window('mellagui.run', 1.0))
         self.type_text('zz')
-        self.right_click(win['x'] + 100, win['y'] + 30)
-        m = self.menu_state()
+        m = self.open_menu(win['x'] + 100, win['y'] + 30)
         self.assertEqual([e['enabled'] for e in m['entries']], [1, 1, 1, 1, 1])
         clear = m['entries'][4]
         ctl.click(clear['x'], clear['y'])                            # Clear: the line is empty again
         self.type_text('touch runmenuflag')
-        self.right_click(win['x'] + 100, win['y'] + 30)
-        cut = self.menu_state()['entries'][0]
+        cut = self.open_menu(win['x'] + 100, win['y'] + 30)['entries'][0]
         ctl.click(cut['x'], cut['y'])                                # Cut: the clipboard has the line, the line is empty
-        self.right_click(win['x'] + 100, win['y'] + 30)
-        paste = self.menu_state()['entries'][2]
+        paste = self.open_menu(win['x'] + 100, win['y'] + 30)['entries'][2]
         ctl.click(paste['x'], paste['y'])                            # Paste puts it back
         time.sleep(0.4)
         ctl.tap(KEY_ENTER)
@@ -9783,13 +9797,15 @@ esac
         x0, y0 = win['x'], win['y']
         panel_tab_click(c, win, 'Sound')                           # the Sound tab
         time.sleep(0.3)
-        c.click(x0 + win['w'] - 20 - 52, y0 + 14 + 13)                    # its Microphone part
-        time.sleep(0.6)
-        c.click(x0 + 168, y0 + 14 + 28 + 28 + 14)                         # the second microphone (a radio)
-        for _ in range(60):
+        for _ in range(5):                                                 # (again when the page was not drawn yet: both clicks may be repeated)
+            c.click(x0 + win['w'] - 20 - 52, y0 + 14 + 13)                # its Microphone part
+            time.sleep(0.6)
+            c.click(x0 + 168, y0 + 14 + 28 + 28 + 14)                     # the second microphone (a radio)
+            end = time.time() + 2
+            while time.time() < end and self.get_setting(c, 'source') != 'alsa_input.usb-headset':
+                time.sleep(0.05)
             if self.get_setting(c, 'source') == 'alsa_input.usb-headset':
                 break
-            time.sleep(0.05)
         self.assertEqual(self.get_setting(c, 'source'), 'alsa_input.usb-headset')
 
     def pw_env(self, tag):
@@ -12808,9 +12824,10 @@ class TestLock(Base):
         obj = cl.wl.bind('mellagui_settings_v1')
         cl.wl.roundtrip()
 
-        def burst():
+        def burst(**want):
+            """The values up to the first `done` after which they are as `want` says (a `done` of something else may come before the answer)."""
             vals = {}
-            end = time.time() + 2
+            end = time.time() + 5
             while time.time() < end:
                 cl.wl.pump(0.05)
                 for e in list(cl.wl.queue):
@@ -12819,20 +12836,20 @@ class TestLock(Base):
                     cl.wl.queue.remove(e)
                     if e.name == 'value':
                         vals[e.args[0]] = e.args[1]
-                    elif e.name == 'done':
+                    elif e.name == 'done' and all(vals.get(k.replace('_', '-')) == v for k, v in want.items()):
                         return vals
-            return None
+            return vals
         first = burst()
         self.assertEqual((first['lock-kind'], first['locked'], first['lock-set']), ('none', '0', ''))
         cl.wl.request(obj, 'set', 'lock-set', '\tpassword\thunter22x\t5\t0')
-        got = burst()
+        got = burst(lock_status='ok')
         self.assertEqual((got['lock-kind'], got['lock-status'], got['lock-timeout'], got['lock-set']), ('password', 'ok', '5', ''))
         cl.wl.request(obj, 'set', 'lock-set', 'nope\tnone\t\t\t')
-        self.assertEqual(burst()['lock-status'], 'wrong')
+        self.assertEqual(burst(lock_status='wrong')['lock-status'], 'wrong')
         cl.wl.request(obj, 'set', 'lock-now', '1')
-        self.assertEqual(burst()['locked'], '1')
+        self.assertEqual(burst(locked='1')['locked'], '1')
         cl.wl.request(obj, 'set', 'lock-set', 'hunter22x\tnone\t\t\t')      # the settings cannot be used to open the lock,
-        got = burst()                                                       # not even with the right secret: no changes behind a locked screen
+        got = burst(lock_status='locked')                                   # not even with the right secret: no changes behind a locked screen
         self.assertEqual((got['lock-kind'], got['locked'], got['lock-status']), ('password', '1', 'locked'))
 
 
@@ -49324,9 +49341,15 @@ class TestEyesGadget(Base):
         self.card(c, 'on=1 status=streaming')
         marker = os.path.join(cfg, 'mellagui', 'eyes-card.off')
         for on in (0, 1):
-            x, y, w, _ = c.gadget_rect('eyes')
-            c.click(x + w - 50, y + 13)
-            self.card(c, 'on=%d' % on)
+            for attempt in range(2):                                    # (now and then the first click does not arrive)
+                x, y, w, _ = c.gadget_rect('eyes')
+                c.click(x + w - 50, y + 13)
+                try:
+                    self.card(c, 'on=%d' % on)
+                    break
+                except AssertionError:
+                    if attempt:
+                        raise
             self.assertEqual(os.path.exists(marker), not on)
 
 

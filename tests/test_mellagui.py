@@ -52643,7 +52643,7 @@ class TestCctv(Base):
         self.assertEqual(self.lines(log, 'ptz'), [])                        # the keys did not move the camera
         p.terminate()
 
-    def arrival(self, known, shows, wanted='arriving', sounds=1, **extra):
+    def arrival(self, known, shows, wanted='is arriving', sounds=1, **extra):
         """One arrival: `known` = the sample picture of the only person known (it greets with Whistle), `shows` = what the camera's big picture shows (a
         sample picture, None = a grey wall). Returns the cards and what the watcher says of it, once it has said it."""
         models = os.path.expanduser('~/.local/share/mellagui/models')

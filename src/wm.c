@@ -908,6 +908,14 @@ void lm_wm_destroy(struct lm_wm *wm)
         lm_timer_destroy(wm->anim_timer);
     if (wm->refit)
         lm_idle_destroy(wm->refit);
+    while (!lm_list_empty(&wm->windows)) {                      /* at quit the clients are still connected; srv->wm is */
+        struct lm_window *w = lm_container_of(wm->windows.next, struct lm_window, link);    /* NULL when they go */
+        lm_list_remove(&w->link);
+        free(w->title);
+        free(w->app_id);
+        free(WIN(w)->pet);
+        free(w);
+    }
     free(wm);
 }
 
